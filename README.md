@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="docs/images/procurator-banner.png" alt="PROCURATOR: a local, autonomous, and auditable open-source AI agent" width="900">
+</p>
+
 # PROCURATOR-X
+
+**The code-builds add-on for PROCURATOR.**
 
 PROCURATOR-X adds code builds to [PROCURATOR](https://github.com/Primaris-Research-Group/procurator-core): a BUILD.md (written by you or by the
 Composer's interview) becomes a verified draft pull request, built on your own Mac or Windows PC by Claude Code or Codex.
