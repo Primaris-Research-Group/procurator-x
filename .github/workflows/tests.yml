@@ -1,0 +1,61 @@
+name: tests
+on: [push, pull_request]
+# PROCURATOR-X is an add-on: most of its tests need PROCURATOR core next to it. Core is a private repository, so the job
+# reads it with CORE_READ_TOKEN (a fine-grained token that can only read procurator-core). Without that secret, only the
+# tests that stand alone run, and the job says so.
+jobs:
+  standalone:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: installer script syntax
+        run: bash -n install-x.sh && bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
+  with-core:
+    runs-on: ubuntu-24.04
+    env:
+      HAS_CORE: ${{ secrets.CORE_READ_TOKEN != '' }}
+    steps:
+      - name: core access
+        if: env.HAS_CORE != 'true'
+        run: echo "CORE_READ_TOKEN is not set; the tests against PROCURATOR core are skipped."
+      - uses: actions/checkout@v4
+        if: env.HAS_CORE == 'true'
+        with: {path: x}
+      - uses: actions/checkout@v4
+        if: env.HAS_CORE == 'true'
+        with: {repository: '${{ github.repository_owner }}/procurator-core', token: '${{ secrets.CORE_READ_TOKEN }}', path: core}
+      - uses: actions/setup-python@v5
+        if: env.HAS_CORE == 'true'
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        if: env.HAS_CORE == 'true'
+        with: {node-version: '22'}
+      - name: install-x.sh against core (install, undo, remove, refusal)
+        if: env.HAS_CORE == 'true'
+        run: cd x && PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 -m unittest discover -s tests -v
+      - name: core with X laid over it
+        if: env.HAS_CORE == 'true'
+        env: {PROCURATOR_NO_KEYS: '1'}
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil
+          m = json.load(open('x/integrations/web/addons/x.json'))
+          for f in m['files']:
+              os.makedirs(os.path.dirname(os.path.join('core', f)), exist_ok=True)
+              shutil.copy2(os.path.join('x', f), os.path.join('core', f))
+          PY
+          cd core
+          python3 integrations/web/addons.py accepts integrations/web/addons/x.json
+          python3 integrations/web/addons.py generate
+          python3 integrations/web/connectors.py policy integrations/web-plugin/connector-policy.json
+          python3 integrations/web/addons.py check
+          (cd integrations/builder && python3 -m unittest -q)   # the builder talks to core's build relay
+          cd integrations/web && python3 -m unittest -q test_dashboard_builds test_agents test_addons test_dashboard test_connectors
+          cd ../web-plugin && node --test builds.test.mjs agents.test.mjs
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: gitleaks (whole history)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner

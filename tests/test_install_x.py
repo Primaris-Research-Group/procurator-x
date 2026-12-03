@@ -1,0 +1,77 @@
+"""install-x.sh against a PROCURATOR core checkout (Dec 3, the layer seam): core decides whether it takes the add-on; an install
+saves what it replaces; --undo puts the box back as it was; --remove takes the add-on off. Nothing here needs root or a box:
+PROCURATOR_INSTALL_X_TEST makes the script skip the root check and the restart.
+
+    PROCURATOR_CORE_DIR=/path/to/procurator-core python3 -m unittest discover -s tests
+"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+X = Path(__file__).resolve().parents[1]
+CORE = os.environ.get('PROCURATOR_CORE_DIR')
+
+
+@unittest.skipUnless(CORE and Path(CORE, 'integrations/web/addons.py').is_file(), 'set PROCURATOR_CORE_DIR to a procurator-core checkout')
+class InstallX(unittest.TestCase):
+    def setUp(self):
+        self.td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.td, True)
+        self.dest = self.td / 'opt'
+        shutil.copytree(CORE, self.dest, ignore=shutil.ignore_patterns('.git', 'node_modules', '__pycache__'))
+        self.inst = self.td / 'instance.env'
+        self.inst.write_text('INSTALL_DIR=%s\nDOMAIN=\nTIMEZONE=\n' % self.dest)
+        self.files = json.loads((X / 'integrations/web/addons/x.json').read_text())['files']
+
+    def run_x(self, *args):
+        env = dict(os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst),
+                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'))
+        return subprocess.run(['bash', str(X / 'install-x.sh')] + list(args), env=env, capture_output=True, text=True)
+
+    def test_install_undo_remove(self):
+        self.assertFalse((self.dest / 'integrations/web/addons/x.json').exists(), 'core alone carries no X file')
+        before = (self.dest / 'integrations/web-plugin/package.json').read_bytes()
+        r = self.run_x()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('ok: x fits PROCURATOR', r.stdout)
+        for f in self.files:
+            self.assertEqual((self.dest / f).read_bytes(), (X / f).read_bytes(), f)
+        self.assertEqual((self.dest / 'integrations/web-plugin/package.json').read_bytes(), before, 'nothing outside the list is touched')
+        r = subprocess.run(['python3', str(self.dest / 'integrations/web/addons.py'), 'list'], capture_output=True, text=True)
+        self.assertIn('layer interface', r.stdout)
+        # a second install over the first saves the X files it replaces; --undo then puts those back
+        (self.dest / self.files[1]).write_text('changed on the box\n')
+        self.assertEqual(self.run_x().returncode, 0)
+        r = self.run_x('--undo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.dest / self.files[1]).read_text(), 'changed on the box\n')
+        # --undo of the first install: the box is core alone again
+        r = self.run_x('--undo')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for f in self.files:
+            self.assertFalse((self.dest / f).exists(), f)
+        self.assertEqual(self.run_x('--undo').returncode, 1, 'nothing left to undo')
+        # install again, then remove
+        self.assertEqual(self.run_x().returncode, 0)
+        r = self.run_x('--remove')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for f in self.files:
+            self.assertFalse((self.dest / f).exists(), f)
+
+    def test_a_core_that_does_not_take_it_is_left_untouched(self):
+        pkg = self.dest / 'integrations/web-plugin/package.json'
+        d = json.loads(pkg.read_text()); d['version'] = '0.40.0'; pkg.write_text(json.dumps(d))
+        r = self.run_x()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('this box runs 0.40.0', r.stderr)
+        for f in self.files:
+            self.assertFalse((self.dest / f).exists(), f)
+        self.assertFalse((self.td / 'backups').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

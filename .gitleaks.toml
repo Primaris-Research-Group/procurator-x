@@ -1,0 +1,13 @@
+# gitleaks configuration for this repository: the default rules, plus one allow-list for the
+# synthetic, obviously fake secrets that the unit tests use to prove that redaction works.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake tokens in unit-test fixtures"
+paths = [
+  '''(^|/)test_[^/]*\.py$''',
+  '''\.test\.mjs$''',
+  '''(^|/)tests/''',
+  '''okta_lab/mocks(-authn)?/[^/]*\.json$''',   # Okta's own sample sign-in answers (sample authenticator ids), see okta_lab/NOTICE
+]

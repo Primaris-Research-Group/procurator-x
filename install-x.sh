@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# PROCURATOR-X add-on installer. Lays PROCURATOR-X over an installed PROCURATOR that accepts it.
+#
+#   sudo bash install-x.sh            install or update, from a checkout of this repository, on the PROCURATOR box
+#   sudo bash install-x.sh --undo     put back what the last install changed (the files it replaced, and none it added)
+#   sudo bash install-x.sh --remove   take PROCURATOR-X off this box (PROCURATOR itself stays as it is)
+#
+# What it does:
+#   1. checks that PROCURATOR is installed (/etc/procurator/instance.env) and asks that PROCURATOR whether it takes this
+#      add-on: core decides, from the releases the add-on names and the layer interface it was written for
+#      (python3 integrations/web/addons.py accepts ...). Nothing is copied when the answer is no;
+#   2. saves every file it is about to replace, and the list of files it adds, under
+#      /var/lib/procurator/addon-backups/x-<time>/ (that is what --undo uses);
+#   3. copies every file integrations/web/addons/x.json lists into the install directory (nothing else is touched);
+#   4. re-runs the PROCURATOR installer in place, with the box's own domain and timezone: it finds the add-on, writes
+#      EDITION=x, regenerates the add-on list and the connector policy, checks them, and restarts the services.
+# It never asks for or prints a secret. The builder worker for your Mac or PC is set up separately (README).
+set -euo pipefail
+say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
+
+MODE=install
+case "${1:-}" in
+  "") ;;
+  --undo) MODE=undo ;;
+  --remove) MODE=remove ;;
+  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+  *) fail "Unknown option $1 (use --undo or --remove, or nothing to install)." ;;
+esac
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BACKUPS="${PROCURATOR_ADDON_BACKUPS:-/var/lib/procurator/addon-backups}"
+INSTANCE="${PROCURATOR_INSTANCE_ENV:-/etc/procurator/instance.env}"
+[[ $EUID -eq 0 || -n "${PROCURATOR_INSTALL_X_TEST:-}" ]] || fail "Run as root (sudo)."
+[[ -f "$INSTANCE" ]] || fail "PROCURATOR is not installed on this box. Install it first (bin/install.sh in the procurator-core repository), then run this again."
+get() { grep "^$1=" "$INSTANCE" | cut -d= -f2- || true; }
+DEST="$(get INSTALL_DIR)"; DOMAIN="$(get DOMAIN)"; TZ_NAME="$(get TIMEZONE)"
+[[ -n "$DEST" && -f "$DEST/integrations/web-plugin/package.json" ]] || fail "Cannot find the PROCURATOR install directory (INSTALL_DIR in $INSTANCE)."
+
+restart() {
+  if [[ -n "${PROCURATOR_INSTALL_X_TEST:-}" ]]; then echo "  (test: the PROCURATOR installer would run here)"; return 0; fi
+  local args=(--local)
+  [[ -n "$DOMAIN" ]] && args+=(--domain "$DOMAIN")
+  [[ -n "$TZ_NAME" ]] && args+=(--timezone "$TZ_NAME")
+  bash "$DEST/bin/install.sh" "${args[@]}"
+}
+
+if [[ "$MODE" == undo ]]; then
+  last="$(ls -1d "$BACKUPS"/x-* 2>/dev/null | grep -v '\.undone$' | sort | tail -1 || true)"
+  [[ -n "$last" && -f "$last/added.txt" ]] || fail "No PROCURATOR-X install to undo on this box ($BACKUPS)."
+  say "Putting back what the install of $(basename "$last") changed"
+  python3 - "$last" "$DEST" <<'PY'
+import os, shutil, sys
+saved, dest = sys.argv[1:3]
+added = [l.strip() for l in open(os.path.join(saved, 'added.txt')) if l.strip()]
+for f in added:                                     # files that install added: gone again
+    p = os.path.join(dest, f)
+    if os.path.isfile(p):
+        os.remove(p)
+n = 0
+for root, _, files in os.walk(os.path.join(saved, 'files')):  # files that install replaced: as they were
+    for name in files:
+        src = os.path.join(root, name)
+        rel = os.path.relpath(src, os.path.join(saved, 'files'))
+        os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
+        shutil.copy2(src, os.path.join(dest, rel)); n += 1
+print('  %d removed, %d put back' % (len(added), n))
+PY
+  mv "$last" "$last.undone"
+  restart
+  say "Undone. PROCURATOR runs as it did before that install."
+  exit 0
+fi
+
+if [[ "$MODE" == remove ]]; then
+  [[ -f "$DEST/integrations/web/addons/x.json" ]] || fail "PROCURATOR-X is not installed on this box."
+  say "Taking PROCURATOR-X off this box"
+  python3 - "$DEST" <<'PY'
+import json, os, sys
+dest = sys.argv[1]
+m = json.load(open(os.path.join(dest, 'integrations/web/addons/x.json')))
+gone = 0
+for f in m['files']:
+    p = os.path.join(dest, f)
+    if os.path.isfile(p):
+        os.remove(p); gone += 1
+print('  %d files removed' % gone)
+PY
+  restart
+  say "PROCURATOR-X is off this box. Builds you ran stay in their pull requests; builders on your machines can be uninstalled there."
+  exit 0
+fi
+
+[[ -f "$HERE/integrations/web/addons/x.json" ]] || fail "Run this from a checkout of the procurator-x repository."
+[[ -f "$DEST/integrations/web/addons.py" ]] || fail "This PROCURATOR has no add-on support. Upgrade it first."
+rc=0; answer="$(python3 "$DEST/integrations/web/addons.py" accepts "$HERE/integrations/web/addons/x.json" 2>&1)" || rc=$?
+[[ $rc -ne 2 ]] || fail "This PROCURATOR is too old to check add-ons (its addons.py has no 'accepts'). Upgrade it first."
+[[ $rc -eq 0 ]] || fail "$answer"
+echo "  $answer"
+
+STAMP="$(date -u +%Y%m%d-%H%M%S-%N)"   # two installs in one second keep two backups
+SAVE="$BACKUPS/x-$STAMP"
+say "Saving what this install replaces in $SAVE"
+mkdir -p "$SAVE/files"; chmod 700 "$BACKUPS" "$SAVE" 2>/dev/null || true
+python3 - "$HERE" "$DEST" "$SAVE" <<'PY'
+import json, os, shutil, sys
+here, dest, save = sys.argv[1:4]
+m = json.load(open(os.path.join(here, 'integrations/web/addons/x.json')))
+added, kept = [], 0
+for f in m['files']:
+    if not os.path.isfile(os.path.join(here, f)):
+        sys.exit('missing in this checkout: ' + f)
+    d = os.path.join(dest, f)
+    if os.path.isfile(d):
+        os.makedirs(os.path.dirname(os.path.join(save, 'files', f)), exist_ok=True)
+        shutil.copy2(d, os.path.join(save, 'files', f)); kept += 1
+    else:
+        added.append(f)
+open(os.path.join(save, 'added.txt'), 'w').write(''.join(f + '\n' for f in added))
+print('  %d saved, %d new' % (kept, len(added)))
+PY
+
+say "Copying PROCURATOR-X into $DEST"
+python3 - "$HERE" "$DEST" <<'PY'
+import json, os, shutil, sys
+here, dest = sys.argv[1:3]
+m = json.load(open(os.path.join(here, 'integrations/web/addons/x.json')))
+for f in m['files']:
+    os.makedirs(os.path.dirname(os.path.join(dest, f)), exist_ok=True)
+    shutil.copy2(os.path.join(here, f), os.path.join(dest, f))
+print('  %d files' % len(m['files']))
+PY
+
+say "Restarting PROCURATOR with the add-on (its installer, in place)"
+restart
+say "PROCURATOR-X is installed. Next: set up a builder on your Mac or PC (README, 'Builders'). To go back: sudo bash install-x.sh --undo"

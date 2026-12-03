@@ -1,0 +1,40 @@
+{
+  "id": "x",
+  "title": "PROCURATOR-X: code builds on your machines (coding, Claude Code, the professional dashboard)",
+  "requires": {"core": ">=0.56.1 <0.58.0", "layer_api": 1},
+  "broker": {
+    "actions": {
+      "build_actions_wait": "build_actions:broker_action",
+      "build_action_done": "build_actions:broker_action"
+    }
+  },
+  "dashboard": {
+    "mixin": "dashboard_builds:BuildViews",
+    "init": "builds_init",
+    "api": "build_api",
+    "pages": "build_pages",
+    "attention": "build_attention_li",
+    "js": "dashboard_builds:JS",
+    "tabs": [{"slug": "builds", "label": "Builds", "group": "Work", "after": "library"}],
+    "next": ["/builds/[a-f0-9]{16}"]
+  },
+  "plugin": {
+    "modules": ["builds.mjs"]
+  },
+  "connectors": ["builds.json"],
+  "files": [
+    "integrations/web/addons/x.json",
+    "integrations/web/build_actions.py",
+    "integrations/web/dashboard_builds.py",
+    "integrations/web/test_dashboard_builds.py",
+    "integrations/web/connectors/builds.json",
+    "integrations/web-plugin/builds.mjs",
+    "integrations/web-plugin/builds.test.mjs",
+    "integrations/builder/worker.py",
+    "integrations/builder/bundle.py",
+    "integrations/builder/install-wsl.sh.in",
+    "integrations/builder/dist/install-procurator-builder-wsl.sh",
+    "integrations/builder/README.md",
+    "integrations/builder/test_builder.py"
+  ]
+}

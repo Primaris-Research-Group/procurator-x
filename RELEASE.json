@@ -1,0 +1,15 @@
+{
+  "product": "PROCURATOR-X",
+  "version": "0.56.1",
+  "channel": "private-preview",
+  "kind": "add-on",
+  "requires": {
+    "procurator": ">=0.56.1 <0.58.0",
+    "layer_api": 1
+  },
+  "components": {
+    "builds-plugin-module": "0.56.1",
+    "builder-worker": "1.7.1"
+  },
+  "released": "2026-12-03"
+}

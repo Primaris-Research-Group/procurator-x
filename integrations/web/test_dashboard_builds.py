@@ -1,0 +1,309 @@
+"""0.44.0: builds on the dashboard — direct lookup and paging, honest states, passkey sign-in, owner build actions."""
+import http.cookies
+import json
+import re
+import threading
+import time
+import unittest
+from pathlib import Path
+
+import dashboard
+import test_dashboard as TD
+from test_webauthn import SoftKey
+import webauthn as W
+
+ORIGIN = dashboard.ORIGIN
+RP = __import__('urllib.parse').parse.urlsplit(ORIGIN).hostname
+C1 = 'c' * 40
+
+
+def job(i, **kw):
+    return {'id': '%016x' % (0xa000000000000000 + i), 'status': 'done', 'createdAt': 1795000000000 + i * 60000,
+            'plan': {'repo': 'owner/demo', 'base': 'main', 'agent': 'claude', 'title': 'Build number %d' % i, 'goal': 'Do the thing %d well.' % i, 'acceptance': [], 'paths': [], 'max_minutes': 30}, **kw}
+
+
+class FakePlugin:
+    """Stands in for the gateway plugin: takes owner actions off the channel, records them, answers like builds.mjs."""
+    def __init__(self, dash, state):
+        self.dash, self.state, self.seen, self.stop = dash, Path(state) / 'procurator-build', [], False
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def close(self):
+        # 0.44.1: stop and wait, so the thread never touches the temporary folder while it is being removed
+        self.stop = True
+        self.t.join(3)
+
+    def run(self):
+        while not self.stop:
+            for a in self.dash.actions.wait(0.5)['actions']:
+                self.seen.append(a)
+                if a['kind'] == 'prepare':
+                    j = json.loads((self.state / 'jobs.json').read_text())
+                    nj = job(999, status='pending', hash='d' * 16, expiresAt=int(time.time() * 1000) + 1800000)
+                    nj['id'] = 'f' * 16
+                    nj['plan']['base_commit'] = C1
+                    nj['plan']['title'] = 'From packet ' + a['body']['packet']
+                    j['jobs'].append(nj)
+                    (self.state / 'jobs.json').write_text(json.dumps(j))
+                    rec = {'ok': True, 'id': nj['id'], 'status': 'awaiting_approval'}
+                elif a['kind'] == 'answers' and a['body']['question_id'] != 'q' * 12:
+                    rec = {'error': 'The builder asked a newer question. Read it and answer again.', 'conflict': True}
+                else:
+                    rec = {'ok': True, 'status': 'queued' if a['kind'] == 'approve' else 'running', 'message': a['kind'] + ' done'}
+                self.dash.actions.done(a['request_id'], rec)
+
+
+class Builds(unittest.TestCase):
+    setUp = TD.Tests.setUp
+    req = TD.Tests.req
+    login = TD.Tests.login
+
+    def seed(self, jobs, reports=None, builders=None):
+        st = Path(self.tmp.name) / 'state' / 'procurator-build'
+        (st / 'jobs.json').write_text(json.dumps({'jobs': jobs}))
+        for jid, r in (reports or {}).items():
+            (st / 'reports' / (jid + '.json')).write_text(json.dumps(r))
+        for name, b in (builders or {}).items():
+            (st / 'builders' / (name + '.json')).write_text(json.dumps(b))
+
+    def csrf_from(self, path='/'):
+        status, page = self.req(path)
+        self.csrf = re.search(r'name="csrf" content="([^"]+)"', page).group(1)
+
+    def public(self, verb, body, origin=ORIGIN):
+        h = {'Content-Type': 'application/json', **({'Origin': origin} if origin else {})}
+        status, out, headers = self.req('/api/passkey/' + verb, body, headers=h, raw=True)
+        return status, json.loads(out), headers
+
+    def enroll(self):
+        key = SoftKey(origin=ORIGIN, rp=RP)
+        token = self.dash.passkeys.enroll_link()
+        status, page = self.req('/passkey/enroll/' + token)
+        self.assertEqual(status, 200); self.assertIn('Create passkey', page)
+        st, o, _ = self.public('enroll/begin', {'token': token})
+        self.assertEqual(st, 200, o)
+        st, out, headers = self.public('enroll/finish', {'token': token, 'ceremony': o['ceremony'], 'label': 'Test phone', 'credential_id': W.b64u(key.cred), 'response': key.create(o)})
+        self.assertEqual(st, 200, out); self.assertEqual(len(out['recovery_codes']), 8)
+        c = http.cookies.SimpleCookie(headers['Set-Cookie'])[dashboard.COOKIE]
+        self.assertEqual(c['path'], '/'); self.assertTrue(c['secure'] and c['httponly'])
+        self.cookie = c.value
+        self.csrf_from()
+        return key, out['recovery_codes']
+
+    # ------------------------------------------------------------------ reading
+    def test_61_builds_paging_direct_links_and_real_timestamps(self):
+        self.login()
+        self.seed([job(i) for i in range(61)])
+        oldest = '%016x' % 0xa000000000000000
+        status, page = self.req('/builds/' + oldest)
+        self.assertEqual(status, 200); self.assertIn('Build number 0', page); self.assertNotIn('No build with that id', page)
+        self.assertNotIn('<b>Created</b><span>—', page, 'a createdAt in milliseconds still shows a time')
+        self.assertIn('Starting commit unrecorded', page)
+        status, page = self.req('/builds?page=3')
+        self.assertIn('Page 3 of 3', page); self.assertIn('Build number 0', page)
+        _, out = self.req('/api/builds?page=2')
+        self.assertEqual((out['total'], out['page'], len(out['builds'])), (61, 2, 25))
+        _, out = self.req('/api/builds')
+        self.assertEqual(len(out['builds']), 60, 'the pre-0.44 list response is unchanged')
+        _, out = self.req('/api/builds/' + oldest)
+        self.assertEqual(out['build']['title'], 'Build number 0')
+
+    def test_terminal_state_wins_and_not_run_unavailable_are_never_verified(self):
+        self.login()
+        a, b = job(1, status='cancelled'), job(2, status='done')
+        self.seed([a, b], {a['id']: {'status': 'waiting_owner', 'question': 'Old question?'},
+                           b['id']: {'status': 'done', 'pr_url': 'https://github.com/owner/demo/pull/3',
+                                     'verification': {'checks': [], 'review': None, 'passed': True, 'gaps': []}}})
+        _, page = self.req('/builds/' + a['id'])
+        self.assertNotIn('Old question?', page, 'a cancelled build shows no question')
+        _, page = self.req('/builds/' + b['id'])
+        self.assertIn('not verified', page); self.assertIn('Not run: the packet had no acceptance items', page)
+        self.assertIn('Unavailable: no independent review ran', page); self.assertIn('Merge blocked by this run: tests did not run', page)
+        self.assertIn('draft pr open', page)
+        self.assertNotIn('chip ok">verified', page)
+
+    # ------------------------------------------------------------------ authority
+    def test_telegram_session_reads_but_cannot_act(self):
+        self.login()
+        q = job(3, status='waiting_owner')
+        self.seed([q], {q['id']: {'status': 'waiting_owner', 'question': 'Keep the old API?'}})
+        _, page = self.req('/builds/' + q['id'])
+        self.assertIn('Needs your answer', page); self.assertIn('passkey sign-in', page); self.assertNotIn('id="b-answer"', page)
+        st, out = self.req('/api/builds/' + q['id'] + '/answers', {'request_id': 'r-00000001', 'question_id': 'q' * 12, 'text': 'yes'})
+        self.assertEqual(st, 400); self.assertIn('passkey sign-in', out['error'])
+        st, out = self.req('/api/builds/prepare', {'request_id': 'r-00000002', 'packet': 'demo'})
+        self.assertIn('passkey sign-in', out['error'])
+
+    def test_passkey_pages_need_this_origin_and_a_server_link(self):
+        st, out, _ = self.public('enroll/begin', {}, origin=None)
+        self.assertEqual(st, 403)
+        st, out, _ = self.public('enroll/begin', {}, origin='https://evil.example')
+        self.assertEqual(st, 403)
+        st, out, _ = self.public('enroll/begin', {})
+        self.assertEqual(st, 403); self.assertIn('enrollment link', out['error'])
+        self.assertEqual(self.req('/passkey/enroll/' + 'x' * 43)[0], 410)
+        st, out, _ = self.public('signin/begin', {})
+        self.assertEqual(st, 403, 'nothing to sign in with before enrollment')
+
+    def test_enroll_sign_in_answer_note_cancel_through_the_plugin(self):
+        key, codes = self.enroll()
+        plugin = FakePlugin(self.dash, Path(self.tmp.name) / 'state'); self.addCleanup(plugin.close)
+        # sign in again on a "second device" with the passkey
+        self.cookie = None
+        st, o, _ = self.public('signin/begin', {})
+        cred, resp = key.get(o)
+        st, out, headers = self.public('signin/finish', {'ceremony': o['ceremony'], 'credential_id': cred, 'response': resp})
+        self.assertEqual(st, 200, out)
+        self.cookie = http.cookies.SimpleCookie(headers['Set-Cookie'])[dashboard.COOKIE].value
+        self.csrf_from()
+        q = job(4, status='waiting_owner')
+        self.seed([q], {q['id']: {'status': 'waiting_owner', 'question': 'Keep the old API?'}})
+        _, page = self.req('/')
+        self.assertIn('Needs your attention', page); self.assertIn('/builds/' + q['id'], page)
+        _, page = self.req('/builds/' + q['id'])
+        self.assertLess(page.index('Needs your answer'), page.index('<h2>Details</h2>'), 'the open question comes before the metadata')
+        self.assertIn('id="b-answer"', page)
+        st, out = self.req('/api/builds/' + q['id'] + '/answers', {'request_id': 'ans-0000001', 'question_id': 'x' * 12, 'text': 'yes'})
+        self.assertEqual(st, 400); self.assertIn('newer question', out['error'])
+        st, out = self.req('/api/builds/' + q['id'] + '/answers', {'request_id': 'ans-0000002', 'question_id': 'q' * 12, 'text': 'Yes, keep it.'})
+        self.assertEqual(st, 200, out)
+        st, again = self.req('/api/builds/' + q['id'] + '/answers', {'request_id': 'ans-0000002', 'question_id': 'q' * 12, 'text': 'Yes, keep it.'})
+        self.assertEqual(again['message'], out['message'])
+        self.assertEqual(len([a for a in plugin.seen if a['request_id'] == 'ans-0000002']), 1, 'a repeated click is one action')
+        st, out = self.req('/api/builds/' + q['id'] + '/answers', {'request_id': 'ans-0000002', 'question_id': 'q' * 12, 'text': 'Something else'})
+        self.assertEqual(st, 400, 'same request id, different body')
+        self.req('/api/builds/' + q['id'] + '/notes', {'request_id': 'note-000001', 'text': 'Also the README.'})
+        self.req('/api/builds/' + q['id'] + '/cancel', {'request_id': 'stop-000001', 'expected_status': 'waiting_owner'})
+        kinds = [a['kind'] for a in plugin.seen]
+        self.assertEqual(kinds, ['answers', 'answers', 'notes', 'cancel'])
+        self.assertTrue(all(a['owner'] == {'principal': 'owner', 'method': 'passkey', 'cred_id': cred} for a in plugin.seen))
+
+    def test_prepare_review_and_passkey_bound_approval(self):
+        key, _ = self.enroll()
+        plugin = FakePlugin(self.dash, Path(self.tmp.name) / 'state'); self.addCleanup(plugin.close)
+        self.seed([job(5)], builders={'mac': {'label': 'Mac', 'seen_at': time.time() * 1000, 'repos': ['owner/demo'], 'contract': 2}})
+        st, out = self.req('/api/builds/prepare', {'request_id': 'prep-0000001', 'packet': 'demo'})
+        self.assertEqual(st, 200, out); self.assertTrue(out['go'].endswith('/builds/' + 'f' * 16))
+        bid = 'f' * 16
+        _, page = self.req('/builds/' + bid)
+        for want in ('Review before it runs', 'owner/demo', 'cccccccccccc', 'dddddddddddddddd', 'Mac (online)', 'Approve and queue'):
+            self.assertIn(want, page)
+        st, out = self.req('/api/builds/%s/approve/begin' % bid, {'hash': 'd' * 16, 'base_commit': 'e' * 40})
+        self.assertEqual(st, 400); self.assertIn('changed since this page loaded', out['error'])
+        st, o = self.req('/api/builds/%s/approve/begin' % bid, {'hash': 'd' * 16, 'base_commit': C1})
+        self.assertEqual(st, 200, o)
+        cred, resp = key.get(o)
+        st, out = self.req('/api/builds/%s/approve' % bid, {'request_id': 'appr-000001', 'ceremony': o['ceremony'], 'credential_id': cred, 'response': resp, 'hash': 'd' * 16, 'base_commit': C1})
+        self.assertEqual(st, 200, out); self.assertEqual(out['status'], 'queued')
+        appr = [a for a in plugin.seen if a['kind'] == 'approve']
+        self.assertEqual(len(appr), 1)
+        self.assertEqual(appr[0]['owner']['assertion'], {'build': bid, 'hash': 'd' * 16, 'base_commit': C1})
+        st, out = self.req('/api/builds/%s/approve' % bid, {'request_id': 'appr-000002', 'ceremony': o['ceremony'], 'credential_id': cred, 'response': resp, 'hash': 'd' * 16, 'base_commit': C1})
+        self.assertEqual(st, 400, 'the same passkey confirmation cannot be used twice')
+        # a confirmation for one build cannot approve another
+        st, o2 = self.req('/api/builds/%s/approve/begin' % bid, {'hash': 'd' * 16, 'base_commit': C1})
+        cred, resp = key.get(o2)
+        st, out = self.req('/api/builds/%s/approve' % ('a' * 16), {'request_id': 'appr-000003', 'ceremony': o2['ceremony'], 'credential_id': cred, 'response': resp, 'hash': 'd' * 16, 'base_commit': C1})
+        self.assertEqual(st, 400); self.assertIn('different build', out['error'])
+
+    def test_recovery_code_only_adds_a_passkey(self):
+        key, codes = self.enroll()
+        self.cookie = None
+        st, out, headers = self.public('recover', {'code': codes[0]})
+        self.assertEqual(st, 200, out)
+        self.cookie = http.cookies.SimpleCookie(headers['Set-Cookie'])[dashboard.COOKIE].value
+        st, _, h = self.req('/builds', raw=True)
+        self.assertEqual(st, 303); self.assertTrue(h['Location'].endswith('/passkey/add'))
+        self.assertEqual(self.req('/passkey/add')[0], 200)
+        st, out = self.req('/api/builds/prepare', {'request_id': 'r-00000009', 'packet': 'demo'}, headers={'X-Procurator-CSRF': 'x'})
+        self.assertEqual(st, 403)
+        st, o, _ = self.public('enroll/begin', {})
+        self.assertEqual(st, 200, o)
+
+    def test_revoking_a_passkey_signs_out_its_sessions(self):
+        key, _ = self.enroll()
+        self.assertEqual(self.req('/')[0], 200)
+        self.dash.passkeys.revoke(W.b64u(key.cred))
+        self.assertEqual(self.req('/')[0], 401)
+
+
+class Channel(unittest.TestCase):
+    def test_unpicked_action_is_answered_not_run_late(self):
+        import tempfile
+        from test_webauthn import FakeSessions
+        from build_actions import BuildActions
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        s = FakeSessions(str(Path(tmp.name) / 'x.sqlite3'))
+        t = [1000.0]
+        ba = BuildActions(s, now=lambda: t[0])
+        ba.submit('notes', {'id': 'a' * 16, 'text': 'hi'}, {'principal': 'owner'}, 'req-000001')
+        self.assertEqual(ba.receipt('req-000001'), {'pending': True, 'request_id': 'req-000001'})
+        t[0] += 121
+        self.assertTrue(ba.receipt('req-000001')['not_run'])
+        self.assertEqual(ba.wait(0)['actions'], [], 'a late plugin never gets it')
+        with self.assertRaises(PermissionError):
+            ba.submit('notes', {}, {'principal': 'model'}, 'req-000002')
+        with self.assertRaises(ValueError):
+            ba.submit('merge', {}, {'principal': 'owner'}, 'req-000003')
+        with self.assertRaises(ValueError):
+            ba.call('build_actions_wait', {}, False)
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class Audit0441(unittest.TestCase):
+    """0.44.1: the dashboard frontend audit's server-side fixes (the browser behaviour is in browser_tests/)."""
+    setUp = TD.Tests.setUp
+    req = TD.Tests.req
+    login = TD.Tests.login
+
+    def test_signed_out_pages_link_to_passkey_sign_in_and_come_back(self):
+        status, page = self.req('/builds/' + 'a' * 16)
+        self.assertEqual(status, 401)
+        self.assertIn('<a href="%s/signin?next=/builds/%s"' % (dashboard.ROOT, 'a' * 16), page)
+        status, out = self.req('/api/builds')
+        self.assertEqual((status, out['signed_out']), (401, True))
+        import dashboard_passkeys as DP
+        for good in ('/', '/settings', '/builds/' + 'a' * 16, '/packets/demo'):
+            self.assertEqual(DP.safe_next(good), good)
+        for bad in ('https://evil.example/', '//evil.example', '/api/builds', '/logout', '/../x', '/settings?x=1', 'settings', '/passkey/add'):
+            self.assertEqual(DP.safe_next(bad), '/', bad)
+        _, page = self.req('/signin?next=/settings')
+        self.assertIn('data-next="/settings"', page)
+        _, page = self.req('/signin?next=https://evil.example/')
+        self.assertIn('data-next="/"', page)
+
+    def test_telegram_link_sign_in_accepts_a_null_origin_but_not_another_site(self):
+        link = self.b.call('dashboard_link', {'return_link': True}, True)['link']
+        token = link.rsplit('/', 1)[1]
+        self.assertEqual(self.req('/login/' + token, raw=True, method='POST', headers={'Origin': 'https://evil.example', 'Content-Length': '0'})[0], 403)
+        self.assertEqual(self.req('/login/' + token, raw=True, method='POST', headers={'Origin': 'null', 'Content-Length': '0'})[0], 303,
+                         'Chrome sends Origin: null from this no-referrer page')
+
+    def test_pages_name_themselves_mark_the_current_section_and_allow_style_attributes(self):
+        self.login()
+        status, page, headers = self.req('/settings', raw=True)
+        self.assertIn('<title>Settings · PROCURATOR</title>', page)
+        self.assertIn('class="on" aria-current="page">Settings</a>', page)
+        self.assertIn('<a class="skip" href="#main">', page)
+        self.assertIn('<span aria-current="page">Settings</span>', page, 'the compact menu names the section')
+        self.assertIn('id="msg" class="msg" role="status"', page)
+        self.assertIn("style-src-attr 'unsafe-inline'", headers['Content-Security-Policy'])
+        self.assertIn("script-src 'nonce-", headers['Content-Security-Policy'])
+        self.assertLess(page.index('Dashboard devices'), page.index('Sign-in and passkeys'))
+        self.assertIn('aria-label="Daily budget in dollars"', page)
+        self.assertIn('Pause packet work (quiet mode)', page)
+
+    def test_new_build_opens_a_coding_compose_and_overview_carries_the_inbox(self):
+        self.login()
+        _, page = self.req('/compose?coding=1')
+        self.assertIn('<h2>New build</h2>', page); self.assertIn('<label for="c-seed">Repository and change</label>', page)
+        _, page = self.req('/compose')
+        self.assertIn('<h2>New packet</h2>', page)
+        _, out = self.req('/api/overview')
+        self.assertIn('id="attention"', out['attention_html'])
+        _, page = self.req('/')
+        self.assertIn('id="att-age"', page)
