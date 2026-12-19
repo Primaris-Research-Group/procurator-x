@@ -128,7 +128,7 @@ test('tools are main-agent only; commands are owner-only and plain text', async 
   const tools = [], commands = [];
   registerBuilds({registerTool: (f, o) => tools.push([f, o]), registerCommand: c => commands.push(c)}, builds, ctx => { if (!ctx.owner) throw new Error('Only the owner.'); });
   clearInterval(globalThis[Symbol.for('procurator.builds.sweep')]);
-  assert.deepEqual(tools.map(([, o]) => o.name), ['build_prepare', 'build_status', 'build_cancel']);
+  assert.deepEqual(tools.map(([, o]) => o.name), ['build_prepare', 'build_status', 'build_cancel', 'master_prepare']);
   assert.equal(tools[0][0]({agentId: 'phone'}), undefined);
   const prep = tools[0][0]({agentId: 'main'});
   const out = JSON.parse((await prep.execute('x', args)).content[0].text);
@@ -143,7 +143,8 @@ test('tools are main-agent only; commands are owner-only and plain text', async 
   const st = (await commands.find(c => c.name === 'buildstatus').handler({owner: true, args: ''})).text;
   assert.match(st, /Mac \(mac\): online/); assert.match(st, new RegExp(out.id + ' · queued · example-user/demo'));
   assert.ok(!/`/.test(st));
-  assert.deepEqual(commands.map(c => c.name), ['buildapprove', 'buildcancel', 'buildstatus', 'buildreview', 'buildfrom', 'buildnote', 'buildlog']);
+  assert.deepEqual(commands.map(c => c.name), ['buildapprove', 'buildcancel', 'buildstatus', 'buildreview', 'buildfrom', 'buildnote', 'buildlog',
+    'masterstatus', 'masterpause', 'masterresume', 'mastercontinue', 'masterextend', 'masteranswer', 'masterapprove', 'masterredraft']);
 });
 
 test('two builders: the review names who can run it; a named builder is respected', async () => {
@@ -440,4 +441,117 @@ test('0.44.0: long text is cut at a sentence; times are in the owner zone', () =
   assert.equal(cut('short', 60), 'short');
   assert.ok(!cut('x'.repeat(50) + ' ' + 'y'.repeat(50), 60).includes('y'));
   assert.match(clock(Date.UTC(2026, 10, 21, 17, 5)), /^12:05 PM$/);
+});
+
+// ------------------------------------------------------------------ PROCURATOR-X 0.2.0: master runs (master.mjs)
+const M = await import('./master.mjs');
+const EXAMPLE = (() => { try { return fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'config', 'MASTER.example.md'), 'utf8'); } catch { return null; } })();
+const MD = `---
+repo: example-user/demo
+builder: workbench
+---
+# Greet in Spanish
+
+## Goals
+- g1: src/hello.txt greets the reader in Spanish (it says hola).
+
+## Checks
+### g1 01-hola
+\`\`\`sh
+grep -q hola src/hello.txt
+\`\`\`
+
+## Scope
+- may change: src/
+- never change: README.md
+
+## Limits
+- share: 40%
+- quiet: 22:00-06:00
+- cycles: 30
+`;
+const workbench = machine('workbench', 'Workbench');
+
+test('X 0.2.0: MASTER.md parses like the box parses it, and bad plans are refused before anyone approves them', {skip: !EXAMPLE}, () => {
+  const p = M.parseMasterMarkdown(EXAMPLE);
+  assert.equal(p.repo, 'example-org/x-fixture'); assert.equal(p.builder, 'workbench'); assert.equal(p.model, 'sonnet');
+  assert.deepEqual(p.master.goals.map(g => g.id), ['g1', 'g2']);
+  assert.deepEqual(p.master.checks.map(c => `${c.goal}-${c.name}`), ['g1-01-arithmetic', 'g1-02-zero', 'g2-01-cli', 'g2-02-bad-input']);
+  assert.match(p.master.checks[1].script, /^python3 - <<'PY'\nfrom app import calc/);
+  assert.deepEqual(p.master.paths, ['app/', 'tests/']); assert.deepEqual(p.master.frozen, ['.github/', 'LICENSE']);
+  const n = M.normalizeMaster(p.master);
+  assert.equal(n.limits.cycle_minutes, 20); assert.equal(n.limits.quiet, ''); assert.equal(n.rigor.passes, 2); assert.equal(n.rigor.coverage, null);
+  assert.throws(() => M.normalizeMaster({goals: [{id: 'g1', text: 'short'}]}), /10 to 600/);
+  assert.throws(() => M.normalizeMaster({goals: [{id: 'g1', text: 'a long enough goal'}, {id: 'g2', text: 'another long goal'}], checks: [{goal: 'g1', name: '01-x', script: 'true'}]}), /g2 has none/);
+  assert.throws(() => M.normalizeMaster({...n, limits: {share: 500}}), /share must be a number from 10 to 100/);
+  assert.throws(() => M.normalizeMaster({...n, limits: {quiet: '9-5'}}), /HH:MM-HH:MM/);
+});
+
+test('X 0.2.0: a master run needs a contract-3 builder; its review says what approval covers; /buildapprove queues it pinned', async () => {
+  const {dir, sent, builds} = fixture(); mac(dir, {contract: 2});
+  await assert.rejects(builds.prepare({master_markdown: MD, request_id: 'master-0001'}), /No builder can run master runs yet/);
+  workbench(dir, {contract: 3, heads: {'example-user/demo': {main: 'a'.repeat(40)}}, heads_at: Date.now()});
+  const out = await builds.prepare({master_markdown: MD, request_id: 'master-0001'});
+  assert.equal(out.status, 'awaiting_approval');
+  const review = sent.at(-1).message;
+  for (const want of ['MASTER RUN REVIEW — ' + out.id, 'from main at aaaaaaaaaaaa', 'Claude Code on your plan', '• g1: src/hello.txt greets', 'Goal checks (yours, frozen from approval): g1-01-hola',
+    'Never: .procurator/master/, README.md', 'at most 40% of each 5-hour window', 'quiet 22:00-06:00', '30 cycles', 'ONE draft pull request', `/buildapprove ${out.id} `])
+    assert.ok(review.includes(want), 'review lacks: ' + want + '\n' + review);
+  const r = builds.find(builds.read(), out.id);
+  assert.equal(r.plan.kind, 'master'); assert.equal(r.plan.builder, 'workbench'); assert.equal(r.plan.max_minutes, 30); assert.equal(r.plan.base_commit, 'a'.repeat(40));
+  builds.approve(out.id, r.hash);
+  const q = JSON.parse(fs.readFileSync(path.join(dir, 'queue', out.id + '.json'), 'utf8'));
+  assert.equal(q.version, 2); assert.equal(q.plan.master.checks[0].script, 'grep -q hola src/hello.txt\n');
+  const tool = (await import('./builds.mjs'));
+  assert.ok(tool.addon.capabilityLines().some(l => l.includes('master_prepare')));
+});
+
+test('X 0.2.0: the box\'s orchestrator requests are answered as notes; parked objectives and the day reach the owner; commands become notes', async () => {
+  const {dir, sent, builds, tick} = fixture(); workbench(dir, {contract: 3});
+  const out = await builds.prepare({master_markdown: MD, request_id: 'master-0002'});
+  builds.approve(out.id, builds.find(builds.read(), out.id).hash);
+  const asked = [];
+  builds.orchestrate = async a => { asked.push(a); return a.kind === 'review' ? {verdict: 'request_changes', summary: 'x'.repeat(300), issues: Array.from({length: 12}, (_, i) => ({severity: 'medium', file: 'src/a.py', text: 'issue ' + i + ' ' + 'y'.repeat(200)}))} : a.kind === 'digest' ? {text: 'Two cycles kept.'} : {pick: 'o1', brief: 'Start with the file.', usage: {input: 5}}; };
+  const state = 'MASTER-STATE ' + JSON.stringify({v: 1, ph: 'cycles', c: 2, k: 1, x: 1, cp: 0, gp: [0, 1], sl: 0, why: '', am: 12.5, ab: 150, o: [['o1', 'o', 1, 'Say hola'], ['o2', 'p', 3, 'Add bye']]});
+  const prog = lines => fs.writeFileSync(path.join(dir, 'progress', out.id + '.jsonl'), lines.map(l => JSON.stringify({at: Date.now(), ...l})).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'claims', out.id + '.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'reports', out.id + '.json'), JSON.stringify({status: 'running', builder: 'workbench', summary: state}));
+  const diff = 'diff --git a/src/hello.txt b/src/hello.txt\n+hola\n'.repeat(20);
+  const parts = diff.match(/[\s\S]{1,340}/g);
+  prog([{t: 'result', name: 'master:cycle', text: 'Cycle 1 (o1): kept.'},
+    {t: 'info', name: 'master:need', text: JSON.stringify({r: 'aaaa0001', k: 'pick'})}, {t: 'info', name: 'master:data', text: 'aaaa0001:1/1:' + JSON.stringify({ready: ['o1']})},
+    {t: 'info', name: 'master:need', text: JSON.stringify({r: 'bbbb0002', k: 'review'})}, ...parts.map((p, i) => ({t: 'info', name: 'master:data', text: `bbbb0002:${i + 1}/${parts.length}:${p}`})),
+    {t: 'info', name: 'master:need', text: JSON.stringify({r: 'cccc0003', k: 'review'})}, {t: 'info', name: 'master:data', text: 'cccc0003:1/2:first half only'},
+    {t: 'question', name: 'master:park', text: 'o2: Should bye.txt be in English or Spanish?'}]);
+  await builds.sweep();
+  const notes = () => fs.readdirSync(path.join(dir, 'notes', out.id)).sort().map(f => JSON.parse(fs.readFileSync(path.join(dir, 'notes', out.id, f), 'utf8')).text);
+  let n = notes();
+  assert.equal(n.length, 2, 'the incomplete request waits for its second half');
+  assert.match(n[0], /^ORCH aaaa0001 \{"pick":"o1","brief":"Start with the file."\}$/, 'usage stays on the droplet');
+  assert.ok(n[1].startsWith('ORCH bbbb0002 ') && n[1].length <= 2000); assert.ok(JSON.parse(n[1].slice(14)).issues.length < 12, 'shortened to fit, still valid JSON');
+  assert.equal(asked[1].diff, diff, 'the diff is put back together exactly');
+  assert.deepEqual(asked[0].ready, ['o1']); assert.equal(asked[0].objectives[1].status, 'parked'); assert.deepEqual(asked[0].journal, ['Cycle 1 (o1): kept.']);
+  assert.ok(sent.some(m => m.message.startsWith('MASTER RUN QUESTION — ' + out.id) && m.message.includes(`/masteranswer ${out.id} o2 <your answer>`)));
+  const before = sent.length;
+  await builds.sweep();
+  assert.equal(notes().length, 2, 'each request is answered once'); assert.equal(sent.length, before, 'the question is sent once');
+  tick(3 * 60000); await builds.sweep();
+  assert.match(notes()[2], /^ORCH cccc0003 \{"error":"part of the request was lost on the way"\}$/);
+  assert.ok(!sent.some(m => /^Build .* · Claude Code on/.test(m.message)), 'no two-minute progress digests for a master run');
+  tick(24 * 3600000); await builds.sweep();
+  assert.ok(sent.some(m => m.message.startsWith(`Master run ${out.id} · Greet in Spanish — the day:\nTwo cycles kept.`)));
+  assert.ok(sent.some(m => m.message.startsWith(`Reminder: master run ${out.id}`) && m.message.includes('o2 Add bye')));
+  assert.match(builds.masterStatus(out.id), /building · cycle 2 \(1 kept, 1 discarded\) · goal checks 0\/1/);
+  assert.equal(builds.progress(out.id, 50).filter(e => e.name === 'master:data').length, 0, 'orchestrator traffic stays out of /buildlog');
+  builds.control(out.id, 'CONTROL: pause');
+  assert.equal(notes().at(-1), 'CONTROL: pause');
+  const plain = await builds.prepare({...args, request_id: 'plain-00001'}).catch(() => null);
+  if (plain) assert.throws(() => builds.control(plain.id, 'CONTROL: pause'), /not a master run/);
+  const view = builds.status(out.id).build;
+  assert.equal(view.kind, 'master'); assert.equal(view.master.checks_total, 1); assert.equal(view.summary, undefined);
+});
+
+test('X 0.2.0: fitNote never sends a note over 2,000 characters or broken JSON', () => {
+  const s = M.fitNote('abcd1234', {verdict: 'approve', summary: 'z'.repeat(5000), issues: []});
+  assert.ok(s.length <= 2000); assert.equal(JSON.parse(s.slice(14)).verdict, 'approve');
 });

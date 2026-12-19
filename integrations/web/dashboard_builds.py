@@ -12,6 +12,14 @@ Who may do what:
   * Approving needs a FRESH passkey assertion whose server-side challenge names this build, its plan digest and the
     pinned starting commit. A changed plan, a moved commit or an old question is a conflict and shows the current state.
   * A recovery-code session can only add a passkey and revoke old ones.
+
+PROCURATOR-X 0.2.0 (Dec 19 2026):
+  * Master runs (worker 1.8.0, master.py) show their phase, cycles, goal checks, objectives, the plan window and why they
+    sleep, from the "MASTER-STATE {json}" summary the box reports while the run goes. The orchestrator's own progress lines
+    (master:need, master:data) stay out of the live log.
+  * The terminal on the workbench (a test, off by default): x-terminal.sh on the control droplet writes
+    procurator-build/terminal.json and a Caddy route whose forward_auth asks GET api/x/terminal-auth here. That answers 200
+    only while the setting is on and the session signed in with an active passkey; anything else is "Not found." (404).
 """
 import json
 import re
@@ -86,6 +94,28 @@ class BuildViews:
                 out[os.path.basename(f)[:-5]] = b
         return out
 
+    def master_state(self, summary):
+        """The box's MASTER-STATE line as a dict (only the fields this page shows, checked), else None."""
+        s = str(summary or '')
+        if not s.startswith('MASTER-STATE '):
+            return None
+        try:
+            v = json.loads(s[len('MASTER-STATE '):])
+        except ValueError:
+            return None
+        if not isinstance(v, dict):
+            return None
+        num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
+        objs = []
+        for o in (v.get('o') if isinstance(v.get('o'), list) else [])[:40]:
+            if isinstance(o, list) and len(o) == 4:
+                objs.append({'id': str(o[0])[:16], 'status': {'o': 'open', 'd': 'done', 'p': 'parked'}.get(o[1], '?'), 'attempts': int(num(o[2])), 'title': str(o[3])[:60]})
+        gp = v.get('gp') if isinstance(v.get('gp'), list) and len(v['gp']) == 2 else [0, 0]
+        return {'phase': str(v.get('ph') or '')[:12], 'cycle': int(num(v.get('c'))), 'kept': int(num(v.get('k'))), 'discarded': int(num(v.get('x'))),
+                'clean_passes': int(num(v.get('cp'))), 'checks_passing': int(num(gp[0])), 'checks_total': int(num(gp[1])), 'sleep_until': num(v.get('sl')),
+                'sleep_why': str(v.get('why') or '')[:80], 'agent_min': num(v.get('am')), 'budget_min': num(v.get('ab')), 'objectives': objs,
+                'more': int(num(v.get('more'))), 'awaiting': str(v.get('q') or '')[:60]}
+
     def _view(self, job, builders=None):
         jid = str(job.get('id') or '')
         r = self.read_json(self.state / 'procurator-build' / 'reports' / (jid + '.json'), {}) if ID.match(jid) else {}
@@ -111,12 +141,14 @@ class BuildViews:
              'duration_s': r.get('duration_s') if isinstance(r.get('duration_s'), int) else None, 'cost_usd': r.get('cost_usd') if isinstance(r.get('cost_usd'), (int, float)) else None,
              'pr_url': pr_url, 'pr_state': r.get('pr_state') if r.get('pr_state') in ('OPEN', 'MERGED', 'CLOSED') else ('OPEN' if pr_url else None),
              'tests': self.build_tests(tests, r.get('pr_head')) if tests else None,
-             'summary': str(r.get('summary') or '')[:3000], 'message': str(r.get('message') or '')[:600], 'files': r.get('file_count'),
+             'summary': '' if str(r.get('summary') or '').startswith('MASTER-STATE ') else str(r.get('summary') or '')[:3000], 'message': str(r.get('message') or '')[:600], 'files': r.get('file_count'),
              'log_tail': str((tests or {}).get('output_tail') or '')[-2000:],
              'model': str(plan.get('model') or r.get('model') or '')[:64], 'question': question,
              'question_id': hashlib.sha256(question.encode()).hexdigest()[:12] if question else '',
              'late_result': str(job.get('lateResult') or '')[:12], 'notes': int(job.get('notes') or 0), 'approved_via': str(job.get('approvedVia') or '')[:12],
-             'progress': self.build_progress(jid) if status in ACTIVE or status in FINAL else [], 'verification': self.build_verification(r.get('verification')),
+             'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if not str(e.get('name') or '').startswith(('master:need', 'master:data'))],
+             'verification': self.build_verification(r.get('verification')), 'kind': 'master' if plan.get('kind') == 'master' else 'build',
+             'master': self.master_state(r.get('summary')),
              'plan': {k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')} if status == 'pending' else None}
         if status == 'pending':
             bl = builders if builders is not None else self._builder_files()
@@ -152,8 +184,25 @@ class BuildViews:
         return out
 
     # ---------------------------------------------------------------- API
+    def terminal_on(self):
+        """X 0.2.0: the workbench terminal setting (written by x-terminal.sh on this droplet): on, and not past its end."""
+        t = self.read_json(self.state / 'procurator-build' / 'terminal.json', {}) or {}
+        if not isinstance(t, dict) or t.get('on') is not True:
+            return False
+        until = secs(t.get('until'))
+        return not until or until > self.now()
+
     def build_api(self, method, parts, body, sid):
         """None when the path is not a build route (0.46.1: passkey routes moved to dashboard_passkeys.py)."""
+        if method == 'GET' and parts == ['x', 'terminal-auth']:
+            # Caddy's forward_auth for the workbench terminal. 2xx lets the request through; anything else is returned as is.
+            if not self.terminal_on():
+                raise ValueError('Not found.')
+            try:
+                self.need_passkey(sid)
+            except Exception:                            # no session, a Telegram session, a revoked passkey: all the same answer
+                raise ValueError('Not found.')
+            return {'terminal': 'allowed'}
         if method == 'GET':
             if parts == ['builds']:
                 if not str(body.get('page') or '').isdigit():
@@ -230,11 +279,18 @@ class BuildViews:
         tests = self.tests_cell(b['tests']) if b['tests'] else A.chip('tests not run', 'warn') if b['status'] in FINAL else ''
         return ' '.join(x for x in (build, pr, tests) if x)
 
+    def terminal_html(self):
+        if not self.terminal_on():
+            return ''
+        return ('<section class="card"><div class="row"><h2 class="inline">Workbench terminal</h2><a class="button" href="/assistant/x-terminal/" target="_blank" rel="noopener">Open terminal</a></div>'
+                '<p class="sub">A test: Claude Code and a shell on the workbench box, in a session that stays open when you close the tab. It needs your passkey sign-in. '
+                'What you run there skips build review; only the box\'s GitHub token and branch protection limit it. Turn it off on the droplet: <code>sudo bash x-terminal.sh off</code>.</p></section>')
+
     def page_builds(self, page=1):
         total = self.builds_count()
         new = '<a class="button" href="%s/compose?coding=1">New build</a>' % D().ROOT
         if not total:
-            return ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
+            return self.terminal_html() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
                     'save the coding packet, then <b>Review build</b> on the packet. You approve it here with your passkey.</p></section>') % new
         pages = max(1, (total + PAGE - 1) // PAGE)
         page = min(max(1, page), pages)
@@ -251,7 +307,7 @@ class BuildViews:
             nav = '<p class="sub">%s Page %d of %d %s</p>' % (
                 ('<a href="%s/builds?page=%d">&larr; Newer</a> ·' % (D().ROOT, page - 1)) if page > 1 else '', page, pages,
                 ('· <a href="%s/builds?page=%d">Older &rarr;</a>' % (D().ROOT, page + 1)) if page < pages else '')
-        return '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
+        return self.terminal_html() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
 
     def build_review_html(self, b, can_act):
         p = b['plan'] or {}
@@ -277,6 +333,29 @@ class BuildViews:
             esc('the test command saved on %s for this repo (shown in the result)' % (' or '.join(x['label'] for x in el) or 'the builder')),
             (esc(b['mission']) + (' step ' + esc(b['step']) if b['step'] else '')) if b['mission'] else '—', esc(b['hash']), esc(D().when(b['expires'])) if b['expires'] else '—',
             esc(p.get('goal') or ''), acc, approve)
+
+    def master_html(self, b):
+        m = b.get('master')
+        if b.get('kind') != 'master':
+            return ''
+        if not m:
+            return '<section class="card wide"><h2>Master run</h2><p class="sub">Waiting for the workbench to report the run\'s state.</p></section>'
+        phase = {'setup': 'setting up', 'cycles': 'building', 'rigor': 'rigor pass', 'finish': 'finishing', 'done': 'done'}.get(m['phase'], m['phase'] or '?')
+        sleep = ''
+        if m['sleep_until'] and m['sleep_until'] > self.now():
+            sleep = '<div class="msg">Sleeping until %s: %s.</div>' % (esc(D().when(m['sleep_until'])), esc(m['sleep_why'] or ''))
+        chip = {'done': 'ok', 'open': '', 'parked': 'warn'}
+        rows = ''.join('<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+            esc(o['id']), A.chip(o['status'], chip.get(o['status'], '')), esc(o['title']), o['attempts'] or '') for o in m['objectives'])
+        if m['more']:
+            rows += '<tr><td colspan="4" class="sub">%d more (see ledger.json on the branch)</td></tr>' % m['more']
+        return ('<section class="card wide" aria-labelledby="m-h"><h2 id="m-h">Master run</h2>%s<div class="kv"><b>Phase</b><span>%s</span><b>Cycles</b><span>%d (%d kept, %d discarded)</span>'
+                '<b>Goal checks</b><span>%d of %d pass</span><b>Clean rigor passes</b><span>%d in a row</span><b>Plan window</b><span>%s of %s min of agent time</span></div>'
+                '<table class="mini"><thead><tr><th>Objective</th><th>Status</th><th>Title</th><th>Attempts</th></tr></thead><tbody>%s</tbody></table>'
+                '<p class="sub">Steer: a note goes to the next cycle. Pause, resume, answers and limits: /masterpause, /masterresume, /masteranswer, /masterextend in Telegram. '
+                'Ledger and journal: <code>.procurator/master/</code> on branch <code>procurator/%s</code>.</p></section>') % (
+            sleep, esc(phase), m['cycle'], m['kept'], m['discarded'], m['checks_passing'], m['checks_total'], m['clean_passes'],
+            esc('%g' % m['agent_min']), esc('%g' % m['budget_min']), rows or '<tr><td colspan="4" class="sub">No objectives yet.</td></tr>', esc(b['id']))
 
     def page_build(self, bid, sid=None):
         b = self.build(bid)
@@ -323,9 +402,10 @@ class BuildViews:
             esc({'dashboard': 'on the dashboard (passkey)', 'telegram': 'in Telegram'}.get(b['approved_via'], '—')), esc(b['message'] or '—'))
         return ('<div id="build" data-build="%s" data-status="%s" data-updated="%s"><p id="b-conn" class="msg" role="status" aria-live="polite" hidden></p>'
                 '<p id="b-msg" class="msg" role="status" aria-live="polite" tabindex="-1" hidden></p>%s'
-                '<section class="card wide"><div class="row"><h2 class="inline">Build %s</h2>%s</div>%s<div class="actions">%s</div>%s%s</section>'
+                '%s<section class="card wide"><div class="row"><h2 class="inline">%s %s</h2>%s</div>%s<div class="actions">%s</div>%s%s</section>'
                 '%s<section class="card wide"><h2>Details</h2>%s<h2 style="margin-top:12px">Agent summary</h2><pre>%s</pre><h2>Test output (tail)</h2><pre>%s</pre></section></div>') % (
-            esc(b['id']), esc(b['status']), esc(int(b['updated'])), first, esc(b['id'][:8]), self.stage_chips(b), late, stop, steer, self.merge_line(b), live, meta,
+            esc(b['id']), esc(b['status']), esc(int(b['updated'])), first, self.master_html(b), 'Master run' if b.get('kind') == 'master' else 'Build', esc(b['id'][:8]),
+            self.stage_chips(b), late, stop, steer, self.merge_line(b), live, meta,
             esc(b['summary'] or '(none)'), esc(b['log_tail'] or '(none)'))
 
     def merge_line(self, b):

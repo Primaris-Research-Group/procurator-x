@@ -1,11 +1,15 @@
 {
   "id": "x",
-  "title": "PROCURATOR-X: code builds on your machines (coding, Claude Code, the professional dashboard)",
-  "requires": {"core": ">=0.56.1 <0.58.0", "layer_api": 1},
+  "title": "PROCURATOR-X: code builds and master runs on your machines and workbench box (Claude Code on your plan)",
+  "requires": {
+    "core": ">=0.56.1 <0.60.0",
+    "layer_api": 1
+  },
   "broker": {
     "actions": {
       "build_actions_wait": "build_actions:broker_action",
-      "build_action_done": "build_actions:broker_action"
+      "build_action_done": "build_actions:broker_action",
+      "master_orchestrate": "master_orchestrator:broker_action"
     }
   },
   "dashboard": {
@@ -15,13 +19,26 @@
     "pages": "build_pages",
     "attention": "build_attention_li",
     "js": "dashboard_builds:JS",
-    "tabs": [{"slug": "builds", "label": "Builds", "group": "Work", "after": "library"}],
-    "next": ["/builds/[a-f0-9]{16}"]
+    "tabs": [
+      {
+        "slug": "builds",
+        "label": "Builds",
+        "group": "Work",
+        "after": "library"
+      }
+    ],
+    "next": [
+      "/builds/[a-f0-9]{16}"
+    ]
   },
   "plugin": {
-    "modules": ["builds.mjs"]
+    "modules": [
+      "builds.mjs"
+    ]
   },
-  "connectors": ["builds.json"],
+  "connectors": [
+    "builds.json"
+  ],
   "files": [
     "integrations/web/addons/x.json",
     "integrations/web/build_actions.py",
@@ -35,6 +52,12 @@
     "integrations/builder/install-wsl.sh.in",
     "integrations/builder/dist/install-procurator-builder-wsl.sh",
     "integrations/builder/README.md",
-    "integrations/builder/test_builder.py"
+    "integrations/builder/test_builder.py",
+    "integrations/web/master_orchestrator.py",
+    "integrations/web/test_master_orchestrator.py",
+    "integrations/web-plugin/master.mjs",
+    "integrations/builder/master.py",
+    "integrations/builder/install-server.sh.in",
+    "integrations/builder/dist/install-procurator-builder-server.sh"
   ]
 }

@@ -307,3 +307,60 @@ class Audit0441(unittest.TestCase):
         self.assertIn('id="attention"', out['attention_html'])
         _, page = self.req('/')
         self.assertIn('id="att-age"', page)
+
+
+
+class X020(unittest.TestCase):
+    """PROCURATOR-X 0.2.0: the master run card and the workbench terminal's gate."""
+    setUp = TD.Tests.setUp
+    req = TD.Tests.req
+    login = TD.Tests.login
+    seed, csrf_from, public, enroll = Builds.seed, Builds.csrf_from, Builds.public, Builds.enroll
+
+    def test_master_run_card_shows_the_box_state_and_hides_orchestrator_traffic(self):
+        self.login()
+        m = job(7, status='running')
+        m['plan'].update({'kind': 'master', 'title': 'Greet in Spanish'})
+        state = 'MASTER-STATE ' + json.dumps({'v': 1, 'ph': 'cycles', 'c': 4, 'k': 3, 'x': 1, 'cp': 0, 'gp': [1, 2], 'sl': int(time.time()) + 3600,
+                                             'why': 'quiet hours (22:00-06:00)', 'am': 42.5, 'ab': 150, 'o': [['o1', 'd', 0, 'Say hola'], ['o2', 'p', 3, 'Add <b>bye</b>']]})
+        self.seed([m], {m['id']: {'status': 'running', 'summary': state}})
+        st = Path(self.tmp.name) / 'state' / 'procurator-build' / 'progress'
+        st.mkdir(parents=True, exist_ok=True)
+        (st / (m['id'] + '.jsonl')).write_text('\n'.join(json.dumps(e) for e in [
+            {'t': 'result', 'text': 'Cycle 3 (o1): kept, objective done.', 'name': 'master:cycle', 'at': 1795000000000},
+            {'t': 'info', 'text': '{"r":"aaaa0001","k":"review"}', 'name': 'master:need', 'at': 1795000000001},
+            {'t': 'info', 'text': 'aaaa0001:1/1:diff --git SECRET-LOOKING-DIFF', 'name': 'master:data', 'at': 1795000000002}]) + '\n')
+        _, page = self.req('/builds/' + m['id'])
+        self.assertIn('<h2 id="m-h">Master run</h2>', page); self.assertIn('4 (3 kept, 1 discarded)', page); self.assertIn('1 of 2 pass', page)
+        self.assertIn('42.5 of 150 min of agent time', page); self.assertIn('Sleeping until', page); self.assertIn('quiet hours', page)
+        self.assertIn('Add &lt;b&gt;bye&lt;/b&gt;', page, 'titles from the box are escaped')
+        self.assertIn('Cycle 3 (o1): kept, objective done.', page)
+        self.assertNotIn('SECRET-LOOKING-DIFF', page); self.assertNotIn('MASTER-STATE', page)
+        self.assertIn('<h2 class="inline">Master run ', page)
+        _, out = self.req('/api/builds/' + m['id'])
+        self.assertEqual(out['build']['master']['checks_total'], 2); self.assertEqual(out['build']['kind'], 'master'); self.assertEqual(out['build']['summary'], '')
+
+    def test_workbench_terminal_is_off_by_default_and_needs_a_passkey_session(self):
+        flag = Path(self.tmp.name) / 'state' / 'procurator-build' / 'terminal.json'
+        self.login()
+        self.seed([job(1)])
+        st, _ = self.req('/api/x/terminal-auth')
+        self.assertEqual(st, 404, 'off by default')
+        _, page = self.req('/builds')
+        self.assertNotIn('Workbench terminal', page)
+        flag.write_text(json.dumps({'on': True, 'until': 0}))
+        st, _ = self.req('/api/x/terminal-auth')
+        self.assertEqual(st, 404, 'a Telegram session never opens the terminal')
+        _, page = self.req('/builds')
+        self.assertIn('Workbench terminal', page); self.assertIn('href="/assistant/x-terminal/"', page)
+        self.cookie = None
+        st, _ = self.req('/api/x/terminal-auth')
+        self.assertNotEqual(st, 200, 'no session, no terminal')
+        self.enroll()
+        st, out = self.req('/api/x/terminal-auth')
+        self.assertEqual(st, 200, out); self.assertEqual(out['terminal'], 'allowed')
+        flag.write_text(json.dumps({'on': True, 'until': int(time.time()) - 5}))
+        st, _ = self.req('/api/x/terminal-auth')
+        self.assertEqual(st, 404, 'past its end the setting is off')
+        flag.write_text(json.dumps({'on': 'yes'}))
+        self.assertEqual(self.req('/api/x/terminal-auth')[0], 404, 'only a real true turns it on')

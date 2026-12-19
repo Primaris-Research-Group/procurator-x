@@ -13,6 +13,9 @@ import fs from 'node:fs';
 import {edition} from './connector-gate.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+// PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
+import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
+let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
 const OWNER_SESSION = 'agent:main:main';
@@ -275,9 +278,36 @@ export class Builds {
   }
   // progress/<id>.jsonl (relay-written): the last n entries, each {t, text, name?, at}.
   progress(id, n = 15) {
+    return this.progressAll(id).filter(e => !INTERNAL(e)).slice(-n);   // 0.2.0: a master run's orchestrator traffic is not shown
+  }
+  progressAll(id) {
     if (!ID.test(id ?? '')) return [];
     let lines; try { lines = fs.readFileSync(path.join(this.dir, 'progress', id + '.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { return []; }
-    return lines.slice(-n).map(l => { try { const e = JSON.parse(l); return {t: clean(e.t, 10), text: clean(e.text, 400), name: clean(e.name, 40) || null, at: Number(e.at) || 0}; } catch { return null; } }).filter(Boolean);
+    return lines.map(l => { try { const e = JSON.parse(l); return {t: clean(e.t, 10), text: String(e.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 400), name: clean(e.name, 40) || null, at: Number(e.at) || 0}; } catch { return null; } }).filter(Boolean);
+  }
+  // 0.2.0: <ms>-<seq><rand>.json (the relay's pattern). The sequence keeps two notes written in the same millisecond in
+  // the order they were written (a pause then a resume, two orchestrator answers); the relay delivers them sorted by name.
+  noteFile() {
+    NOTE_SEQ = (NOTE_SEQ + 1) % 0x10000;
+    return `${String(this.now()).padStart(13, '0')}-${NOTE_SEQ.toString(16).padStart(4, '0')}${crypto.randomBytes(2).toString('hex')}.json`;
+  }
+  // 0.2.0: a note from PROCURATOR itself (the orchestrator's answer, a master run control), not counted as the owner's note.
+  systemNote(id, text) {
+    if (!ID.test(id ?? '')) throw new Error('No build with that id.');
+    const d = path.join(this.dir, 'notes', id);
+    fs.mkdirSync(d, {recursive: true, mode: 0o700});
+    atomic(path.join(d, this.noteFile()), {text: String(text).slice(0, 2000), at: this.now()});
+  }
+  control(id, text) {
+    const r = this.find(this.read(), id);
+    if (r.plan?.kind !== 'master') throw new Error(`Build ${r.id} is not a master run.`);
+    if (!ACTIVE.includes(r.status) || r.status === 'queued') throw new Error(`Master run ${r.id} is ${r.status.replace(/_/g, ' ')}; it reads instructions only while the box runs it.`);
+    this.systemNote(r.id, text);
+    return {id: r.id, queued: true};
+  }
+  masterStatus(id) {
+    const r = this.find(this.read(), id);
+    return statusText(r, masterState(this.report(r.id)?.summary), clock);
   }
   progressLine(e) {
     const t = e.at ? clock(e.at) + ' ' : '';
@@ -306,7 +336,7 @@ export class Builds {
     if (!ACTIVE.includes(r.status) || r.status === 'queued') throw new Error(`Build ${r.id} is ${r.status.replace(/_/g, ' ')}; notes reach the agent only while it is working.`);
     const d = path.join(this.dir, 'notes', r.id);
     fs.mkdirSync(d, {recursive: true, mode: 0o700});
-    const name = `${String(this.now()).padStart(13, '0')}-${crypto.randomBytes(4).toString('hex')}.json`;
+    const name = this.noteFile();
     atomic(path.join(d, name), {text: msg, at: this.now()});
     r.notes = (r.notes ?? 0) + 1; this.save(j);
     return {id: r.id, status: r.status, queued: true, answers_question: r.status === 'waiting_owner'};
@@ -333,7 +363,7 @@ export class Builds {
     return heads.length ? heads[0].heads[plan.repo][plan.base] : null;
   }
   async prepare(args, {deliver = 'telegram'} = {}) {
-    const {requestId, plan, mission, step} = validatePlan(args, this.builders());
+    const {requestId, plan, mission, step} = args?.master_markdown != null ? validateMasterPlan(args, this.builders()) : validatePlan(args, this.builders());
     const commit = this.pin(plan);
     if (commit) plan.base_commit = commit;
     const hash = digest(plan);
@@ -362,6 +392,7 @@ export class Builds {
   }
   review(r) {
     const p = r.plan;
+    if (p.kind === 'master') return masterReview(r, this.runsOn(p));
     return [`BUILD REVIEW — ${r.id}`,
       `Repo: ${p.repo} (from ${p.base}${p.base_commit ? ' at ' + p.base_commit.slice(0, 12) : ', newest commit when it starts'}) · ${AGENTS[p.agent]}${p.model ? ' (' + p.model + ')' : ''}` + (p.review === 'off' ? ' · no independent review' : ` · reviewed by ${p.review && p.review !== 'auto' ? AGENTS[p.review] : 'the other agent'}${p.review_model ? ' (' + p.review_model + ')' : ''}`),
       'Runs on: ' + this.runsOn(p),
@@ -407,13 +438,14 @@ export class Builds {
   view(r) {
     const rep = this.report(r.id);
     const status = r.status === 'pending' && r.expiresAt <= this.now() ? 'expired' : r.status;
-    return {id: r.id, status, repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined, created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
+    return {id: r.id, status, kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
+      repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined, created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
       ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`} : {}),
       ...(rep ? {builder: rep.builder ? this.labelOf(rep.builder) : undefined, builder_status: rep.status, message: rep.message || undefined, question: rep.question || undefined, question_id: rep.question ? questionId(rep.question) : undefined, started_commit: rep.base_commit || undefined, pr_url: rep.pr_url || undefined, branch: rep.branch || undefined, tests: rep.tests ? testsLine(rep.tests, rep.pr_head) : undefined,
         test_state: rep.tests ? testsState(rep.tests, rep.pr_head) : undefined,
         failing_tests: rep.tests?.failures?.length ? rep.tests.failures.slice(0, 10).map(f => `${f.since === 'base' ? '[already failing] ' : f.since === 'new' ? '[new] ' : ''}${f.name}${f.message ? ': ' + f.message : ''}`) : undefined,
         verification: rep.verification || undefined, pr_state: rep.pr_state || undefined, merged_at: rep.merged_at || undefined,
-        files_changed: rep.file_count, summary: rep.summary || undefined, minutes: rep.duration_s ? Math.round(rep.duration_s / 60) : undefined} : {})};
+        files_changed: rep.file_count, summary: rep.summary && !rep.summary.startsWith('MASTER-STATE ') ? rep.summary : undefined, minutes: rep.duration_s ? Math.round(rep.duration_s / 60) : undefined} : {})};
   }
   status(id) {
     const j = this.read();
@@ -544,11 +576,20 @@ export class Builds {
       }
       const send = async (kind, text) => { if (r.notified[kind]) return; try { await this.notify(text, `${r.id}:${kind}`); r.notified[kind] = this.now(); changed = true; } catch {} };
       const on = where({label: this.labelOf(r.builder)});
-      if (rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
+      const isMaster = r.plan.kind === 'master';
+      if (isMaster && rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
+        // 0.2.0: a master run's question names its own commands (/masterapprove, /masteranswer, /masterextend…)
+        r.askedQuestion = rep.question; changed = true;
+        await send('q:' + digest(rep.question), `MASTER RUN ${r.id} needs you (${r.plan.title}):\n\n${rep.question}`);
+      }
+      if (isMaster && rep && WORKING.includes(r.status)) {
+        try { if (await masterSweep(this, r, rep, {send: (k, t) => send(k, t), now: this.now})) changed = true; } catch {}
+      }
+      if (!isMaster && rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
         r.askedQuestion = rep.question; r.notified['q:' + digest(rep.question)] = undefined; changed = true;
         await send('q:' + digest(rep.question), `BUILD QUESTION — ${r.id} (${r.plan.title})\n${AGENTS[r.plan.agent]} needs your decision:\n\n${rep.question}\n\nAnswer with: /buildnote ${r.id} your answer\n(It waits up to the builder's limit, then uses its judgement.)`);
       }
-      if (rep && ['running', 'testing'].includes(r.status) && rep.progress_count > (r.digestedCount ?? 0) && this.now() - (r.lastDigest ?? 0) >= PROGRESS_DIGEST_MS) {
+      if (!isMaster && rep && ['running', 'testing'].includes(r.status) && rep.progress_count > (r.digestedCount ?? 0) && this.now() - (r.lastDigest ?? 0) >= PROGRESS_DIGEST_MS) {
         const fresh = this.progress(r.id, 6);
         if (fresh.length) {
           r.digestedCount = rep.progress_count; r.lastDigest = this.now(); changed = true;
@@ -603,6 +644,7 @@ export function registerBuilds(api, builds, ownerContext) {
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
+    master_prepare: {...MASTER_TOOL, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}); }},
   };
   for (const [name, d] of Object.entries(tools)) api.registerTool?.(ctx => ctx.agentId === 'main' ? {name, label: name, description: d.description,
     parameters: {type: 'object', properties: d.properties, required: d.required, additionalProperties: false},
@@ -647,6 +689,7 @@ export function registerBuilds(api, builds, ownerContext) {
     return [`Build ${r.id} · ${r.status.replace(/_/g, ' ')} · ${r.plan.repo} · ${r.plan.title}${r.plan.model ? ' · ' + r.plan.model : ''}`, ...(rep?.question ? ['', 'Waiting for you: ' + rep.question, `Answer: /buildnote ${r.id} …`] : []), '',
       ...(lines.length ? lines : ['No progress reported yet.']), ...(ACTIVE.includes(r.status) ? ['', `Steer: /buildnote ${r.id} <text> · Stop: /buildcancel ${r.id}`] : [])].join('\n');
   });
+  registerMasterCommands(cmd, builds);   // 0.2.0: /masterstatus, /masterpause, /masterresume, /mastercontinue, /masterextend, /masteranswer, /masterapprove, /masterredraft
   // 0.44.0: dashboard build actions (owner-checked by the dashboard) arrive over the broker's owner socket.
   const AKEY = Symbol.for('procurator.builds.actions');
   if (builds.brokerCall && !globalThis[AKEY]) { globalThis[AKEY] = true; builds.actionLoop().catch(() => { globalThis[AKEY] = false; }); }
@@ -667,6 +710,7 @@ export const addon = Object.freeze({
    const buildStore=new Builds('/home/node/.openclaw/procurator-build',gateway);
    buildStore.ownerMessage=text=>broker('owner_message',{text},true).then(r=>r?.sent===true,()=>false);   // 0.34.1: copy buttons on BUILD REVIEW
    buildStore.brokerCall=(action,args)=>broker(action,args,true);   // 0.44.0: dashboard build actions arrive over the owner socket
+   buildStore.orchestrate=args=>broker('master_orchestrate',args,true);   // X 0.2.0: a master run's orchestrator, on this droplet's own API key
    const builds=registerBuilds(api,buildStore,ownerContext);
    // A finished build (Nov 6): its coding-agent cost goes to the usage meter and to its packet's budget; the PR becomes step evidence.
    builds.onFinish=async(r,rep)=>{
@@ -687,7 +731,8 @@ export const addon = Object.freeze({
     return builds;
   },
   // The capability card and the boundaries summary (capabilities.mjs) and the manual section (support.mjs).
-  capabilityLines: () => edition() === 'x' ? [`• Code builds on their own machines (always-on Windows PC, Mac; Claude Code or Codex with their subscriptions): build_prepare (a BUILD.md via markdown=, optional model) → their /buildapprove → a builder clones the repo, works on a new branch, runs the repo's tests and opens a DRAFT pull request; the owner follows it live (progress messages, /buildlog), steers with /buildnote, and a QUESTION from the agent waits for them; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed; never put secrets in a packet.`] : [],
-  boundaryLines: () => ['Code builds (your Windows PC and Mac)', '  Asks you: every build (/buildapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, running commands on your machines from the server'],
-  manualSections: () => ({builds: ['Code builds', `build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant.`]}),
+  capabilityLines: () => edition() === 'x' ? [`• Code builds on their own machines (always-on Windows PC, Mac; Claude Code or Codex with their subscriptions): build_prepare (a BUILD.md via markdown=, optional model) → their /buildapprove → a builder clones the repo, works on a new branch, runs the repo's tests and opens a DRAFT pull request; the owner follows it live (progress messages, /buildlog), steers with /buildnote, and a QUESTION from the agent waits for them; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed; never put secrets in a packet.`,
+    `• Master runs on their workbench box (PROCURATOR-X 0.2.0): master_prepare (a MASTER.md of end goals with frozen goal checks) → their /buildapprove → the box cycles on one branch with Claude Code on their plan until every goal check passes and two rigor passes are clean, then opens ONE draft pull request. They answer parked objectives with /masteranswer, follow with /masterstatus, pause and resume with /masterpause and /masterresume, stop with /buildcancel.`] : [],
+  boundaryLines: () => ['Code builds (your Windows PC, Mac and workbench box)', '  Asks you: every build and every master run (/buildapprove); goal checks the planner drafted (/masterapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, an API key on the workbench box, running commands on your machines from the server'],
+  manualSections: () => ({builds: ['Code builds', `build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant. Master runs (PROCURATOR-X 0.2.0, the workbench box): master_prepare with a MASTER.md → /buildapprove → cycles until every goal check passes and two rigor passes are clean → one draft pull request. Commands: /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft.`]}),
 });
