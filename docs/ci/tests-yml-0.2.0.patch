@@ -1,0 +1,25 @@
+--- a/.github/workflows/tests.yml
++++ b/.github/workflows/tests.yml
+@@ -9,7 +9,12 @@
+     steps:
+       - uses: actions/checkout@v4
+       - name: installer script syntax
+-        run: bash -n install-x.sh && bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
++        run: |
++          bash -n install-x.sh && bash -n x-terminal.sh
++          bash -n integrations/builder/dist/install-procurator-builder-wsl.sh && bash -n integrations/builder/dist/install-procurator-builder-server.sh
++          python3 integrations/builder/bundle.py && git diff --exit-code -I 'Generated [0-9]{4}-[0-9]{2}-[0-9]{2} with worker' integrations/builder/dist/   # built installers match their sources
++      - name: the fixture repository's own tests
++        run: cd fixtures/x-fixture-repo && python3 -m unittest discover -s tests -v
+   with-core:
+     runs-on: ubuntu-24.04
+     env:
+@@ -50,7 +55,7 @@
+           python3 integrations/web/connectors.py policy integrations/web-plugin/connector-policy.json
+           python3 integrations/web/addons.py check
+           (cd integrations/builder && python3 -m unittest -q)   # the builder talks to core's build relay
+-          cd integrations/web && python3 -m unittest -q test_dashboard_builds test_agents test_addons test_dashboard test_connectors
++          cd integrations/web && python3 -m unittest -q test_dashboard_builds test_master_orchestrator test_agents test_addons test_dashboard test_connectors
+           cd ../web-plugin && node --test builds.test.mjs agents.test.mjs
+   secrets:
+     runs-on: ubuntu-24.04

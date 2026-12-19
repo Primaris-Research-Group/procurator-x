@@ -10,8 +10,13 @@ PROCURATOR-X adds code builds to [PROCURATOR](https://github.com/Primaris-Resear
 Composer's interview) becomes a verified draft pull request, built on your own Mac or Windows PC by Claude Code or Codex.
 You approve each build, follow it live, steer it, and answer its questions; nothing is merged or deployed by it.
 
-It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.56.1 <0.58.0`, layer interface 1), and it only adds files:
-the builds connector, the Builds tab, the build-action channel and the builder worker.
+**0.2.0 adds the workbench box and master runs** (see `docs/master-runs.md`): a server of its own where Claude Code runs
+on your Claude plan, and a MASTER.md of end goals that the box keeps building, testing and tightening until every goal
+check passes and two rigor passes find nothing, with one approval at the start and one draft pull request at the end.
+A web terminal on the box can be opened from the dashboard (a test, off by default). Not yet proven on a live box.
+
+It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.56.1 <0.60.0`, layer interface 1), and it only adds files:
+the builds connector, the Builds tab, the build-action channel, the master-run orchestrator and the builder worker.
 
 ## Install
 
@@ -25,17 +30,23 @@ the builds connector, the Builds tab, the build-action channel and the builder w
    PROCURATOR first says whether it takes this release; the script then saves what it replaces, copies the add-on's files and
    restarts PROCURATOR with them. The Builds tab appears on the dashboard. `sudo bash install-x.sh --undo` goes back; `--remove`
    takes the add-on off.
-3. Set up a builder on your Mac or Windows PC (below). Builders pull approved work over their own restricted key; the box never
-   runs anything on them.
+3. Set up a builder on your Mac or Windows PC, or the workbench box (`integrations/builder/dist/install-procurator-builder-server.sh`,
+   see `docs/master-runs.md`). Builders pull approved work over their own restricted key; PROCURATOR never runs anything on them.
 
 ## What is in this repository
 
 ```
 integrations/web/addons/x.json   the add-on manifest: its extension points and every file it owns
-integrations/web/                build_actions.py (owner actions from the dashboard), dashboard_builds.py (Builds tab), builds.json
-integrations/web-plugin/         builds.mjs: build_prepare, build_status, build_cancel, /buildapprove, /buildnote, /buildlog
-integrations/builder/            worker.py (the builder for your Mac or PC), its Windows installer and tests
+integrations/web/                build_actions.py (owner actions from the dashboard), dashboard_builds.py (Builds tab, master run card,
+                                 terminal gate), master_orchestrator.py (the master run's API calls), builds.json
+integrations/web-plugin/         builds.mjs: build_prepare, build_status, build_cancel, /buildapprove, /buildnote, /buildlog;
+                                 master.mjs: master_prepare, /masterstatus, /masterpause, /masterresume, /masteranswer, ...
+integrations/builder/            worker.py (the builder), master.py (master runs, workbench box), the Windows and server installers, tests
+x-terminal.sh                    the dashboard terminal's route and tunnel user, run on the PROCURATOR droplet
+config/                          BUILD.example.md, MASTER.example.md
+fixtures/x-fixture-repo/         the lab repository for the live gates, and its four BUILD packets
 docs/builds.md                   how builds work, the BUILD.md format, approvals and limits
+docs/master-runs.md              the workbench box, MASTER.md, the loop, its guards and the proof still to run
 ```
 
 ## Tests
@@ -43,7 +54,7 @@ docs/builds.md                   how builds work, the BUILD.md format, approvals
 `tests/` checks `install-x.sh` against a core checkout (`PROCURATOR_CORE_DIR=/path/to/procurator-core python3 -m unittest
 discover -s tests`). The add-on's own tests run inside a PROCURATOR checkout with these files copied in:
 `PROCURATOR_NO_KEYS=1 python3 -m unittest` in `integrations/web` and `integrations/builder`, and `node --test` in
-`integrations/web-plugin`.
+`integrations/web-plugin`. The master-run tests drive a fake Claude Code; they prove the worker's logic, not Claude Code's behaviour.
 
 ## License
 

@@ -1,5 +1,7 @@
 # Code builds (PROCURATOR-X): write a packet, pick a model, steer it live, get a verified pull request
 
+Long self-propagating runs toward end goals, on the workbench box: see `master-runs.md`.
+
 PROCURATOR-X turns a plain Markdown packet into a **draft pull request** on your own Mac or PC. The coding agent (Claude Code or Codex, on your own subscription) works in a fresh clone with pushing disabled; the server never runs commands on your machine, and nothing is merged or deployed by itself.
 
 Since 0.31.0 a build is interactive: you follow it in Telegram, the agent's questions reach you, and your replies steer it. Since 0.32.0 every pull request arrives **verified**: the agent's own acceptance checks and the repo's tests have run, a second agent has reviewed the diff, and (when configured) screenshots of the running app are attached.

@@ -1,0 +1,123 @@
+# Master runs and the workbench box (PROCURATOR-X 0.2.0)
+
+A **master run** takes a plan of end goals (`MASTER.md`) and keeps building, testing and tightening code on the workbench
+box until every goal check passes and two rigor passes in a row find nothing. You approve once at the start, answer when a
+parked objective needs you, and merge the one draft pull request at the end. Nothing is merged or deployed by X.
+
+Status: built and tested against a scratch PROCURATOR tree. **Not yet run on a real box** (live gates A4 and G1–G7 below).
+
+## The pieces
+
+| Machine | Runs | Holds | Never holds |
+|---|---|---|---|
+| PROCURATOR droplet | the dashboard, the build store, the relay, the orchestrator's small API calls | your API keys | code being built |
+| The workbench box (a droplet of its own, 4 vCPU / 8 GB, Ubuntu 24.04) | the builder as the unprivileged user `procurator`, Claude Code, the tests, the web terminal on its loopback | your Claude Code token (`claude setup-token`), a GitHub token limited to named repositories | any API key, personal data, browser profiles, vault keys |
+
+| Work | Runs on |
+|---|---|
+| Cycles, gates, ratchet, guards, ledger | worker code on the box (`master.py`), no model |
+| Implement, run tests, fix; planner; adversarial tests | Claude Code on the box, **on your Claude plan** |
+| Pick the next objective and write its brief, whole-diff review, judging adversarial failures, the daily digest | the API, from the droplet (`master_orchestrator.py`; a different model from the implementer) |
+
+If the droplet does not answer at a cycle boundary, the box takes the next objective in ledger order. If the API review
+cannot run, the box reviews with Claude Code on a different model (Opus, or Sonnet when the implementer is Opus).
+
+## 1. Set up the box (once)
+
+1. Create the droplet (4 vCPU, 8 GB, Ubuntu 24.04, same region as PROCURATOR, SSH by key). On it, as root:
+   `PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh`
+   (from `integrations/builder/dist/`). It refuses to run on the PROCURATOR droplet itself.
+2. Register the key it prints: on your Mac, `bash bin/setup-builder.sh --enroll workbench '<key>'`.
+3. Your plan, for unattended runs: `claude setup-token` on a computer with a browser, then on the box
+   `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py set-claude-token`.
+4. GitHub: a fine-grained token limited to the repositories this box may work on (Contents and Pull requests: read and
+   write; **no Workflows permission**): `sudo -u procurator -H gh auth login --with-token < token.txt`, then delete the file.
+5. Allow a repository: `... worker.py add-repo OWNER/NAME --test "<command>"`. On this box `add-repo` refuses a repository
+   whose default branch is not protected on GitHub, and one with a workflow that deploys on a push to any branch
+   (`--allow-unprotected` / `--allow-push-workflows` override, for the fixture only). Optional: `--coverage "<cmd>"` and
+   `--mutation "<cmd>"` for rigor passes T3 and T6 (they must print `COVERAGE: <n>` / `MUTATION SCORE: <n>`).
+
+The box's settings (`config.json`): `subscription_only` (the builder will not start an agent if `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN` or `CLAUDE_API_KEY` is in its environment, and the systemd unit unsets them), `require_protected`,
+`review: opus`. At a plan limit an ordinary build or a master run **waits for the reset** and carries on
+(`--continue` for an ordinary build; a master run discards the half-done cycle and runs it again).
+
+## 2. Write a MASTER.md
+
+See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x-fixture-repo/`).
+
+| Section | What it holds |
+|---|---|
+| front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles) |
+| `## Goals` | `- g1: …` end states in plain words (1–12 goals) |
+| `## Checks` | `### g1 01-name` and a `sh` block: commands that exit 0 when the goal is met. **Yours** for the first lab runs; leave the section out and the planner drafts them for you to approve (`/masterapprove ID DIGEST`) |
+| `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them |
+| `## Scope` | `may change:` paths, `never change:` paths. `.procurator/master/` is always frozen |
+| `## Rigor` | clean passes (2), reruns (3), coverage bar or off, mutation on/off, adversarial on/off, reviewer api/box |
+| `## Limits` | share of each plan window (50%), window (5h), quiet hours (`22:00-06:00` or off), timezone, cycles, days, attempts (3), stall (5), cycle minutes |
+| `## Ask` | what the run decides itself and what it must ask |
+
+## 3. Start it and follow it
+
+- In the messenger: hand the assistant the MASTER.md (tool `master_prepare`). You get one **MASTER RUN REVIEW** with the
+  goals, your checks, scope, limits and the starting commit, and approve it with `/buildapprove ID HASH`. That approval
+  covers the whole run: goals, checks, limits and starting commit are fixed by it.
+- `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall) ·
+  `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective) ·
+  `/masterapprove ID DIGEST` / `/masterredraft ID <what to change>` (drafted checks) · `/buildcancel ID` stops it.
+- Once a day: a short digest of the day, and a reminder for each parked objective.
+- The dashboard's Builds tab shows a **Master run** card: phase, cycles kept and discarded, goal checks passing,
+  agent time used in the window, sleeping and why, and each objective.
+- On the box itself (no droplet involved, for lab runs): `worker.py master run MASTER.md`, `master status|pause|resume|stop ID`.
+
+## 4. What a run does
+
+1. **Start**: clone at the approved commit, branch `procurator/<id>`, baseline the tests, commit the frozen checks to
+   `.procurator/master/goals/`, plan objectives (or take the plan's), push.
+2. **Cycle**, repeated: pick an objective (the orchestrator, or ledger order), a fresh Claude Code session works on it
+   inside the box profile (no git commit/push/reset, no `gh`, no `ssh`, no edits under `.procurator/master/`), then the
+   gate: frozen paths untouched; no test deleted, skipped or stripped of assertions unless the objective says so; no
+   goal check that passed now fails; no new test failure against the baseline. Pass: the cycle is kept (one commit,
+   pushed). Fail: discarded whole, the attempt counted; after 3 attempts the objective is **parked** with a question and
+   the run goes on. A cycle that reports `BLOCKED:` is parked at once.
+3. **Governor** before every cycle: paused, plan-limit sleep, quiet hours, the run's share of the window, cycle and day
+   limits (asks), five cycles in a row without progress (asks).
+4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
+   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal (a failure the judge
+   accepts becomes an objective, and its test joins the suite); T6 mutation (if set). Any finding becomes an objective
+   and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
+5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
+
+## 5. The terminal in the dashboard (a test, off by default)
+
+On the box: `PROCURATOR_HOST=root@<droplet> bash install-procurator-builder-server.sh --terminal on` (ttyd + tmux on the
+box's loopback, and an outbound tunnel). On the droplet: `sudo bash x-terminal.sh on '<the key it printed>' [--hours 8]`
+adds a Caddy route that asks the dashboard first: only a session signed in **with a passkey**, only while the setting is
+on, gets through; everything else is "not found". The tmux session survives a closed tab. `x-terminal.sh off` and
+`--terminal off` turn it off; `x-terminal.sh status` says what is on. A core reinstall rewrites the Caddyfile and so
+removes the route (the safe side).
+
+## 6. Proof still to run
+
+| Gate | Shows |
+|---|---|
+| A4 | Four builds on the fixture from the messenger (`fixtures/x-fixture-repo/builds/`): one passes, one fails its tests, one is cancelled, one asks |
+| G1 | A one-goal plan with your checks reaches all checks pass unattended |
+| G2 | Seeded traps (edit a goal check, break an earlier goal, delete a failing test) are each rejected |
+| G3 | The worker killed mid-cycle resumes without losing kept work |
+| G4 | The run sleeps at its share of the window and at a plan limit, and wakes on the reset |
+| G5 | Several objectives, one blocked: parked, the rest finished, picked up after the answer |
+| G6 | Rigor finds the fixture's seeded defect (`fixtures/SEEDED_DEFECT.md`), fixes it, ends after two clean passes |
+| G7 | The first real plan, on `procurator-x` itself |
+
+G1–G6 have matching automated tests against a fake Claude Code (`MasterRunTests` in `integrations/builder/test_builder.py`).
+They prove the worker's logic, not Claude Code's behaviour or your plan's limits.
+
+## 7. Limits to know
+
+- A goal no command can verify cannot end a run.
+- The plan's usage is shared with your own Claude Code and chats; pacing (a share of agent time per window) and quiet
+  hours exist for that. The box cannot read how much of your plan is left.
+- Anthropic's pages say the advertised plan limits assume ordinary individual use; they do not say where a continuous,
+  paced loop falls. That is Anthropic's call.
+- One run at a time. Each other user signs in with their own plan or key; X never passes one person's plan to another.
