@@ -23,12 +23,19 @@ Commands:
                          [--test-report "reports/*.xml"] [--test-env NAME=value]
   worker.py remove-repo OWNER/NAME
   worker.py list
+  worker.py set-claude-token             save the token from `claude setup-token` (unattended runs on the owner's plan)
+  worker.py master run MASTER.md --repo OWNER/NAME [--base main]   a master run from this box's own command line (1.8.0)
+  worker.py master status|pause|resume|stop ID                     a local master run's state, or a note to it
+1.8.0 (Dec 19 2026, PROCURATOR-X 0.2.0): the workbench box. subscription_only (the box's installer turns it on): Claude Code
+runs on the owner's plan, never on an API key in its environment; a plan usage limit pauses the build until it resets instead
+of failing it; require_protected: add-repo refuses a repo whose default branch is not protected; master runs (master.py, next
+to this file): a master plan of end goals, cycles on one branch until every goal check passes and two rigor passes are clean.
 Standard library only (macOS python3 3.8+, Ubuntu python3).
 """
 import argparse, errno, fcntl, fnmatch, glob, hashlib, json, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
-VERSION = '1.7.1'  # 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.0'  # 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -99,13 +106,34 @@ DEFAULT_CONFIG = {
                        'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(ls:*)'],
     # Codex 0.166 removed --full-auto: workspace-write sandbox (no network, writes only inside the clone).
     'codex_args': ['--sandbox', 'workspace-write', '--color', 'never'],
+    # The workbench box (1.8.0; install-server.sh writes these). subscription_only: Claude Code runs on the owner's plan
+    # (claude-oauth-token or its own sign-in); an API key in the worker's environment stops the build, and none ever reaches
+    # the agent. limit_waits: how many times a build waits for the plan's usage limit to reset (limit_sleep_s when the
+    # message names no time). require_protected: add-repo refuses a repo whose default branch is not protected, or whose
+    # workflows deploy on a push to any branch. master: settings of master runs (master.py).
+    'subscription_only': False,
+    'limit_waits': 3,
+    'limit_sleep_s': 1800,
+    'require_protected': False,
+    'master': {},
     'repos': {},
 }
+# 1.8.0: what makes Claude Code bill an API account instead of the owner's plan. Never passed to the agent on a subscription box.
+API_KEY_VARS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_API_KEY')
+# A plan usage limit as Claude Code reports it. The wording has changed between versions ("Claude AI usage limit reached|<epoch>",
+# "You've hit your limit · resets 3pm (America/New_York)", "5-hour limit reached ∙ resets 2am"); to be confirmed on the box's
+# pinned version. Unknown wording falls back to limit_sleep_s.
+LIMIT = re.compile(r'usage limit reached|limit reached|hit your (?:usage |session |weekly )?limit|out of (?:extra )?usage|limit will reset|limit resets', re.I)
+LIMIT_EPOCH = re.compile(r'\|(\d{10})\b')
+LIMIT_CLOCK = re.compile(r'resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+/[A-Za-z_/+-]+|UTC)\))?', re.I)
 FORBIDDEN_FILE = re.compile(r'(^|/)(\.env(\.[^/]*)?|[^/]*\.pem|[^/]*\.key|[^/]*\.p12|[^/]*\.pfx|id_rsa[^/]*|id_ed25519[^/]*|id_ecdsa[^/]*'
                             r'|\.npmrc|\.pypirc|\.netrc|credentials[^/]*\.json|[^/]*service[-_]account[^/]*\.json|secrets?\.(json|ya?ml|toml|env))$', re.I)
 FORBIDDEN_DIR = re.compile(r'^(\.git/|state/|\.ssh/|\.aws/|\.config/gh/)')
 CHECKS_DIR = '.procurator/checks/'
 CONTRACT = 2           # 1.7.0: checks out the commit pinned in a version-2 queue packet and reports it before the agent starts
+# 1.8.0: contract 3 = can run master runs (master.py sits next to this file: the workbench box's installer puts it there).
+if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'master.py')):
+    CONTRACT = 3
 HEADS_EVERY_S = 300    # how often the branch heads of the allowed repos are read (gh api, this machine's sign-in)
 TEST_GATE = 'procurator: test-gate'
 _heads = {'at': 0.0, 'heads': {}}
@@ -405,6 +433,7 @@ class Job(threading.Thread):
         self.proc = None
         self.test_env = None                             # 1.6.0: environment for checks, tests and the preview (test_env_for)
         self.baseline = None                             # 1.6.0: the tests on the base commit (run_baseline)
+        self.limit_hit = None                            # 1.8.0: {'reset': epoch or None, 'text'} when the plan limit stopped the agent
 
     # --- reporting -------------------------------------------------------------------------------------------
     def report(self, status, **fields):
@@ -488,10 +517,7 @@ class Job(threading.Thread):
                 allowed.append('Bash(%s:*)' % job['test'])
             allowed += ['Bash(%s)' % b for b in job['allow_bash']]
             model = ['--model', job['model']] if job['model'] else []
-            env = None
-            token = claude_token()
-            if token:
-                env = dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN=token)
+            env = agent_env(cfg)                         # 1.8.0: on a subscription box, never an API key
             if not job.get('live'):
                 argv = [tool(cfg, 'claude'), '-p', prompt, '--output-format', 'json'] + model + list(cfg['claude_args']) + ['--allowedTools', ','.join(allowed)]
                 code, out = self.run_cmd(argv, self.repo_dir, job['minutes'] * 60, logpath=agent_log, env=env)
@@ -499,8 +525,14 @@ class Job(threading.Thread):
                 summary, cost = result.get('result') or '', result.get('total_cost_usd')
                 if result.get('is_error') and not summary:
                     summary = 'Claude Code reported an error: ' + str(result.get('subtype', ''))
+                hit, reset = plan_limit(summary or out[-2000:])
+                if hit:
+                    self.limit_hit = {'reset': reset, 'text': (summary or out[-300:])[:300]}
                 return code, summary, cost, out
             argv = [tool(cfg, 'claude'), '-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose'] + model + list(cfg['claude_args']) + ['--allowedTools', ','.join(allowed)]
+            if getattr(self, 'resume_next', False):      # 1.8.0: after a plan-limit wait, the same conversation continues
+                argv.insert(2, '--continue')
+                self.resume_next = False
             return self.stream_claude(argv, prompt, env, agent_log, job, on_done)
         last = os.path.join(job_dir, 'codex-last-message.txt')
         model = ['-m', job['model']] if job['model'] else []
@@ -579,6 +611,14 @@ class Job(threading.Thread):
                             cost = ev['total_cost_usd']
                         if ev.get('is_error') and not summary:
                             summary = 'Claude Code reported an error: ' + str(ev.get('subtype', ''))
+                        hit, reset = plan_limit(summary) if ev.get('is_error') or LIMIT.search(summary or '') else (False, None)
+                        if hit:                                  # 1.8.0: the plan's usage limit; execute() waits and continues
+                            self.limit_hit = {'reset': reset, 'text': summary[:300]}
+                            live.add('info', 'Claude plan usage limit reached' + (' (resets %s)' % time.strftime('%H:%M', time.localtime(reset)) if reset else ''))
+                            closed = True
+                            p.stdin.close()
+                            last_text = ''
+                            continue
                         notes = live.flush(force=True)
                         question = None if nudged else find_question(summary or last_text)
                         if notes:
@@ -969,10 +1009,7 @@ class Job(threading.Thread):
                 argv = [tool(cfg, 'claude'), '-p', prompt, '--output-format', 'json', '--permission-mode', 'default',
                         '--allowedTools', 'Read,Grep,Glob,LS,Bash(git diff:*),Bash(git log:*),Bash(git show:*)',
                         '--disallowedTools', 'Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(git checkout:*),Bash(git reset:*)'] + (['--model', model] if model else [])
-                env = None
-                token = claude_token()
-                if token:
-                    env = dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN=token)
+                env = agent_env(cfg)
                 code, raw = self.run_cmd(argv, self.repo_dir, 900, logpath=review_log, env=env)
                 out = str(parse_claude(raw).get('result') or raw)
             else:
@@ -1077,7 +1114,25 @@ class Job(threading.Thread):
             except OSError:
                 pass
 
+    def wait_for_limit(self, reset, why="the Claude plan's usage limit"):
+        """1.8.0: sleep until the plan's usage limit resets (or limit_sleep_s when the time is unknown), reporting every five
+        minutes so the owner sees why, and /buildcancel still stops it at once. Waiting never counts against the time limit."""
+        until = reset if reset and reset > time.time() else time.time() + int(self.cfg.get('limit_sleep_s', 1800) or 1800)
+        until = min(until, time.time() + 8 * 86400)
+        while time.time() < until:
+            self.report('running', message=clip('Paused until %s: %s. It continues by itself then; /buildcancel stops it.'
+                                                % (time.strftime('%a %H:%M', time.localtime(until)), why), 600))
+            if self.cancel_event.wait(min(300, max(1, until - time.time()))):
+                raise Cancelled()
+
     def execute(self):
+        if (self.packet.get('plan') or {}).get('kind') == 'master':
+            try:
+                import master                             # 1.8.0: next to this file on the workbench box
+            except ImportError:
+                raise JobError('This builder cannot run master runs: master.py is not installed next to worker.py. Master runs are '
+                               'for the workbench box (install-procurator-builder-server.sh).')
+            return master.MasterRun(self, _this_module()).execute()
         cfg = self.cfg
         job = validate(self.packet, cfg)
         self.gitbin, gh = tool(cfg, 'git'), tool(cfg, 'gh')
@@ -1125,6 +1180,18 @@ class Job(threading.Thread):
         self.report('running', model=job['model'] or None, message='%s%s is working (limit %d min)' % (AGENT_LABEL[job['agent']], (' (' + job['model'] + ')') if job['model'] else '', job['minutes']))
         agent_log = os.path.join(job_dir, 'agent.log')
         code, summary, cost, out = self.run_agent(job, cfg, job_dir, prompt, agent_log, on_done=self.verify)
+        waits = 0
+        while self.limit_hit and job['agent'] == 'claude' and waits < int(cfg.get('limit_waits', 3) or 0):
+            # 1.8.0: the plan's usage limit stopped the agent. Wait for the reset, then the same conversation continues.
+            waits += 1
+            hit, self.limit_hit = self.limit_hit, None
+            self.wait_for_limit(hit.get('reset'))
+            self.report('running', message='The plan limit has reset; %s continues' % AGENT_LABEL['claude'])
+            self.resume_next = True
+            code, summary, cost, out = self.run_agent(job, cfg, job_dir, CONTINUE_PROMPT, agent_log, on_done=self.verify)
+        if self.limit_hit:
+            raise JobError("Claude Code stopped at the plan's usage limit (%d wait%s used). Nothing was pushed; approve the build again later."
+                           % (waits, '' if waits == 1 else 's'))
         if code == 124:
             raise JobError('%s ran past the %d-minute limit and was stopped. Nothing was pushed.' % (AGENT_LABEL[job['agent']], job['minutes']))
         self.live.flush(force=True)
@@ -1182,6 +1249,19 @@ class Job(threading.Thread):
                     **({'cost_usd': float(cost)} if isinstance(cost, (int, float)) else {}))
         track_pr(self.id, job['repo'], m[-1])
         log('build %s done: %s' % (self.id, m[-1]))
+
+
+CONTINUE_PROMPT = ('CONTINUE: the Claude plan\'s usage limit interrupted this session. It has reset. Your work so far is still in this '
+                   'folder. Carry on with the same task from where you stopped, then finish exactly as the first message asked.')
+
+
+def _this_module():
+    """This module, for master.py (it needs Job's helpers and this module's exception classes, not a second copy of them)."""
+    m = sys.modules.get(__name__)
+    if m is not None and getattr(m, 'Job', None) is Job:
+        return m
+    import types
+    return types.SimpleNamespace(**globals())
 
 
 class Live:
@@ -1800,6 +1880,67 @@ def claude_token():
         return None
 
 
+def agent_env(cfg):
+    """The environment Claude Code runs with. On a subscription box (1.8.0) no API key ever reaches it, and an API key in the
+    worker's own environment stops the build: Claude Code would bill that key instead of the owner's plan. Elsewhere it is
+    the worker's environment, as before, plus the saved token. None = inherit unchanged (no token, not a subscription box)."""
+    token = claude_token()
+    if cfg.get('subscription_only'):
+        found = [k for k in API_KEY_VARS if os.environ.get(k)]
+        if found:
+            raise JobError('%s is set in the builder\'s environment. This box runs Claude Code on the owner\'s plan only; remove it from '
+                           'the service\'s environment (systemctl edit procurator-builder) and restart the builder.' % found[0])
+        if not token and not os.path.exists(os.path.join(HOME, '.claude', '.credentials.json')):
+            raise JobError('No Claude sign-in on this box. Make a token with  claude setup-token  on a computer with a browser, then on '
+                           'the box:  python3 ~/Procurator/builder/worker.py set-claude-token')
+        env = {k: v for k, v in os.environ.items() if k not in API_KEY_VARS}
+    elif token:
+        env = dict(os.environ)
+    else:
+        return None
+    if token:
+        env['CLAUDE_CODE_OAUTH_TOKEN'] = token
+    return env
+
+
+def plan_limit(text_, now=None):
+    """(True, reset time or None) when Claude Code stopped at the plan's usage limit, else (False, None). The reset time comes
+    from an epoch after a bar ("…reached|1766170000") or a clock ("resets 3pm (America/New_York)"); a clock without a zone is
+    the box's local time; a time already past means the same time tomorrow."""
+    t = str(text_ or '')
+    if not LIMIT.search(t):
+        return False, None
+    now = time.time() if now is None else now
+    m = LIMIT_EPOCH.search(t)
+    if m and now - 60 < int(m.group(1)) < now + 8 * 86400:
+        return True, float(m.group(1))
+    m = LIMIT_CLOCK.search(t)
+    if m:
+        hour, minute, ampm, zone = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or '').lower(), m.group(4)
+        if ampm == 'pm' and hour < 12:
+            hour += 12
+        if ampm == 'am' and hour == 12:
+            hour = 0
+        if hour < 24 and minute < 60:
+            try:
+                import datetime as _dt
+                tz = None
+                if zone:
+                    try:
+                        from zoneinfo import ZoneInfo
+                        tz = ZoneInfo('UTC' if zone.upper() == 'UTC' else zone)
+                    except Exception:  # noqa: BLE001  an unknown zone: the box's own clock
+                        tz = None
+                base = _dt.datetime.fromtimestamp(now, tz) if tz else _dt.datetime.fromtimestamp(now)
+                at = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if at.timestamp() <= now:
+                    at += _dt.timedelta(days=1)
+                return True, at.timestamp()
+            except (ValueError, OverflowError, OSError):
+                pass
+    return True, None
+
+
 def parse_claude(out):
     text = out.strip()
     for candidate in [text] + list(reversed(text.splitlines())):
@@ -1874,13 +2015,32 @@ def single_instance():
     return fd
 
 
+def resumable_master(cfg, build_id):
+    """1.8.0: the saved packet of a master run that was interrupted (restart, crash) and has not finished, else None."""
+    d = os.path.join(os.path.expanduser(cfg.get('builds_dir') or '~/Procurator/builds'), build_id, 'master')
+    try:
+        with open(os.path.join(d, 'packet.json')) as f:
+            packet = json.load(f)
+        with open(os.path.join(d, 'state.json')) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(packet, dict) or packet.get('id') != build_id or not isinstance(state, dict):
+        return None
+    return None if state.get('phase') in ('done', 'failed', 'stopped') else packet
+
+
 def recover(cfg):
-    """A build that was running when the machine restarted or the builder was killed: tell the owner, once."""
+    """A build that was running when the machine restarted or the builder was killed: tell the owner, once. 1.8.0: a master
+    run is not lost: its packet comes back, and run_loop starts it again from its ledger and its branch."""
     try:
         with open(CURRENT) as f:
             cur = json.load(f)
     except (OSError, ValueError):
-        return
+        return None
+    if ID.match(str(cur.get('id', ''))) and (packet := resumable_master(cfg, cur['id'])) is not None:
+        log('master run %s resumes after a builder restart' % cur['id'])
+        return packet
     if ID.match(str(cur.get('id', ''))):
         try:
             relay(cfg, 'report ' + cur['id'], {'status': 'failed', 'message': 'The builder restarted (sleep, restart or crash) while this build was running. '
@@ -1888,11 +2048,12 @@ def recover(cfg):
             log('build %s marked failed after a builder restart' % cur['id'])
         except Exception as e:  # noqa: BLE001
             log('could not report the interrupted build %s yet: %s' % (cur['id'], e))
-            return
+            return None
     try:
         os.remove(CURRENT)
     except OSError:
         pass
+    return None
 
 
 def run_loop(once=False):
@@ -1916,7 +2077,11 @@ def run_loop(once=False):
     while not stop.is_set():
         cfg = load_config()
         if not (job and job.is_alive()) and os.path.exists(CURRENT):
-            recover(cfg)
+            resumed = recover(cfg)
+            if resumed:
+                job = Job(resumed, cfg)
+                job.resumed = True
+                job.start()
         try:
             busy = job.id if job and job.is_alive() else None
             resp = relay(cfg, 'hello', hello_payload(cfg, busy))
@@ -2006,6 +2171,81 @@ def cmd_check(_args):
     return 0 if ok else 1
 
 
+PUSH_DEPLOY = re.compile(r'\b(deploy|deployment|publish|release|kubectl|helm|terraform\s+apply|flyctl|vercel|netlify|gh-pages|aws\s+s3\s+sync|'
+                         r'firebase\s+deploy|wrangler|heroku|ssh\s+[^\n]*@|rsync\s)', re.I)
+
+
+def push_triggers_any_branch(text_):
+    """Whether a GitHub Actions workflow runs on a push to ANY branch: `on: push`, `on: [push, …]`, or an `on:` block whose
+    `push:` has no branches, branches-ignore or tags filter. Indentation-based, enough for the files people write by hand."""
+    lines = str(text_ or '').splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r'^(?:on|"on"|\'on\'|true)\s*:\s*(.*)$', line)
+        if not m:
+            continue
+        inline = m.group(1).split('#')[0].strip()
+        if inline:
+            return bool(re.search(r'\bpush\b', inline)) and not re.search(r'branches|tags', inline)
+        for j in range(i + 1, len(lines)):
+            row = lines[j]
+            if row.strip() and not row[:1].isspace():
+                break                                    # the next top-level key: the on: block ended
+            pm = re.match(r'^(\s+)push\s*:\s*(.*)$', row)
+            if not pm:
+                continue
+            rest = pm.group(2).split('#')[0].strip()
+            if rest and rest not in ('{}', 'null', '~'):
+                return not re.search(r'branches|tags', rest)
+            indent = len(pm.group(1))
+            for k in range(j + 1, len(lines)):
+                sub = lines[k]
+                if not sub.strip():
+                    continue
+                if len(sub) - len(sub.lstrip()) <= indent:
+                    break
+                if re.match(r'^\s+(branches|branches-ignore|tags)\s*:', sub):
+                    return False
+            return True
+        return False
+    return False
+
+
+def push_deploy_workflows(files):
+    """{name: text} of a repo's workflows -> the names that run on a push to any branch and look like they deploy or publish.
+    A branch the builder pushes (procurator/<id>) would set those off."""
+    return sorted(n for n, t in files.items() if push_triggers_any_branch(t) and PUSH_DEPLOY.search(str(t or '')))
+
+
+def branch_protected(gh, repo, branch, run=subprocess.run):
+    """True / False from GitHub (branches API, readable without admin rights), None when GitHub could not be asked."""
+    try:
+        r = run([gh, 'api', 'repos/%s/branches/%s' % (repo, branch), '--jq', '.protected'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return {'true': True, 'false': False}.get(r.stdout.strip())
+
+
+def repo_workflows(gh, repo, branch, run=subprocess.run):
+    """{path: text} of .github/workflows on that branch (up to 20 files), {} when there are none, None when unreadable."""
+    import base64
+    try:
+        r = run([gh, 'api', 'repos/%s/contents/.github/workflows?ref=%s' % (repo, branch), '--jq', '.[].path'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return {} if 'Not Found' in (r.stderr + r.stdout) else None
+    out = {}
+    for path in [x for x in r.stdout.split() if x.endswith(('.yml', '.yaml'))][:20]:
+        try:
+            c = run([gh, 'api', 'repos/%s/contents/%s?ref=%s' % (repo, path, branch), '--jq', '.content'], capture_output=True, text=True, timeout=60)
+            out[path] = base64.b64decode(c.stdout.strip()).decode('utf-8', 'replace') if c.returncode == 0 else ''
+        except (OSError, subprocess.SubprocessError, ValueError):
+            out[path] = ''
+    return out
+
+
 def cmd_add_repo(args):
     if not REPO.match(args.repo):
         print('Use OWNER/NAME, e.g. your-github-name/website'); return 2
@@ -2023,6 +2263,22 @@ def cmd_add_repo(args):
         perm = (json.loads(r.stdout or '{}').get('viewerPermission') or '').upper()
         if perm not in ('ADMIN', 'MAINTAIN', 'WRITE'):
             print('Your GitHub account cannot push to %s (permission: %s).' % (args.repo, perm or 'unknown')); return 1
+    if cfg.get('require_protected') and not args.allow_unprotected:
+        # 1.8.0 (the workbench box): its shell can push branches, so the default branch must be protected on GitHub.
+        prot = branch_protected(gh, args.repo, args.branch) if gh else None
+        if prot is None:
+            print('Could not read whether %s of %s is protected (GitHub sign-in on this box?). Nothing changed.' % (args.branch, args.repo)); return 1
+        if not prot:
+            print('%s of %s is not protected on GitHub. On this box the agent and the terminal can push branches, so protect the default '
+                  'branch first (GitHub > Settings > Branches: require a pull request before merging), then add the repo again.' % (args.branch, args.repo)); return 1
+        if not args.allow_push_workflows:
+            wf = repo_workflows(gh, args.repo, args.branch)
+            if wf is None:
+                print('Could not read the workflows of %s. Nothing changed.' % args.repo); return 1
+            bad = push_deploy_workflows(wf)
+            if bad:
+                print('%s has workflows that run on a push to any branch and look like they deploy or publish: %s. A branch this box pushes '
+                      'would set them off. Limit their push trigger to the default branch, then add the repo again.' % (args.repo, ', '.join(bad))); return 1
     reports = [r for r in (args.test_report or []) if r]
     if any(not PATHSPEC.match(r) or '..' in r or r.startswith(('/', '-')) for r in reports):
         print('--test-report must be a path or glob inside the repo, e.g. reports/*.xml'); return 2
@@ -2037,6 +2293,13 @@ def cmd_add_repo(args):
     user = json.load(open(CONFIG)) if os.path.exists(CONFIG) else {}
     entry = dict(user.setdefault('repos', {}).get(args.repo) or {})
     entry.update({'branch': args.branch, 'test': args.test or '', 'agents': agents, 'allow_bash': [b for b in (args.allow_bash or []) if b]})
+    for key in ('install', 'coverage', 'mutation'):      # 1.8.0: master runs' rigor commands (fresh-clone install, coverage, mutation)
+        v = getattr(args, key, None)
+        if v is not None:
+            if v:
+                entry[key] = v
+            else:
+                entry.pop(key, None)
     if args.test_report is not None:
         entry['test_report'] = reports
     if args.test_env is not None:
@@ -2095,11 +2358,28 @@ def main(argv=None):
     a.add_argument('--allow-bash', action='append')
     a.add_argument('--test-report', action='append', help='JUnit XML file or glob the test command writes, e.g. reports/*.xml (1.6.0)')
     a.add_argument('--test-env', action='append', help='NAME=value given to checks and tests (no real keys) (1.6.0)')
+    a.add_argument('--install', help='master runs: the command that installs dependencies in a fresh clone, e.g. "npm ci" (1.8.0)')
+    a.add_argument('--coverage', help='master runs: a command whose output ends with "COVERAGE: <percent>" for the changed lines (1.8.0)')
+    a.add_argument('--mutation', help='master runs: a command whose output ends with "MUTATION SCORE: <percent>" (1.8.0)')
+    a.add_argument('--allow-unprotected', action='store_true', help='skip the protected-branch check on the workbench box (1.8.0)')
+    a.add_argument('--allow-push-workflows', action='store_true', help='skip the deploy-on-push workflow check on the workbench box (1.8.0)')
     r = sub.add_parser('remove-repo')
     r.add_argument('repo')
     sub.add_parser('list')
     sub.add_parser('set-claude-token')
+    m = sub.add_parser('master', help='master runs on this box (1.8.0)')
+    m.add_argument('action', choices=['run', 'status', 'pause', 'resume', 'stop', 'note'])
+    m.add_argument('target', help='MASTER.md for run, else the run id')
+    m.add_argument('text', nargs='?', default='')
+    m.add_argument('--repo', default='')
+    m.add_argument('--base', default='')
     args = ap.parse_args(argv)
+    if args.cmd == 'master':
+        try:
+            import master
+        except ImportError:
+            print('master.py is not next to worker.py on this machine. Master runs are for the workbench box.'); return 2
+        return master.cli(args, _this_module())
     if args.cmd == 'run':
         run_loop(); return 0
     if args.cmd == 'once':

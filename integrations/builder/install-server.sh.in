@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# PROCURATOR-X workbench box: the builder on a server of its own (Ubuntu 24.04). Run as root on the NEW box, never on the
+# PROCURATOR droplet itself. Generated __DATE__ with worker __VERSION__ (source: integrations/builder; regenerate:
+# python3 integrations/builder/bundle.py).
+#   sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh     install or update
+#   sudo bash install-procurator-builder-server.sh --terminal on      the web terminal for the dashboard (a test; off by default)
+#   sudo bash install-procurator-builder-server.sh --terminal off
+#   sudo bash install-procurator-builder-server.sh --remove           stop and remove the builder (keeps the service user's files)
+# What it does:
+#   1. installs git, gh, python3, tmux and ttyd; turns on the firewall (SSH in, nothing else);
+#   2. makes the unprivileged user "procurator" (no sudo) that runs everything: the builder, Claude Code, the tests;
+#   3. installs Claude Code for that user (Anthropic's installer). It runs on YOUR Claude plan: no API key is ever put on
+#      this box, and the builder refuses to start an agent if one appears in its environment (subscription_only);
+#   4. installs worker.py and master.py in ~procurator/Procurator/builder with the box's settings (builder "workbench",
+#      subscription_only, require_protected: only repos whose default branch is protected on GitHub);
+#   5. makes the builder's key (it can only run the build relay on your droplet, as builder "workbench");
+#   6. a systemd service, procurator-builder, that starts at boot and restarts on failure; a master run that was going
+#      when the box restarted carries on from its ledger and its branch;
+#   7. prints what you do next: register the key, give the box your Claude token and a GitHub token, allow a repo.
+# It never asks for or prints a secret.
+set -euo pipefail
+HOST="${PROCURATOR_HOST:-__HOST__}"
+NAME="${BUILDER_NAME:-workbench}"
+LABEL="${BUILDER_LABEL:-Workbench}"
+U=procurator
+UH=/home/$U
+BASE=$UH/Procurator/builder
+KEY=$UH/.ssh/procurator_builder
+TKEY=$UH/.ssh/procurator_terminal
+say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
+[[ -d /run/systemd/system ]] || fail "This needs a server with systemd (Ubuntu 24.04)."
+. /etc/os-release 2>/dev/null || true
+[[ "${ID:-}" == ubuntu ]] || say "Not Ubuntu (${ID:-unknown}); going on, but only Ubuntu 24.04 is tested."
+[[ ! -f /etc/procurator/instance.env ]] || fail "PROCURATOR itself is installed here. The workbench box must be a separate server: nothing on it may reach your mail, browsers or vault."
+
+unit() { # name, contents
+  printf '%s\n' "$2" > "/etc/systemd/system/$1.service"
+  systemctl daemon-reload
+}
+
+if [[ "${1:-}" == "--remove" ]]; then
+  systemctl disable --now procurator-builder procurator-terminal procurator-terminal-tunnel 2>/dev/null || true
+  rm -f /etc/systemd/system/procurator-builder.service /etc/systemd/system/procurator-terminal.service /etc/systemd/system/procurator-terminal-tunnel.service
+  systemctl daemon-reload
+  say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). On your Mac: bash bin/setup-builder.sh --uninstall $NAME"
+  exit 0
+fi
+
+if [[ "${1:-}" == "--terminal" ]]; then
+  case "${2:-}" in
+    on)
+      id $U >/dev/null 2>&1 || fail "Install the builder first (run this script without options)."
+      command -v ttyd >/dev/null && command -v tmux >/dev/null || fail "ttyd or tmux is missing; run the installer without options first."
+      [[ -n "$HOST" ]] || fail "Which droplet? Run as: PROCURATOR_HOST=root@<droplet> bash $0 --terminal on"
+      DROPLET="${HOST#*@}"
+      [[ -f $TKEY ]] || sudo -u $U ssh-keygen -q -t ed25519 -N '' -C "procurator-terminal-$NAME" -f $TKEY
+      # The terminal listens on this box's loopback only; the box dials OUT to the droplet and holds one port there, on the
+      # droplet's loopback, for the dashboard's proxy. No port of this box is open to the internet.
+      unit procurator-terminal "[Unit]
+Description=PROCURATOR-X workbench terminal (ttyd + tmux, loopback only)
+After=network-online.target
+[Service]
+User=$U
+WorkingDirectory=$UH
+Environment=PATH=$UH/.local/bin:/usr/local/bin:/usr/bin:/bin
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY
+ExecStart=/usr/bin/ttyd --interface lo --port 7681 --writable --check-origin --base-path /assistant/x-terminal /usr/bin/tmux new-session -A -s procurator
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target"
+      unit procurator-terminal-tunnel "[Unit]
+Description=PROCURATOR-X workbench terminal: outbound tunnel to the droplet
+After=network-online.target procurator-terminal.service
+[Service]
+User=$U
+ExecStart=/usr/bin/ssh -N -F /dev/null -i $TKEY -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -R 127.0.0.1:7681:127.0.0.1:7681 procurator-tunnel@$DROPLET
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target"
+      systemctl enable --now procurator-terminal procurator-terminal-tunnel >/dev/null
+      say "Terminal on here. On the droplet, from your procurator-x checkout, run (once; it adds the route and the tunnel key):"
+      echo
+      echo "  sudo bash x-terminal.sh on '$(awk '{print $1" "$2}' $TKEY.pub)'"
+      echo
+      echo "Then the Builds tab shows 'Workbench terminal'. Turn it off: here --terminal off, and on the droplet: sudo bash x-terminal.sh off"
+      exit 0 ;;
+    off)
+      systemctl disable --now procurator-terminal procurator-terminal-tunnel 2>/dev/null || true
+      say "Terminal off on this box. On the droplet also run: sudo bash x-terminal.sh off"
+      exit 0 ;;
+    *) fail "Use --terminal on or --terminal off." ;;
+  esac
+fi
+
+[[ -n "$HOST" ]] || fail "Which droplet? Run as: PROCURATOR_HOST=root@<your PROCURATOR droplet> bash $0"
+[[ "$HOST" == *@* ]] || HOST="root@$HOST"
+
+say "1/7 Packages and the firewall"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq git openssh-client python3 tmux curl ca-certificates ufw >/dev/null
+apt-get install -y -qq ttyd >/dev/null 2>&1 || say "  ttyd is not in this release's packages; the web terminal (--terminal on) will not be available."
+if ! command -v gh >/dev/null; then
+  install -d -m 755 /etc/apt/keyrings
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
+  apt-get update -qq && apt-get install -y -qq gh >/dev/null
+fi
+ufw allow OpenSSH >/dev/null
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
+ufw --force enable >/dev/null
+echo "  git · gh · python3 · tmux$(command -v ttyd >/dev/null && echo ' · ttyd') · firewall: SSH in, nothing else"
+
+say "2/7 The user $U (no sudo)"
+id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
+install -d -o $U -g $U -m 700 $UH/.ssh $UH/Procurator $BASE $BASE/logs $UH/Procurator/builds
+sudo -u $U git config --global user.name >/dev/null || sudo -u $U git config --global user.name "PROCURATOR workbench"
+sudo -u $U git config --global user.email >/dev/null || sudo -u $U git config --global user.email "workbench@procurator.invalid"
+
+say "3/7 Claude Code for $U (it runs on your Claude plan)"
+if [[ ! -x $UH/.local/bin/claude ]]; then
+  sudo -u $U -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash' >/dev/null 2>&1 || fail "The Claude Code installer did not finish. Try by hand: sudo -u $U -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+fi
+CLAUDE=$UH/.local/bin/claude
+sudo -u $U -H $CLAUDE --version >/dev/null 2>&1 && echo "  $(sudo -u $U -H $CLAUDE --version 2>/dev/null | head -1)" || fail "claude did not run for $U."
+
+say "4/7 The builder in $BASE"
+base64 -d > $BASE/worker.py.new <<'WORKER_B64'
+__WORKER_B64__
+WORKER_B64
+base64 -d > $BASE/master.py.new <<'MASTER_B64'
+__MASTER_B64__
+MASTER_B64
+chown $U:$U $BASE/worker.py.new $BASE/master.py.new; chmod 700 $BASE/worker.py.new $BASE/master.py.new
+mv $BASE/worker.py.new $BASE/worker.py; mv $BASE/master.py.new $BASE/master.py
+[[ -f $KEY ]] || sudo -u $U ssh-keygen -q -t ed25519 -N '' -C "procurator-builder-$NAME" -f $KEY
+HOSTARG="$HOST" KEYARG="$KEY" NAMEARG="$NAME" LABELARG="$LABEL" CLAUDEARG="$CLAUDE" GHARG="$(command -v gh)" GITARG="$(command -v git)" PATHARG="$UH/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+python3 - $BASE/config.json <<'PY'
+import json, os, sys
+p = sys.argv[1]
+c = json.load(open(p)) if os.path.exists(p) else {}
+c['relay'] = ['ssh', '-F', '/dev/null', '-i', os.environ['KEYARG'], '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15',
+              '-o', 'ServerAliveInterval=15', '-o', 'StrictHostKeyChecking=accept-new', os.environ['HOSTARG']]
+c.update({'name': os.environ['NAMEARG'], 'label': os.environ['LABELARG'], 'path': os.environ['PATHARG'], 'default_agent': 'claude',
+          'tools': {'git': os.environ['GITARG'], 'gh': os.environ['GHARG'], 'claude': os.environ['CLAUDEARG'], 'codex': 'codex'},
+          # the box's rules (final build plan, sections 2 and 3)
+          'subscription_only': True, 'require_protected': True, 'review': {'agent': 'claude', 'model': 'opus'}})
+c.setdefault('default_models', {'claude': 'sonnet', 'codex': ''})
+c.setdefault('master', {})
+c.setdefault('repos', {})
+tmp = p + '.tmp'
+json.dump(c, open(tmp, 'w'), indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, p)
+print('  config: %s (allowed repos: %s)' % (p, ', '.join(c['repos']) or 'none yet'))
+PY
+chown $U:$U $BASE/config.json
+
+say "5/7 The builder's key"
+PUB=$(awk '{print $1" "$2}' $KEY.pub)
+echo "  $KEY.pub"
+
+say "6/7 The service procurator-builder"
+unit procurator-builder "[Unit]
+Description=PROCURATOR-X builder (workbench box)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=$U
+WorkingDirectory=$UH
+Environment=PATH=$UH/.local/bin:/usr/local/bin:/usr/bin:/bin
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY
+ExecStart=/usr/bin/python3 $BASE/worker.py run
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+[Install]
+WantedBy=multi-user.target"
+systemctl enable procurator-builder >/dev/null
+systemctl restart procurator-builder
+sleep 2
+systemctl is-active --quiet procurator-builder && echo "  running (it connects once the key is registered)" || echo "  not running yet: journalctl -u procurator-builder"
+
+say "7/7 What you do next"
+cat <<NEXT
+
+  1. Register this box's key. On your Mac, in your PROCURATOR deploy folder:
+       bash bin/setup-builder.sh --enroll $NAME '$PUB'
+  2. Your Claude plan, for unattended runs. On a computer with a browser:  claude setup-token
+     Then here:  sudo -u $U -H python3 $BASE/worker.py set-claude-token
+  3. GitHub. Make a fine-grained token limited to the repositories this box may work on (Contents and Pull requests:
+     read and write; no Workflows permission), then here:
+       sudo -u $U -H gh auth login --with-token  < token.txt     (then delete token.txt)
+  4. Allow a repository (its default branch must be protected on GitHub):
+       sudo -u $U -H python3 $BASE/worker.py add-repo OWNER/NAME --test "npm test" --test-report "reports/*.xml"
+  5. Check:  sudo -u $U -H python3 $BASE/worker.py check       Logs: journalctl -u procurator-builder -f
+
+  The web terminal for the dashboard (a test, off by default):  sudo PROCURATOR_HOST=$HOST bash $0 --terminal on
+NEXT

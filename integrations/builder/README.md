@@ -62,6 +62,20 @@ commit is gone. A pinned build is never handed to an older worker. Acceptance it
 judged by the test gate against the base commit (a check script whose first line is `# procurator: test-gate`); the tests that
 already failed on the base commit are listed in the file named by `$PROCURATOR_BASE_FAILING`.
 
+## The workbench box and master runs (worker 1.8.0, Dec 19)
+- `dist/install-procurator-builder-server.sh` installs the builder on a server of its own (Ubuntu 24.04) as the user
+  `procurator` with a systemd service, Claude Code, gh, tmux and ttyd, and a firewall that lets SSH in and nothing else.
+  It embeds `worker.py` and `master.py` (`bundle.py` builds it from `install-server.sh.in`). `--terminal on|off` runs the
+  web terminal on the box's loopback with an outbound tunnel; `--remove` takes the builder off.
+- `subscription_only` (set on the box): no agent starts with an API key in the environment; Claude Code runs on the owner's
+  plan through `CLAUDE_CODE_OAUTH_TOKEN` (`worker.py set-claude-token`) or its own sign-in.
+- Plan limits: a run that stops at "usage limit reached" waits until the reset (reported as running, "Paused until ..."),
+  then continues the same conversation (`--continue`); a master run drops the half-done cycle and runs it again.
+- `require_protected` (set on the box): `add-repo` refuses a repository whose default branch is not protected, or that has
+  a workflow deploying on a push to any branch.
+- `master.py`: the master-run loop (contract 3: a builder with it says so in `hello`, and only such a builder gets master
+  runs). See `docs/master-runs.md` at the top of this repository.
+
 ## Which builder runs a build
 
 The packet's `builder` field decides:
@@ -107,6 +121,11 @@ The BUILD REVIEW shows which machines can run the build and whether they are onl
 | Droplet | `state/procurator-build/` | Plugin: `jobs.json`, `queue/`, `cancel/`. Relay: `claims/`, `reports/`, `builders/<name>.json` |
 | Gateway | `integrations/web-plugin/builds.mjs` | Tools `build_prepare` (with `builder`), `build_status`, `build_cancel`; commands `/buildapprove`, `/buildcancel`, `/buildstatus`, `/buildreview`; 30-second sweep sends Telegram notices and expires stale builds |
 | Repo | `integrations/builder/dist/install-procurator-builder-wsl.sh` | One-file Windows installer with worker.py embedded. Rebuild it with `python3 integrations/builder/bundle.py` |
+| Box | `~procurator/Procurator/builder/master.py` | Master runs (1.8.0): the cycle loop, guards, ratchet, governor, rigor phase. State in the plan branch under `.procurator/master/` and in `~/Procurator/builds/<id>/master/` |
+| Box | `/etc/systemd/system/procurator-builder.service` (+ `procurator-terminal*.service` when the terminal is on) | The builder as the user `procurator`; API key variables unset |
+| Repo | `integrations/builder/dist/install-procurator-builder-server.sh` | One-file workbench-box installer with worker.py and master.py embedded (same `bundle.py`) |
+| Gateway | `integrations/web-plugin/master.mjs` | `master_prepare`, the master review, `/masterstatus` and the other `/master…` commands, answering the box's orchestrator requests |
+| Droplet | `integrations/web/master_orchestrator.py`, `x-terminal.sh` | The master run's API calls (broker action `master_orchestrate`, owner socket only); the terminal's route and tunnel user |
 
 ## Setup
 
