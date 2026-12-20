@@ -1,0 +1,427 @@
+{
+ "note": "Synthetic evidence for the good LAB.md fixture. Each example gives one case's envelopes and the case result they must produce.",
+ "current": {
+  "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+  "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1"
+ },
+ "examples": [
+  {
+   "name": "passed",
+   "case": "edit-remove",
+   "status": "passed",
+   "envelopes": [
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-p1",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 1,
+     "lab_id": "lab-01",
+     "started_at": "2027-01-10T12:00:01Z",
+     "finished_at": "2027-01-10T12:05:01Z",
+     "status": "passed",
+     "reasons": [],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-p1/state-diff",
+       "sha256": "187925cc9f09b0ea9596af79cacdb363fe68f2cffe3bd8beb916d3c6361ab630",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-p1/cleanup",
+       "sha256": "d96902e25a2d26849229c016352d2b5061c5ed7c313dbe79ed195b6c73ecd593",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 1,
+      "mutations": 1
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    },
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-p2",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 2,
+     "lab_id": "lab-02",
+     "started_at": "2027-01-10T12:00:02Z",
+     "finished_at": "2027-01-10T12:05:02Z",
+     "status": "passed",
+     "reasons": [],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-p2/state-diff",
+       "sha256": "db6240eba51a995f618beb8374a99cb9a8cc39a18c50f5a86fc05863be6e808e",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-p2/cleanup",
+       "sha256": "eeeca35dd6e49216b462289e5b0e62ebd6840c80b862a2886d16352d877847dc",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 1,
+      "mutations": 1
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "failed",
+   "case": "edit-remove",
+   "status": "failed",
+   "envelopes": [
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-f1",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 1,
+     "lab_id": "lab-03",
+     "started_at": "2027-01-10T12:00:01Z",
+     "finished_at": "2027-01-10T12:05:01Z",
+     "status": "failed",
+     "reasons": [
+      "one row left after removal"
+     ],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-f1/state-diff",
+       "sha256": "e6ad5fd0cb0ad7caee0d8767755a4d151aaf70e728181b32afcd06a4daf214ec",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-f1/cleanup",
+       "sha256": "26bdb897e2a8b99728bd0eb4ce95c9dcf5dedf78c94c3cb9162a64f0b6d4e5bd",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 2,
+      "mutations": 2
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    },
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-f2",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 2,
+     "lab_id": "lab-04",
+     "started_at": "2027-01-10T12:00:02Z",
+     "finished_at": "2027-01-10T12:05:02Z",
+     "status": "failed",
+     "reasons": [
+      "one row left after removal"
+     ],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-f2/state-diff",
+       "sha256": "afe1189e240302f4c0b43a591cf4366a11bd9fd38f2c2c60ed7c1763d4ac30b6",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-f2/cleanup",
+       "sha256": "047051d481158e7bcc88f9baa846a3f0a63ad6b169d4b2eb24460d6ae35e9b41",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 2,
+      "mutations": 2
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "flaky",
+   "case": "edit-remove",
+   "status": "flaky",
+   "envelopes": [
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-k1",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 1,
+     "lab_id": "lab-05",
+     "started_at": "2027-01-10T12:00:01Z",
+     "finished_at": "2027-01-10T12:05:01Z",
+     "status": "passed",
+     "reasons": [],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-k1/state-diff",
+       "sha256": "7717e35a950946cddb3925ca32648f2547182394b634f2025c6c788fecbf3af8",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-k1/cleanup",
+       "sha256": "13b82bc04c078a3e1da56de27d8d15cc5b87bee014c6ca639b1ea0e79ad6c057",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 1,
+      "mutations": 1
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    },
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-k2",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 2,
+     "lab_id": "lab-06",
+     "started_at": "2027-01-10T12:00:02Z",
+     "finished_at": "2027-01-10T12:05:02Z",
+     "status": "failed",
+     "reasons": [
+      "one row left after removal"
+     ],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-k2/state-diff",
+       "sha256": "d8882b974a4b94ae3e922441b31cdbacc68b3391730c4a0db774527cede17c8a",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-k2/cleanup",
+       "sha256": "a4200bbee10c61ae792e4ca3a1afc0c8dd350aa1e164839cd11d5288d4eb485d",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 2,
+      "mutations": 2
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    },
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-k3",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 3,
+     "lab_id": "lab-07",
+     "started_at": "2027-01-10T12:00:03Z",
+     "finished_at": "2027-01-10T12:05:03Z",
+     "status": "passed",
+     "reasons": [],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-k3/state-diff",
+       "sha256": "6e6be43fd73fa4ee08e918ee231b9cabccfed9fb5796e5f2748186051b8f1a6b",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-k3/cleanup",
+       "sha256": "5575b94a11de9f947541253fad380a0c5c71cd70d3bb1aa300a16d052594f343",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 1,
+      "mutations": 1
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "blocked",
+   "case": "edit-remove",
+   "status": "blocked",
+   "envelopes": [
+    {
+     "format": "procurator-x/evidence@1",
+     "id": "e-b1",
+     "plan": "0b5ea10272ed73080ca2033fc8464ce76b3f826c3a871898c7948913a2794405",
+     "case": "edit-remove",
+     "case_version": "1.2.0",
+     "grader": {
+      "id": "cart-empty.v1",
+      "digest": "sha256:14b1ba4dfb7b6847b0a6840ecafb654b1310de657259712fe5974e382cdea4c5"
+     },
+     "target": "candidate",
+     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc",
+     "image": "sha256:0c69af5a5ad072eb4b11d51a463fb73a57924088210c6e8501d1113cfe0717d1",
+     "seed": 23,
+     "attempt": 1,
+     "lab_id": "lab-08",
+     "started_at": "2027-01-10T12:00:01Z",
+     "finished_at": "2027-01-10T12:05:01Z",
+     "status": "blocked",
+     "reasons": [
+      "lab never became ready (timeout after 20 min)"
+     ],
+     "artifacts": [
+      {
+       "kind": "state-diff",
+       "ref": "artifact://e-b1/state-diff",
+       "sha256": "5f1dcc06167dbd7adcc438a2f927008dd006ac8ebfa07a1182eec82ad0725d32",
+       "bytes": 2048
+      },
+      {
+       "kind": "cleanup-receipt",
+       "ref": "artifact://e-b1/cleanup",
+       "sha256": "dd2e36886829db515405153f497a4e3e5c99f403a3a30d43b98acd2fc8abc0be",
+       "bytes": 300
+      }
+     ],
+     "cleanup": "done",
+     "retention_days": 7,
+     "observed": {
+      "items": 2,
+      "mutations": 2
+     },
+     "usage": {
+      "usd": 0.12,
+      "minutes": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "missing",
+   "case": "edit-remove",
+   "status": "missing",
+   "envelopes": []
+  },
+  {
+   "name": "disabled",
+   "case": "restart",
+   "status": "disabled",
+   "envelopes": []
+  }
+ ]
+}

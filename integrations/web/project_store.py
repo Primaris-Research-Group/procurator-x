@@ -63,6 +63,7 @@ STATUSES = ('open', 'in_progress', 'parked', 'done', 'cancelled')
 OUTCOMES = ('passed', 'failed', 'blocked', 'needs_changes', 'stale', 'cancelled')
 # who may issue what (packet 04 adds leases and budgets on top)
 WHO = {'project.create': ('owner',), 'policy.revise': ('owner',), 'goal.revise': ('owner',), 'repo.set': ('owner',),
+       'lab.register': ('owner', 'controller'),                                     # packet 05: an immutable, canonical lab plan
        'work.add': ('owner', 'controller', 'planner'), 'work.depends': ('owner', 'controller', 'planner'), 'work.assign': ('owner', 'controller'),
        'work.status': ('owner', 'controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator'),
        'attempt.record': ('controller', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
@@ -228,6 +229,8 @@ def apply(state, event):
     elif t == 'project.restore':
         s['status'] = 'active'
         s.setdefault('restored', []).append({'by': event['actor'], 'at': at, 'reason': p.get('reason') or ''})
+    elif t == 'lab.register':
+        s.setdefault('labs', {})[p['digest']] = {'digest': p['digest'], 'goal': p['goal'], 'canonical': p['canonical'], 'by': event['actor'], 'at': at}
     elif t in APPLY04:
         for k, v in parts04().items():
             s.setdefault(k, v)
@@ -352,6 +355,17 @@ def check(state, kind, payload, actor, role, now=0):
         raise StoreError('No such project.')
     if state['status'] == 'archived' and kind != 'project.restore':
         raise StoreError('The project is archived; restore it first. Nothing was changed.')
+    if kind == 'lab.register':
+        lab_plan = _lab_plan()
+        try:
+            res, d = lab_plan.from_canonical(p.get('canonical') if isinstance(p.get('canonical'), str) else '')
+        except lab_plan.LabError as e:
+            raise StoreError('Lab plan refused: %s' % e)
+        if p.get('digest') is not None and p['digest'] != d:
+            raise StoreError('Those bytes have digest %s, not %s.' % (d[:16], str(p['digest'])[:16]))
+        if d in (state.get('labs') or {}):
+            raise Conflict('Lab plan %s is already registered; plans never change, a new plan has a new digest.' % d[:16], state['revision'])
+        return {'digest': d, 'goal': res['goal'], 'canonical': p['canonical']}
     if kind in CHECK04:
         st = dict(state)
         for k, v in parts04().items():
@@ -387,6 +401,11 @@ def check(state, kind, payload, actor, role, now=0):
         for k in ('plan_digest', 'lab_digest'):
             if p.get(k) is not None and not DIGEST.match(str(p[k])):
                 raise StoreError('%s is 16 to 64 hex characters.' % k)
+        lab = (state.get('labs') or {}).get(p.get('lab_digest') or '')
+        if p.get('lab_digest') is not None and len(str(p['lab_digest'])) == 64 and (not lab or lab['goal'] != p.get('goal_id')):
+            # packet 05: a full digest names a lab plan, so it must be one the controller registered, for this goal. A shorter
+            # digest is the earlier free-form label: accepted as before, and no lab can run under it.
+            raise StoreError('Lab plan %s is not registered for goal %s: register its canonical bytes (lab.register) first.' % (p['lab_digest'][:16], p.get('goal_id')))
         return {'goal_id': _id(p.get('goal_id'), 'goal_id'), 'text': _txt(p.get('text'), 'text', 4000), 'plan_digest': p.get('plan_digest'),
                 'baselines': base, 'lab_digest': p.get('lab_digest'), 'grader_version': _txt(p.get('grader_version'), 'grader_version', 40, required=False) or None,
                 'allowed_paths': _paths(p.get('allowed_paths'), 'allowed_paths') or None}
@@ -531,6 +550,17 @@ def check(state, kind, payload, actor, role, now=0):
 # expired or was replaced cannot renew it, complete it or spend under it. A claim needs the owner's approval of the goal's
 # current binding (base shas, allowed paths, limits, lab and evaluation policy versions): a change to any of them needs a
 # new approval. A child lease never gets more than its parent: paths, money, categories and deadline.
+def _lab_plan():
+    """lab_plan.py beside this file (packet 05), loaded only when a lab plan is registered."""
+    if 'lab_plan' not in sys.modules:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('lab_plan', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lab_plan.py'))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules['lab_plan'] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules['lab_plan']
+
+
 def within(paths, allowed):
     """Every path in paths is inside one of the allowed paths (prefix by directory; "src/" covers "src/a/")."""
     def inside(p, a):

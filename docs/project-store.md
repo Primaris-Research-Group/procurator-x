@@ -79,5 +79,5 @@ API on `ProjectStore`: `reserve`, `claim`, `renew`, `complete`, `cancel`, `expir
 
 ## Next
 
-- Packet 05 adds immutable lab plans and evidence records.
+- Packet 05 adds immutable lab plans (`lab.register`) and evidence records: see [lab-plans.md](lab-plans.md).
 - Packet 13 adds the dashboard.

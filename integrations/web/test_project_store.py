@@ -260,7 +260,8 @@ class Lifecycle(Base):
     def test_no_network_and_no_new_dependency(self):
         tree = ast.parse((HERE / 'project_store.py').read_text())
         mods = {n.names[0].name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import)} | {n.module.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-        self.assertEqual(mods - {'hashlib', 'json', 'os', 're', 'sqlite3', 'sys', 'time', 'uuid', 'contextlib'}, set())
+        # importlib (standard library) loads lab_plan.py beside the store, only when a lab plan is registered (packet 05)
+        self.assertEqual(mods - {'hashlib', 'json', 'os', 're', 'sqlite3', 'sys', 'time', 'uuid', 'contextlib', 'importlib'}, set())
         self.assertFalse(mods & {'socket', 'http', 'urllib', 'socketserver', 'ssl'})
 
     def test_registered_in_the_add_on(self):
