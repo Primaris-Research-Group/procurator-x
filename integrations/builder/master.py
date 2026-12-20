@@ -19,7 +19,9 @@ its one objective, the ledger and the end of the journal from its prompt; the ru
   builds/<id>/master/state.json   the run's state (phase, counters, objectives, window use), saved after every step
   builds/<id>/master/packet.json  the approved packet, so a restarted worker resumes the run (worker.recover)
   builds/<id>/master/goals/       the frozen goal checks that are run (copied at approval)
-  .procurator/master/             ledger.json, journal.md, goals/, report.md on the branch, for the owner to read
+  .procurator/master/             ledger.json, journal.md, goals/ on the branch, for the owner to read (up to the tested commit)
+  builds/<id>/master/report.md    the final report, also the pull request's body; never committed (X-LAB packet 02: nothing
+                                  is committed after the passes that verify the candidate)
 
 Transport: only what the build relay already accepts (core is not changed). Progress entry names used:
   master:need   an orchestrator request {"r": id, "k": pick | review | judge}
@@ -339,7 +341,7 @@ def weakening_problems(diff, deleted):
 # nonzero tool exit or a review without a verdict is "incomplete": never a pass. A review that asks for changes always blocks,
 # even when no listed issue survives the severity filter. A disabled check is one the plan did not ask for.
 OUTCOMES = ('passed', 'failed', 'incomplete', 'disabled')
-RIGOR_LABELS = (('t1', 'T1 the whole test suite'), ('t2', 'T2 a fresh clone'), ('t3', 'T3 coverage'), ('t4', 'T4 the whole-diff review'),
+RIGOR_LABELS = (('t0', 'T0 the goal checks'), ('t1', 'T1 the whole test suite'), ('t2', 'T2 a fresh clone'), ('t3', 'T3 coverage'), ('t4', 'T4 the whole-diff review'),
                 ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'))
 BLOCKED_ROUNDS = 2              # rounds in a row that end not clean with nothing to act on, before the run hands off a draft
 
@@ -394,10 +396,35 @@ def review_outcome(review):
     return rigor_check('incomplete', reason='the whole-diff review gave no verdict (%s)' % (verdict if isinstance(verdict, str) and verdict else 'malformed')[:20], retry=True), []
 
 
-def run_verdict(goal_checks, passing, clean_passes, passes_needed, last_round):
+# X-LAB packet 02 (Dec 20 2026): a verdict is bound to what was tested. The candidate is one commit, made before the rigor
+# passes that verify it; nothing is committed on the branch after them (no report, ledger or test). The passes in a row count
+# only while the candidate and every tested input stay the same (the plan, the frozen goal checks, the commands and the
+# workers); at publication the branch head on GitHub must still be the tested commit, else the verdict is STALE.
+SHA40 = re.compile(r'^[0-9a-f]{40}$')
+
+
+def tested_inputs(plan, checks_text, env):
+    """16 hex characters over every input a rigor pass depends on besides the commit. Pure. plan: the goals and the rigor
+    settings; checks_text: {file: script} of the frozen goal checks that are run; env: the commands and versions."""
+    blob = json.dumps({'plan': plan, 'checks': sorted((str(k), str(v)) for k, v in (checks_text or {}).items()), 'env': env},
+                      sort_keys=True, separators=(',', ':'), default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def run_verdict(goal_checks, passing, clean_passes, passes_needed, last_round, tested=None, published=None):
     """The run's verification. Pure. goal_checks: the frozen check files; passing: those passing; last_round: the last
-    rigor_verdict (None when no rigor pass ran). passed only when nothing is missing; every reason is kept."""
-    reasons = []
+    rigor_verdict (None when no rigor pass ran). passed only when nothing is missing; every reason is kept.
+    Packet 02: tested is the commit the clean passes ran on, published the branch head on GitHub at publication. When either
+    is given, they must be the same 40-hex commit; a different head is STALE (it comes first among the states)."""
+    reasons, stale = [], False
+    if tested is not None or published is not None:
+        if not (isinstance(tested, str) and SHA40.match(tested)):
+            reasons.append('No tested commit was recorded, so nothing ties this verdict to the pull request.')
+        elif not (isinstance(published, str) and SHA40.match(published)):
+            reasons.append('The branch head on GitHub could not be read, so the tested commit %s is not confirmed as the pull request head.' % tested[:12])
+        elif published != tested:
+            stale = True
+            reasons.append('STALE: the branch on GitHub is at %s, not the tested commit %s.' % (published[:12], tested[:12]))
     failing = [c for c in goal_checks if c not in set(passing or [])]
     if not goal_checks:
         reasons.append('The run has no goal checks.')
@@ -413,6 +440,8 @@ def run_verdict(goal_checks, passing, clean_passes, passes_needed, last_round):
         reasons.append('%d of the %d rigor passes in a row that the plan asks for were clean.' % (max(0, clean_passes), passes_needed))
     if not reasons:
         state = 'verified'
+    elif stale:
+        state = 'stale'
     elif failing or (isinstance(last_round, dict) and last_round.get('state') == 'needs_changes'):
         state = 'needs_changes'
     else:
@@ -1291,12 +1320,39 @@ class MasterRun:
         review that asks for changes without saying which) never counts: it is tried again when that could help, at most
         BLOCKED_ROUNDS times in a row, and then the run hands off a draft that says what is missing (finish)."""
         st, sp, W = self.st, self.spec, self.W
+        # Packet 02: the candidate. Everything up to now (the branch state included) is committed and pushed BEFORE any check
+        # runs; the passes that verify it commit nothing, so the verdict is about this one commit.
+        if not st.get('candidate') or st['candidate'] != self.head():
+            self.write_branch_state()
+            st['kept'] = self.commit('master: candidate for rigor pass %d\n\nPROCURATOR master run %s.' % (st['rigor_round'] + 1, self.id))
+            st['candidate'] = st['kept']
+            self.save()
+            self.push()
+        cand = st['candidate']
+        ident = {'candidate': cand, 'inputs': self.inputs_digest()}
+        if st.get('identity') and st['identity'] != ident and st['clean_passes']:
+            self.journal('The tested commit or an input changed (%s): the %d clean rigor pass(es) before no longer count.' % (
+                'commit %s to %s' % (st['identity'].get('candidate', '?')[:12], cand[:12]) if st['identity'].get('candidate') != cand else 'plan, goal checks, commands or workers', st['clean_passes']))
+            st['clean_passes'] = 0
+        st['identity'] = ident
         st['rigor_round'] += 1
         rnd = st['rigor_round']
-        rec, findings, checks = {'round': rnd}, [], {}
+        rec, findings, checks = {'round': rnd, 'identity': ident}, [], {}
         timeout = int(self.cfg.get('test_timeout_s', 900))
         self.beat_msg = 'Rigor pass %d' % rnd
-        self.report('testing', message='Rigor pass %d: the suite %d times, a fresh clone, the review%s' % (rnd, sp['rigor']['reruns'], ', adversarial tests' if sp['rigor']['adversarial'] else ''))
+        self.report('testing', message='Rigor pass %d on %s: the goal checks, the suite %d times, a fresh clone, the review%s' % (rnd, cand[:12], sp['rigor']['reruns'], ', adversarial tests' if sp['rigor']['adversarial'] else ''))
+        # T0: the frozen goal checks, again, on the candidate (the copy outside the clone is the one run)
+        passing, outputs = self.run_checks()
+        st['passing'] = passing
+        failing = [c for c in self.checks if c['file'] not in passing]
+        if failing:
+            for c in failing:
+                findings.append({'title': 'Make goal check %s pass' % c['file'], 'detail': 'Rigor T0: it fails on the candidate: %s' % (outputs.get(c['file']) or '')[-400:], 'goals': [c['goal']]})
+            checks['t0'] = rigor_check('failed', reason='%d of %d goal check(s) fail on the candidate' % (len(failing), len(self.checks)))
+        elif not self.checks:
+            checks['t0'] = rigor_check('incomplete', reason='the run has no goal checks')
+        else:
+            checks['t0'] = rigor_check('passed')
         # T1: the whole suite, N times, no failure and no flaky test
         if self.jobd['test']:
             bad, missing, base_only = [], [], False
@@ -1316,6 +1372,7 @@ class MasterRun:
                 if t.get('flaky'):
                     bad.append('run %d: flaky %s' % (i + 1, ', '.join(f['name'] for f in t['flaky'][:5])))
             self.last_tests = t
+            st['last_tests'] = dict(self.W.tests_report(t), commit=cand)   # packet 02: the commit the suite ran on, kept for finish and a restart
             if bad:
                 findings.append({'title': 'Make the test suite pass every time', 'detail': 'Rigor T1: ' + '; '.join(bad)[:900]})
                 checks['t1'] = rigor_check('failed', reason='; '.join(bad))
@@ -1378,7 +1435,7 @@ class MasterRun:
         # T4: the whole diff, reviewed by a different model. It is always required; any request_changes blocks.
         review = self.review()
         rec['t4'] = review['verdict']
-        self.last_review = review
+        self.last_review = st['last_review'] = review
         checks['t4'], rf = review_outcome(review)
         findings += rf
         # T5: adversarial tests against each goal
@@ -1414,26 +1471,38 @@ class MasterRun:
             else:
                 checks['t6'] = rigor_check('passed')
         verdict = rigor_verdict(checks)
+        changed = self.head() != cand                   # T5 kept new tests: the other checks ran on the tree before them
         rec['t1'], rec['t2'] = checks['t1']['outcome'], checks['t2']['outcome']
-        rec.update({'findings': len(findings), 'checks': checks, 'verdict': verdict['state'], 'reasons': verdict['reasons']})
+        rec.update({'findings': len(findings), 'checks': checks, 'verdict': verdict['state'], 'reasons': verdict['reasons'], 'changed': changed})
         st['rigor'] = (st.get('rigor') or [])[-9:] + [rec]
         st['gaps'] = [r for r in verdict['reasons']]
+        commit_state = False
         if findings:
-            st['clean_passes'], st['blocked_rounds'] = 0, 0
+            st['clean_passes'], st['blocked_rounds'], st['changed_rounds'] = 0, 0, 0
             for f in findings[:8]:
                 oid = 'r%d' % (len(st['objectives']) + 1)
                 st['objectives'].append(dict({'id': oid, 'goals': [], 'depends': [], 'status': 'open', 'attempts': 0, 'source': 'rigor'}, **f))
             st['phase'] = 'cycles'
             st['last_progress'] = st['cycle']
+            commit_state = True
             line = 'Rigor pass %d: %d finding(s), back to cycles: %s' % (rnd, len(findings), '; '.join(f['title'] for f in findings[:4]))
+        elif changed:
+            # Packet 02: a test committed late is verified like any change: a new candidate and complete passes on it.
+            st['clean_passes'], st['candidate'] = 0, None
+            st['changed_rounds'] = st.get('changed_rounds', 0) + 1
+            if st['changed_rounds'] >= 3:
+                st['phase'] = 'finish'
+                line = 'Rigor pass %d: adversarial tests changed the branch again (%d passes in a row). The run hands off a draft that is NOT verified.' % (rnd, st['changed_rounds'])
+            else:
+                line = 'Rigor pass %d: adversarial tests were added after the other checks ran (%s): the pass runs again, complete, on the new commit.' % (rnd, rec.get('t5') or 'kept')
         elif verdict['clean']:
-            st['blocked_rounds'] = 0
+            st['blocked_rounds'], st['changed_rounds'] = 0, 0
             st['clean_passes'] += 1
-            line = 'Rigor pass %d: clean (%d of %d in a row).' % (rnd, st['clean_passes'], sp['rigor']['passes'])
+            line = 'Rigor pass %d: clean on %s (%d of %d in a row).' % (rnd, cand[:12], st['clean_passes'], sp['rigor']['passes'])
             if st['clean_passes'] >= sp['rigor']['passes']:
                 st['phase'] = 'finish'
         else:
-            st['clean_passes'] = 0
+            st['clean_passes'], st['changed_rounds'] = 0, 0
             st['blocked_rounds'] = st.get('blocked_rounds', 0) + 1
             why = '; '.join(verdict['reasons'])[:400]
             if verdict['retry'] and st['blocked_rounds'] < BLOCKED_ROUNDS:
@@ -1442,11 +1511,32 @@ class MasterRun:
                 st['phase'] = 'finish'
                 line = 'Rigor pass %d: not clean (%s). The run hands off a draft that is NOT verified.' % (rnd, why)
         self.journal(line)
-        self.write_branch_state()
-        st['kept'] = self.commit('master: %s\n\nPROCURATOR master run %s.' % (line[:100], self.id))
-        self.save()
-        self.push()
+        if commit_state:                                # back to cycles: no verdict stands on this commit, so state may go on it
+            self.write_branch_state()
+            st['kept'] = self.commit('master: %s\n\nPROCURATOR master run %s.' % (line[:100], self.id))
+            st['candidate'] = None
+            self.save()
+            self.push()
+        else:                                           # the candidate stays as it was tested; the journal reaches the PR body
+            self.save()
+        if os.environ.get('PROCURATOR_MASTER_TEST_CRASH_AT') == 'clean1' and verdict['clean'] and st['clean_passes'] == 1 and not findings and not changed:
+            os._exit(3)                                 # tests only: a hard crash between two clean passes
         self.report('running', progress=[self.progress('result', line, 'master:cycle')], message=line[:600])
+
+    def inputs_digest(self):
+        """Packet 02: what a rigor pass depends on besides the commit (tested_inputs)."""
+        texts = {}
+        for c in self.checks:
+            try:
+                with open(os.path.join(self.dir, 'goals', c['file'])) as f:
+                    texts[c['file']] = f.read()
+            except OSError:
+                texts[c['file']] = None
+        rc = self.repo_cfg or {}
+        env = {'test': self.jobd.get('test'), 'install': rc.get('install'), 'coverage': rc.get('coverage'), 'mutation': rc.get('mutation'),
+               'test_report': rc.get('test_report'), 'worker': getattr(self.W, 'VERSION', '?'), 'master': VERSION,
+               'review_model': self.mcfg.get('review_model'), 'reviewer': self.spec['rigor'].get('reviewer')}
+        return tested_inputs({'goals': self.spec['goals'], 'rigor': self.spec['rigor']}, texts, env)
 
     def review(self):
         """T4. The orchestrator on the control droplet (the API, a different model) when the diff fits the relay; otherwise,
@@ -1549,9 +1639,10 @@ class MasterRun:
         return {f['name']: bool(valid.get(f['name'])) for f in fails}
 
     # --- the end -------------------------------------------------------------------------------------------------------
-    def verdict(self):
+    def verdict(self, published=None, check_head=False):
         """The run's verification (run_verdict) from the state: the one source for the report, the PR body, the summary and
-        the verification the relay carries to the dashboard and the messenger."""
+        the verification the relay carries to the dashboard and the messenger. With check_head (finish), it is also bound to
+        the commit the last passes ran on and the branch head on GitHub (packet 02). Adds 'tested'."""
         st = self.st
         last = (st.get('rigor') or [None])[-1]
         if not isinstance(last, dict):
@@ -1559,15 +1650,30 @@ class MasterRun:
         elif 'verdict' not in last:      # a pass recorded by worker 1.8.0, before the explicit verdict: it proves nothing now
             last_round = {'state': 'blocked', 'clean': False, 'reasons': ['The last rigor pass ran on an older builder worker, without the explicit verdict; it is not counted.']}
         else:
-            last_round = {'state': last['verdict'], 'clean': last['verdict'] == 'clean', 'reasons': last.get('reasons') or []}
-        return run_verdict([c['file'] for c in self.checks], st['passing'], st['clean_passes'], self.spec['rigor']['passes'], last_round)
+            last_round = {'state': last['verdict'], 'clean': last['verdict'] == 'clean', 'reasons': list(last.get('reasons') or [])}
+            if last.get('changed'):
+                last_round['clean'], last_round['state'] = False, 'blocked'
+                last_round['reasons'].append('Adversarial tests changed the branch after the last pass; that tree was never verified.')
+        tested = (last.get('identity') or {}).get('candidate') if isinstance(last, dict) else None
+        if check_head:
+            v = run_verdict([c['file'] for c in self.checks], st['passing'], st['clean_passes'], self.spec['rigor']['passes'], last_round,
+                            tested=tested or '', published=published or '')
+        else:
+            v = run_verdict([c['file'] for c in self.checks], st['passing'], st['clean_passes'], self.spec['rigor']['passes'], last_round)
+        v['tested'] = tested if isinstance(tested, str) and SHA40.match(tested or '') else None
+        return v
 
-    def report_md(self):
+    def report_md(self, v=None, published=None):
+        """The report: the PR body, and report.md in the run's folder on the box. Never committed to the branch (packet 02)."""
         st, sp = self.st, self.spec
-        v = self.verdict()
+        v = v or self.verdict()
         L = ['# Master run %s: report' % self.id, '', 'Repository %s, branch `%s`, from `%s` at `%s`.' % (self.jobd['repo'], self.branch, self.jobd['base'], st['base'][:12]), '',
              '## Verification', '', '**%s**' % ('Verified: every goal check passes and %d rigor passes in a row were clean.' % st['clean_passes'] if v['passed'] else
                                                 'NOT VERIFIED (%s). Do not rely on this draft until each reason below is resolved.' % v['state'].replace('_', ' '))]
+        if v.get('tested'):
+            same = published == v['tested']
+            L += ['', 'Tested commit: `%s`%s' % (v['tested'], (' (the head of `%s` on GitHub when this pull request was opened).' % self.branch) if same else
+                                                 ('. The branch head on GitHub was `%s` when this pull request was opened: STALE.' % published if published else '.'))]
         if v['reasons']:
             L += [''] + ['- ' + r for r in v['reasons']]
         last = (st.get('rigor') or [None])[-1]
@@ -1582,56 +1688,99 @@ class MasterRun:
         L += ['', '## Objectives', ''] + ['- %s %s (%s%s)' % (o['id'], o['title'], o['status'], ', %d attempts' % o['attempts'] if o.get('attempts') else '') for o in st['objectives']]
         L += ['', '## Work', '', '- Cycles: %d (%d kept, %d discarded)' % (st['cycle'], self.kept_count, st['discarded']),
               '- Agent time: %d min on the owner\'s Claude plan' % (st.get('agent_s', 0) // 60),
-              '- Rigor passes: ' + '; '.join('%d: %s, T1 %s, T2 %s, T4 %s, %d finding(s)' % (r['round'], r.get('verdict', '?'), r.get('t1'), r.get('t2'), r.get('t4'), r.get('findings', 0)) for r in st.get('rigor') or [])]
-        L += ['', '## Journal', '', 'See `%s/journal.md` on this branch.' % STATE_DIR, '', '**Draft. Nothing is merged or deployed until you do it.**']
+              '- Rigor passes: ' + '; '.join('%d: %s%s, T1 %s, T2 %s, T4 %s, %d finding(s)' % (r['round'], r.get('verdict', '?'),
+                                             (' on ' + r['identity']['candidate'][:12]) if isinstance(r.get('identity'), dict) and r['identity'].get('candidate') else '',
+                                             r.get('t1'), r.get('t2'), r.get('t4'), r.get('findings', 0)) for r in st.get('rigor') or [])]
+        L += ['', '## Journal (the last entries; the branch has it up to the tested commit)', ''] + ['- ' + l for l in st['journal'][-12:]]
+        L += ['', '**Draft. Nothing is merged or deployed until you do it.**']
         return '\n'.join(L) + '\n'
 
+    def remote_head(self):
+        """Packet 02: the branch head on GitHub now, or None when it cannot be read."""
+        try:
+            code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/git/ref/heads/%s' % (self.jobd['repo'], self.branch), '--jq', '.object.sha'], self.repo, 60)
+        except self.W.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        sha = (out.strip().splitlines() or [''])[-1].strip()
+        return sha if code == 0 and SHA40.match(sha) else None
+
+    def find_pr(self):
+        """Packet 02: a pull request already open for this branch (a restart after it was made), or None."""
+        owner = self.jobd['repo'].split('/')[0]
+        try:
+            code, out = self.j.run_cmd([self.gh, 'api', '-X', 'GET', 'repos/%s/pulls' % self.jobd['repo'], '-f', 'head=%s:%s' % (owner, self.branch), '-f', 'state=all',
+                                        '--jq', '.[0].html_url'], self.repo, 60)
+        except self.W.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        m = self.W.PR_URL.findall(out or '') if code == 0 else []
+        return m[-1] if m else None
+
     def finish(self):
+        """Publication. Nothing is committed: the branch head stays the tested candidate (packet 02). The head on GitHub is
+        read again just before the pull request, and the verdict is bound to it. Restartable: the report is in the run's folder,
+        the pull request link is saved as soon as it exists, and a restart finds an open one instead of making a second."""
         st, W, j = self.st, self.W, self.j
-        v = self.verdict()
-        with open(os.path.join(self.repo, STATE_DIR, 'report.md'), 'w') as f:
-            f.write(self.report_md())
-        self.write_branch_state()
-        if v['passed']:
-            msg = 'master run %s: done\n\nEvery goal check passes and %d rigor passes in a row were clean.' % (self.id, st['clean_passes'])
-        else:
-            msg = 'master run %s: draft, NOT VERIFIED\n\n%s' % (self.id, '\n'.join('- ' + r for r in v['reasons']))
-        st['kept'] = self.commit(msg)
-        self.save()
-        if not self.push():
+        crash_at = os.environ.get('PROCURATOR_MASTER_TEST_CRASH_AT', '')   # tests only: a hard crash at a point of publication
+        if self.head() != st['kept']:
+            self.git('reset', '-q', '--hard', st['kept'], check=False)
+        pushed = self.push()
+        published = self.remote_head()
+        if not pushed and not published:
             raise W.JobError('The run finished but the branch %s could not be pushed. The work is on the box in %s.' % (self.branch, self.repo))
-        body = os.path.join(self.dir, 'pr-body.md')
-        with open(body, 'w') as f:
-            f.write(self.report_md())
-        _, pr_out = j.run_cmd([self.gh, 'pr', 'create', '--repo', self.jobd['repo'], '--base', self.jobd['base'], '--head', self.branch, '--draft',
-                               '--title', self.jobd['title'], '--body-file', body], self.repo, 120, check=True)
-        m = W.PR_URL.findall(pr_out)
-        if not m:
-            raise W.JobError('Branch %s was pushed but the pull request link was not returned: %s' % (self.branch, pr_out.strip()[-300:]))
-        _, names = self.git('diff', '--name-only', st['base'], 'HEAD')
+        v = self.verdict(published, check_head=True)
+        report = self.report_md(v, published)
+        for name in ('report.md', 'pr-body.md'):
+            with open(os.path.join(self.dir, name), 'w') as f:
+                f.write(report)
+        st['published_head'] = published
+        self.save()
+        if crash_at == 'publish':
+            os._exit(3)
+        url = st.get('pr_url') or self.find_pr()
+        if not url:
+            _, pr_out = j.run_cmd([self.gh, 'pr', 'create', '--repo', self.jobd['repo'], '--base', self.jobd['base'], '--head', self.branch, '--draft',
+                                   '--title', self.jobd['title'], '--body-file', os.path.join(self.dir, 'pr-body.md')], self.repo, 120, check=True)
+            m = W.PR_URL.findall(pr_out)
+            if not m:
+                raise W.JobError('Branch %s was pushed but the pull request link was not returned: %s' % (self.branch, pr_out.strip()[-300:]))
+            url = m[-1]
+        else:
+            self.journal('Publication resumed: the pull request %s was already open; no second one was made.' % url)
+        st['pr_url'] = url
+        self.save()
+        if crash_at == 'pr':
+            os._exit(3)
+        _, names = self.git('diff', '--name-only', st['base'], st['kept'])
         files = [x for x in names.splitlines() if x]
-        _, stat = self.git('diff', '--shortstat', st['base'], 'HEAD')
+        _, stat = self.git('diff', '--shortstat', st['base'], st['kept'])
         ins, dels = re.search(r'(\d+) insertion', stat), re.search(r'(\d+) deletion', stat)
-        tests = getattr(self, 'last_tests', None) or {'status': 'not_run', 'state': 'not_run'}
-        if tests.get('state') not in (None, 'not_run'):
-            tests['commit'] = self.head()
-        review = getattr(self, 'last_review', None)
+        tests = dict(st['last_tests']) if st.get('last_tests') else W.tests_report(getattr(self, 'last_tests', None) or {'status': 'not_run', 'state': 'not_run'})
+        if tests.get('state') in (None, 'not_run'):
+            tests.pop('commit', None)
+        elif v['tested']:
+            tests['commit'] = v['tested']             # the commit the passes ran on, never a later one (packet 02)
+        review = st.get('last_review') or getattr(self, 'last_review', None)
         verification = {'checks': [{'n': i + 1, 'text': c['file'], 'status': 'passed' if c['file'] in st['passing'] else 'failed', 'output': ''} for i, c in enumerate(self.checks[:10])],
                         'review': {k: review[k] for k in ('verdict', 'summary', 'issues', 'agent', 'model')} if review and review.get('verdict') in ('approve', 'request_changes', 'unclear', 'unavailable') else None,
                         'rounds': st['rigor_round'], 'unresolved': None, 'screenshots': 0, 'screenshot_note': '',
                         'passed': v['passed'], 'gaps': [g[:200] for g in v['reasons']][:10]}
         work = '%d cycles (%d kept, %d discarded), %d min of agent time.' % (st['cycle'], self.kept_count, st['discarded'], st.get('agent_s', 0) // 60)
         if v['passed']:
-            summary = 'Master run done: %d goal(s), every goal check passes (%d), %d rigor passes clean in a row. %s' % (len(self.spec['goals']), len(self.checks), st['clean_passes'], work)
+            summary = 'Master run done: %d goal(s), every goal check passes (%d), %d rigor passes clean in a row on commit %s. %s' % (
+                len(self.spec['goals']), len(self.checks), st['clean_passes'], v['tested'][:12], work)
         else:
             summary = 'Master run done, NOT VERIFIED (%s): %s. %s' % (v['state'].replace('_', ' '), '; '.join(v['reasons'])[:1600], work)
         st['phase'] = 'done'
         self.save()
-        self.report('done', pr_url=m[-1], summary=summary, tests=W.tests_report(tests), files=files[:60], file_count=len(files), verification=verification,
+        self.report('done', pr_url=url, summary=summary, tests=tests, files=files[:60], file_count=len(files), verification=verification,
                     insertions=int(ins.group(1)) if ins else 0, deletions=int(dels.group(1)) if dels else 0, duration_s=int(time.time() - st['started']),
                     message=W.clip('Master run done: draft pull request opened' + ('' if v['passed'] else ', NOT VERIFIED'), 600))
-        W.track_pr(self.id, self.jobd['repo'], m[-1])
-        W.log('master run %s done%s: %s' % (self.id, '' if v['passed'] else ' (not verified)', m[-1]))
+        W.track_pr(self.id, self.jobd['repo'], url, head=published)
+        W.log('master run %s done%s: %s' % (self.id, '' if v['passed'] else ' (not verified)', url))
 
 
 # ---------------------------------------------------------------------------------------------------------------- the box's own CLI

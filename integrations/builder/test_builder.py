@@ -29,7 +29,16 @@ if a[:1] == ['api'] and '/contents/.github/workflows' in a[1]:
     import base64; print(base64.b64encode(wf.encode()).decode()); sys.exit(0)
 if a[:2] == ['pr', 'create']:
     repo = a[a.index('--repo') + 1]
+    prs = os.path.join(os.path.dirname(log), 'prs.json')   # X-LAB packet 02: what is open, for the lookup below
+    seen = json.load(open(prs)) if os.path.exists(prs) else {}
+    seen[a[a.index('--head') + 1]] = 'https://github.com/%s/pull/7' % repo
+    json.dump(seen, open(prs, 'w'))
     print('https://github.com/%s/pull/7' % repo); sys.exit(0)
+if a[:1] == ['api'] and len(a) > 3 and a[1:3] == ['-X', 'GET'] and a[3].endswith('/pulls'):   # packet 02: a PR open for a branch
+    prs = os.path.join(os.path.dirname(log), 'prs.json')
+    seen = json.load(open(prs)) if os.path.exists(prs) else {}
+    head = [x for x in a if x.startswith('head=')][0].split(':', 1)[1]
+    print(seen.get(head, '')); sys.exit(0)
 sys.exit(3)
 '''
 
@@ -817,6 +826,10 @@ if prompt.startswith('You are the planner'):
     done('Planned one objective.')
 if 'ADVERSARIAL' in prompt:
     open(log, 'a').write(json.dumps(['master-adversarial']) + '\n')
+    if os.environ.get('FAKE_ADV') == 'once' and count('adversarial') == 1:   # X-LAB packet 02: one passing test, kept late
+        os.makedirs('tests', exist_ok=True)
+        open('tests/test_greeting_edge.sh', 'w').write('#!/bin/sh\ngrep -qi hola src/hello.txt\n')
+        done('TEST test_greeting_edge | g1 | passes | the greeting must stay Spanish')
     done('No new tests needed.')
 n = count('cycle')
 open(log, 'a').write(json.dumps(['master-cycle', n, prompt.split("THIS CYCLE'S OBJECTIVE (")[1][:2] if "THIS CYCLE'S OBJECTIVE (" in prompt else '?']) + '\n')
@@ -904,26 +917,44 @@ class MasterRunTests(BuilderTest):
         self.assertEqual(len([c for c in self.calls() if c[0] == 'master-adversarial']), 2)
         self.assertNotIn(['apikey-seen'], self.calls())
         self.assertIn('hola', self.branch_file(i, 'src/hello.txt'))
-        self.assertIn('passed `g1-01-hola.sh`', self.branch_file(i, '.procurator/master/report.md'))
+        self.assertIn('passed `g1-01-hola.sh`', self.pr_body())
         journal = self.branch_file(i, '.procurator/master/journal.md')
         self.assertIn('Cycle 1 (o1): kept. Checks 0/1', journal); self.assertIn('Cycle 2 (o1): kept, objective done', journal)
-        self.assertIn('Rigor pass 2: clean (2 of 2 in a row)', journal)
+        self.assertIn('rigor pass 1 starts', journal)
+        self.assertRegex(self.pr_body(), r'Rigor pass 2: clean on [0-9a-f]{12} \(2 of 2 in a row\)')
         led = json.loads(self.branch_file(i, '.procurator/master/ledger.json'))
-        self.assertEqual(led['objectives'][0]['status'], 'done'); self.assertEqual(led['phase'], 'finish')
+        self.assertEqual(led['objectives'][0]['status'], 'done'); self.assertEqual(led['phase'], 'rigor', 'the ledger as it was when the candidate was made')
         progress = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
         self.assertTrue(any(e.get('name') == 'master:cycle' for e in progress))
         self.assertTrue(r.get('summary', '').startswith('Master run done'))
         pr = next(c for c in self.calls() if c[:2] == ['pr', 'create'])
         self.assertIn('--draft', pr)
-        # X-LAB packet 01: the same verdict in the report on the branch, the PR body and the relay's verification
-        report, body = self.branch_file(i, '.procurator/master/report.md'), self.pr_body()
+        # X-LAB packet 01: the same verdict in the report, the PR body and the relay's verification. Packet 02: the report is
+        # in the run's folder and the PR body, never on the branch; the PR names the tested commit, which is the branch head.
+        report, body = self.box_report(i), self.pr_body()
         self.assertEqual(report, body)
+        self.assertEqual(self.branch_file(i, '.procurator/master/report.md'), '')
+        head = self.branch_head(i)
+        self.assertEqual(r['tests']['commit'], head)
+        self.assertIn('Tested commit: `%s` (the head of `procurator/%s` on GitHub when this pull request was opened).' % (head, i), report)
+        self.assertIn('on commit %s' % head[:12], r['summary'])
+        self.assertIn('master: candidate for rigor pass 1', self.branch_log(i, 1))
         self.assertIn('**Verified: every goal check passes and 2 rigor passes in a row were clean.**', report)
         for row in ('| T1 the whole test suite | passed | yes |', '| T2 a fresh clone | passed | yes |', '| T4 the whole-diff review | passed | yes |',
                     '| T5 adversarial tests | passed | yes |', '| T3 coverage | disabled | no |', '| T6 mutation testing | disabled | no |'):
             self.assertIn(row, report)
         self.assertEqual(r['verification']['gaps'], [])
         self.assertEqual(r['message'], 'Master run done: draft pull request opened')
+
+    def box_report(self, i):
+        with open(self.t('builds', i, 'master', 'report.md')) as f:
+            return f.read()
+
+    def branch_head(self, i):
+        return subprocess.run(['git', 'rev-parse', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout.strip()
+
+    def branch_log(self, i, n):
+        return subprocess.run(['git', 'log', '-%d' % n, '--format=%B', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
 
     def pr_body(self):
         pr = next(c for c in self.calls() if c[:2] == ['pr', 'create'])
@@ -940,16 +971,15 @@ class MasterRunTests(BuilderTest):
         self.assertIn('NOT VERIFIED', r['summary'])
         self.assertNotIn('rigor passes clean', r['summary'])
         self.assertEqual(r['message'], 'Master run done: draft pull request opened, NOT VERIFIED')
-        report, body = self.branch_file(i, '.procurator/master/report.md'), self.pr_body()
+        report, body = self.box_report(i), self.pr_body()
         self.assertEqual(report, body)
         self.assertIn('NOT VERIFIED', report)
         for g in v['gaps']:
             self.assertIn(g, report + '\n'.join(r['summary'].split('; ')))
-        journal = self.branch_file(i, '.procurator/master/journal.md')
-        self.assertIn('The run hands off a draft that is NOT verified', journal)
-        self.assertNotIn('clean (1 of', journal)
-        log = subprocess.run(['git', 'log', '-1', '--format=%B', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
-        self.assertIn('NOT VERIFIED', log)
+        self.assertIn('The run hands off a draft that is NOT verified', report)
+        self.assertNotIn('(1 of 2 in a row)', report)
+        self.assertIn('master: candidate for rigor pass', self.branch_log(i, 1), 'packet 02: nothing is committed after the passes')
+        self.assertEqual(self.branch_file(i, '.procurator/master/report.md'), '')
         return r, v, report
 
     def test_missing_measurements_never_verify_and_both_reasons_survive(self):
@@ -977,8 +1007,7 @@ class MasterRunTests(BuilderTest):
         self.assertIn('| T4 the whole-diff review | failed | yes |', report)
         self.assertIn('NOT VERIFIED (needs changes)', report)
         self.assertEqual(len([c for c in self.calls() if c[0] == 'master-review']), 2, 'BLOCKED_ROUNDS passes, never more')
-        journal = self.branch_file(i, '.procurator/master/journal.md')
-        self.assertIn('Rigor pass 1: not clean, nothing to act on yet', journal)
+        self.assertIn('Rigor pass 1: not clean, nothing to act on yet', report)
 
     def test_a_silent_approval_and_failing_tools_cannot_earn_a_clean_round(self):
         """X-LAB packet 01: an approval that says nothing, a coverage tool that exits nonzero and a mutation tool that prints no
@@ -996,6 +1025,94 @@ class MasterRunTests(BuilderTest):
         self.assertIn('the coverage command exited 2', gaps)
         self.assertIn('printed no "MUTATION SCORE: <percent>" line', gaps)
         self.assertIn('the review approved without saying anything', gaps)
+
+    # ---------------------------------------------------------------- X-LAB packet 02: a verdict is bound to the tested revision
+    def test_a_late_adversarial_test_is_verified_like_any_change(self):
+        """T5 keeps a passing test after T0-T4 ran: that pass does not count, and two complete passes run on the new commit."""
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, FAKE_ADV='once')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertTrue(r['verification']['passed'], r['verification'])
+        self.assertEqual(len([c for c in self.calls() if c[0] == 'master-review']), 3, 'the changed pass, then two clean ones on the new commit')
+        head = self.branch_head(i)
+        self.assertEqual(r['tests']['commit'], head)
+        self.assertIn('grep -qi hola', self.branch_file(i, 'tests/test_greeting_edge.sh'), 'the late test is in the tested commit')
+        body = self.pr_body()
+        self.assertIn('Rigor pass 1: adversarial tests were added after the other checks ran', body)
+        self.assertIn('Rigor pass 3: clean on %s (2 of 2 in a row)' % head[:12], body)
+        self.assertIn('master: candidate for rigor pass', self.branch_log(i, 1))
+
+    def test_publication_restarts_without_a_second_pull_request_or_paid_work(self):
+        """A crash right after the pull request is made: the restart finds it, opens no second one and runs no pass again."""
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, PROCURATOR_MASTER_TEST_CRASH_AT='pr')
+        self.assertEqual(out.returncode, 3, out.stderr[-1500:])
+        paid = [c for c in self.calls() if c[0].startswith('master-')]
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r); self.assertTrue(r['verification']['passed'], r['verification'])
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ['pr', 'create']]), 1, 'one pull request')
+        self.assertEqual([c for c in self.calls() if c[0].startswith('master-')], paid, 'no agent, review or adversarial session again')
+        self.assertEqual(r['tests']['commit'], self.branch_head(i))
+        with open(self.t('builder', 'prs.json')) as f:
+            self.assertEqual(json.load(f)[i]['head'], self.branch_head(i), 'the published head rides the next hello')
+
+    def test_a_branch_moved_before_publication_is_stale_and_never_shown_as_tested(self):
+        """A crash before the pull request; someone pushes to the branch; the restart publishes a STALE draft that names the
+        commit that was tested, never the new head."""
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, PROCURATOR_MASTER_TEST_CRASH_AT='publish')
+        self.assertEqual(out.returncode, 3, out.stderr[-1500:])
+        tested = self.branch_head(i)
+        work = self.t('mover')
+        subprocess.run(['git', 'clone', '-q', '--branch', 'procurator/' + i, self.t('remote.git'), work], check=True, capture_output=True)
+        with open(os.path.join(work, 'src', 'later.txt'), 'w') as f:
+            f.write('a change nobody tested\n')
+        for cmd in (['git', 'add', '-A'], ['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'later'], ['git', 'push', '-q', 'origin', 'procurator/' + i]):
+            subprocess.run(cmd, cwd=work, check=True, capture_output=True)
+        moved = self.branch_head(i)
+        self.assertNotEqual(moved, tested)
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r)
+        self.assertIs(r['verification']['passed'], False)
+        self.assertTrue(any(g.startswith('STALE: the branch on GitHub is at %s, not the tested commit %s' % (moved[:12], tested[:12])) for g in r['verification']['gaps']), r['verification']['gaps'])
+        self.assertEqual(r['tests']['commit'], tested, 'the result names the commit that was tested')
+        self.assertIn('NOT VERIFIED (stale)', self.pr_body())
+        self.assertIn('The branch head on GitHub was `%s` when this pull request was opened: STALE.' % moved, self.pr_body())
+        with open(self.t('builder', 'prs.json')) as f:
+            self.assertEqual(json.load(f)[i]['head'], moved, 'the plugin and dashboard compare it with the tested commit: stale')
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ['pr', 'create']]), 1)
+
+    def test_a_changed_input_between_passes_restarts_the_count(self):
+        """A crash after one clean pass. Resumed as is, one more pass finishes the run; resumed after a command changed, the
+        pass before no longer counts and two run."""
+        reviews = lambda: len([c for c in self.calls() if c[0] == 'master-review'])
+        for change, expected in ((False, 2), (True, 3)):
+            with self.subTest(changed_input=change):
+                if change:
+                    self.tearDown(); self.setUp()
+                i = self.queue_master()
+                out = self.worker('once', timeout=170, PROCURATOR_MASTER_TEST_CRASH_AT='clean1')
+                self.assertEqual(out.returncode, 3, out.stderr[-1500:])
+                self.assertEqual(reviews(), 1)
+                if change:
+                    cfg = json.load(open(self.t('builder', 'config.json')))
+                    cfg['repos']['example-user/demo']['install'] = 'true'
+                    json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+                out = self.worker('once', timeout=170)
+                self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+                r = self.report(i)
+                self.assertTrue(r['verification']['passed'], r['verification'])
+                self.assertEqual(reviews(), expected)
+                body = self.pr_body()
+                if change:
+                    self.assertIn('plan, goal checks, commands or workers): the 1 clean rigor pass(es) before no longer count', body)
+                else:
+                    self.assertNotIn('no longer count', body)
 
     def test_a_cycle_that_edits_its_own_check_is_discarded(self):
         """G2: the builder never grades itself. The frozen check is restored; the run still finishes honestly."""
@@ -1233,6 +1350,21 @@ class WorkbenchBoxTests(BuilderTest):
         self.assertEqual((v['passed'], v['state']), (False, 'needs_changes')); self.assertIn('g2.sh', v['reasons'][0])
         self.assertEqual(M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, None)['reasons'], ['No rigor pass ran.'])
         self.assertFalse(M.run_verdict([], [], 2, 2, good)['passed'])
+        # packet 02: bound to the tested commit and the published head; a different head is STALE, even a metadata-only one
+        a, b = 'a' * 40, 'b' * 40
+        self.assertEqual(M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, good, tested=a, published=a), {'passed': True, 'state': 'verified', 'reasons': []})
+        v = M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, good, tested=a, published=b)
+        self.assertEqual((v['passed'], v['state']), (False, 'stale'))
+        self.assertEqual(v['reasons'], ['STALE: the branch on GitHub is at bbbbbbbbbbbb, not the tested commit aaaaaaaaaaaa.'])
+        self.assertEqual(M.run_verdict(['g1.sh'], ['g1.sh'], 0, 2, M.rigor_verdict(miss), tested=a, published=b)['state'], 'stale', 'STALE comes first')
+        for tested, published in ((a, ''), (a, None), ('', a), ('not-a-sha', a)):
+            self.assertFalse(M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, good, tested=tested, published=published)['passed'], (tested, published))
+        base = ({'goals': [{'id': 'g1', 'text': 'x'}], 'rigor': {'passes': 2}}, {'g1-01.sh': 'grep -q hola f'}, {'test': './test.sh', 'coverage': None, 'worker': '1.8.0'})
+        d = M.tested_inputs(*base)
+        self.assertRegex(d, r'^[0-9a-f]{16}$'); self.assertEqual(d, M.tested_inputs(*base))
+        for changed in (({'goals': [{'id': 'g1', 'text': 'y'}], 'rigor': {'passes': 2}}, base[1], base[2]), (base[0], {'g1-01.sh': 'true'}, base[2]),
+                        (base[0], base[1], dict(base[2], coverage='make cov')), (base[0], base[1], dict(base[2], worker='1.8.1'))):
+            self.assertNotEqual(M.tested_inputs(*changed), d, changed)
 
     def test_pure_helpers(self):
         W = load_worker()
