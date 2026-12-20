@@ -85,4 +85,4 @@ Draft delivery is separate: a blocked run can still deliver a draft.
 ## Outstanding
 
 - No catalog, image, grader or driver exists yet. The fixture catalog is synthetic, and its digests are of fixed strings.
-- Nothing dispatches a lab from a plan (packet 06) or grades one (packet 07). Master runs do not read evidence yet.
+- Packet 06 runs a plan's cases in disposable labs ([disposable-labs.md](disposable-labs.md)). Nothing grades them yet (packet 07), and master runs do not read evidence yet.
