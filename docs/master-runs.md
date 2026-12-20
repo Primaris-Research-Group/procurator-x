@@ -92,6 +92,13 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
    with no issue listed) is never a pass. When a pass is not clean and there is nothing to act on, the run tries once
    more (only when that could help) and then hands off: the draft pull request opens **NOT VERIFIED**, with the same
    reasons in the report, the pull request body, the message and the dashboard (X-LAB packet 01).
+   The passes verify one **candidate**: a commit made before they start (the journal and ledger up to then included). They
+   re-run the goal checks (T0) and commit nothing, so the pull request's head is the tested commit; the report is the pull
+   request's body and `report.md` in the run's folder on the box, never a commit. Passes in a row count only on the same
+   commit with the same plan, goal checks, commands and workers; a test T5 keeps late means a new candidate and complete
+   passes on it. Just before the pull request the branch head on GitHub is read again: a different head is **STALE**, and
+   the result keeps naming the commit that was tested. A restart during publication finds the pull request it already
+   made and runs no pass again (X-LAB packet 02).
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)

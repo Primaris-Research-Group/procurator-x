@@ -1830,9 +1830,13 @@ def save_prs(prs):
         pass
 
 
-def track_pr(build_id, repo, url):
+def track_pr(build_id, repo, url, head=None):
+    """head (X-LAB packet 02): the branch head read at publication, so the first hello already carries it; a later refresh
+    (gh pr view) replaces it."""
     prs = load_prs()
     prs[build_id] = {'repo': repo, 'url': url, 'opened': time.time(), 'state': 'OPEN', 'merged_at': None, 'checked': 0}
+    if isinstance(head, str) and SHA.match(head):
+        prs[build_id]['head'] = head
     save_prs(prs)
 
 
