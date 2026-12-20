@@ -11,14 +11,17 @@
   "type": "token"
  },
  "tools": {
+  "build_cancel": {
+   "risk": "own_write"
+  },
   "build_prepare": {
    "risk": "draft"
   },
   "build_status": {
    "risk": "read"
   },
-  "build_cancel": {
-   "risk": "own_write"
+  "master_prepare": {
+   "risk": "draft"
   }
  },
  "actions": {},
