@@ -339,6 +339,14 @@ test('0.43.0: honest results — per-test result, five states, a stale head, and
   assert.equal(lines({passed: true}, testsOf({status: 'not_run'})), 'Verification: NOT VERIFIED — Nothing was tested.', 'a 1.5 builder called this "all gates passed"');
   assert.equal(lines({passed: true}, passed, 'c'.repeat(40)), 'Verification: NOT VERIFIED — The pull request moved past the tested commit.');
   assert.equal(lines({passed: false, gaps: ['The reviewer could not run.']}, passed), 'Verification: NOT VERIFIED — The reviewer could not run.');
+  // X-LAB packet 01: the messenger reads a run as the dashboard does (dashboard_builds.blocking)
+  const rev = verdict => ({verdict, agent: 'claude', model: 'opus', summary: 'Reviewed.', issues: []});
+  assert.equal(lines({passed: true, review: rev('approve')}, passed, 'a'.repeat(40)), 'Verification: verified — the tests passed at this commit and the review approved');
+  assert.equal(lines({passed: true, review: rev('request_changes')}, passed, 'a'.repeat(40)), 'Verification: NOT VERIFIED — The review asked for changes.', 'an older builder said passed');
+  assert.equal(lines({passed: true, gaps: ['The plan asks for 85% coverage but this box has no coverage command for the repo.']}, passed, 'a'.repeat(40)),
+    'Verification: NOT VERIFIED — The plan asks for 85% coverage but this box has no coverage command for the repo.');
+  assert.equal(lines({passed: false, review: rev('request_changes'), gaps: ['T4 the whole-diff review: the review asked for changes without listing any issue: Reviewed.']}, passed, 'a'.repeat(40)),
+    'Verification: NOT VERIFIED — T4 the whole-diff review: the review asked for changes without listing any issue: Reviewed.', 'the builder\'s own reason, not a second one');
 });
 
 // ---------------------------------------------------------------- 0.44.0: dashboard actions, pinned commits, honest cancel

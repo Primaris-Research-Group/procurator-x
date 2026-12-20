@@ -86,6 +86,12 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
    coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal (a failure the judge
    accepts becomes an objective, and its test joins the suite); T6 mutation (if set). Any finding becomes an objective
    and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
+   Every check ends **passed**, **failed**, **incomplete** or **disabled** (not asked for by the plan). A pass is clean
+   only when every check the plan asked for passed: a missing coverage or mutation command, a missing score, a timeout,
+   a nonzero tool exit, or a review that gives no verdict, approves without saying anything, or asks for changes (even
+   with no issue listed) is never a pass. When a pass is not clean and there is nothing to act on, the run tries once
+   more (only when that could help) and then hands off: the draft pull request opens **NOT VERIFIED**, with the same
+   reasons in the report, the pull request body, the message and the dashboard (X-LAB packet 01).
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)

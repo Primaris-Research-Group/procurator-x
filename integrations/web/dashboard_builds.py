@@ -408,12 +408,27 @@ class BuildViews:
             self.stage_chips(b), late, stop, steer, self.merge_line(b), live, meta,
             esc(b['summary'] or '(none)'), esc(b['log_tail'] or '(none)'))
 
+    @staticmethod
+    def blocking(b):
+        """X-LAB packet 01: why a run is not verified, the same rules as the messenger (builds.mjs verificationLines): the
+        builder's own passed flag, the tests at the PR head, every gap it reported, and a review that asked for changes."""
+        v = b.get('verification')
+        if not v:
+            return None
+        tstate = (b['tests'] or {}).get('state', 'not_run')
+        out = (['The pull request moved past the tested commit.'] if tstate == 'stale' else []) + list(v.get('gaps') or [])
+        if (v.get('review') or {}).get('verdict') == 'request_changes' and not any('review' in g.lower() for g in out):
+            out.append('The review asked for changes.')
+        if not v['passed'] or tstate != 'passed':
+            out = out or ['Nothing was tested.' if tstate == 'not_run' else 'The tests did not pass.' if tstate in ('failed', 'unavailable') else 'Not every check passed.']
+        return out
+
     def merge_line(self, b):
         if not b['pr_url'] or b['pr_state'] in ('MERGED', 'CLOSED'):
             return ''
         st = (b['tests'] or {}).get('state', 'not_run')
         v = b.get('verification')
-        if st == 'passed' and v and v['passed']:
+        if st == 'passed' and v and v['passed'] and not self.blocking(b):
             return '<p class="sub">Ready for your review on GitHub. Nothing is merged until you merge it.</p>'
         why = {'failed': 'tests failed', 'not_run': 'tests did not run', 'unavailable': 'the test command could not start', 'stale': 'the PR moved past the tested commit'}.get(st, 'not verified')
         return '<div class="msg warn">Merge blocked by this run: %s. The draft PR is there for you to read.</div>' % esc(why)
@@ -422,11 +437,8 @@ class BuildViews:
         v = b.get('verification')
         if not v:
             return ''
-        tstate = (b['tests'] or {}).get('state', 'not_run')
-        verified = v['passed'] and tstate == 'passed'
-        gaps = (['The pull request moved past the tested commit.'] if tstate == 'stale' else []) + list(v.get('gaps') or [])
-        if not verified and not gaps:
-            gaps = ['Nothing was tested.' if tstate == 'not_run' else 'The tests did not pass.' if tstate in ('failed', 'unavailable') else 'Not every check passed.']
+        gaps = self.blocking(b)
+        verified = not gaps
         gaps_html = ('<ul class="gaps">%s</ul>' % ''.join('<li>%s</li>' % esc(g) for g in gaps)) if gaps and not verified else ''
         mark = {'passed': 'ok', 'failed': 'bad', 'timed_out': 'warn', 'missing': 'warn'}
         checks = ''.join('<tr><td>%d</td><td>%s</td><td>%s</td><td class="small">%s</td></tr>' % (c['n'], esc(c['text']), A.chip(c['status'], mark.get(c['status'], '')), esc(c['output'][-300:])) for c in v['checks'])

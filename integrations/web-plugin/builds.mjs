@@ -272,6 +272,8 @@ export class Builds {
     const st = testsState(tests, prHead), gaps = [...(v.gaps || [])];
     if (st === 'stale') gaps.unshift('The pull request moved past the tested commit.');
     else if (v.passed && st !== 'passed') gaps.unshift(st === 'not_run' ? 'Nothing was tested.' : 'The tests did not pass.');
+    // X-LAB packet 01: a review that asked for changes never reads as verified, whatever an older builder said (the dashboard's rule too).
+    if (v.review?.verdict === 'request_changes' && !gaps.some(g => /review/i.test(g))) gaps.push('The review asked for changes.');
     if (v.passed && !gaps.length) out.push('Verification: verified — the tests passed at this commit' + (v.checks.length ? ', every acceptance check passed' : '') + (v.review ? ' and the review approved' : ''));
     else out.push('Verification: NOT VERIFIED — ' + (gaps.length ? gaps.join(' ') : (v.unresolved ? `open items (${v.unresolved.toLowerCase()}). ` : '') + "Read the PR's Verification section before merging."));
     return out;

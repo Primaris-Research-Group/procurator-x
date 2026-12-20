@@ -332,6 +332,94 @@ def weakening_problems(diff, deleted):
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------- the verdict
+# X-LAB packet 01 (Dec 20 2026): one pure verdict, shared by the rigor phase and finish. Every rigor check of a round ends
+# with an explicit outcome. A round is clean only when every required check passed; the run is verified only when every goal
+# check passes, enough rounds in a row were clean and the last one was. A missing command, a missing score, a timeout, a
+# nonzero tool exit or a review without a verdict is "incomplete": never a pass. A review that asks for changes always blocks,
+# even when no listed issue survives the severity filter. A disabled check is one the plan did not ask for.
+OUTCOMES = ('passed', 'failed', 'incomplete', 'disabled')
+RIGOR_LABELS = (('t1', 'T1 the whole test suite'), ('t2', 'T2 a fresh clone'), ('t3', 'T3 coverage'), ('t4', 'T4 the whole-diff review'),
+                ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'))
+BLOCKED_ROUNDS = 2              # rounds in a row that end not clean with nothing to act on, before the run hands off a draft
+
+
+def rigor_check(outcome, required=True, reason='', retry=False):
+    """One rigor check's result. A required check cannot be 'disabled': the plan asked for it, so it is 'incomplete'."""
+    if outcome not in OUTCOMES:
+        raise ValueError('unknown rigor outcome %r' % (outcome,))
+    if outcome == 'disabled' and required:
+        outcome = 'incomplete'
+    return {'outcome': outcome, 'required': bool(required) and outcome != 'disabled', 'reason': ' '.join(str(reason or '').split())[:180],
+            'retry': bool(retry)}
+
+
+def rigor_verdict(checks):
+    """One rigor round from its checks ({'t1': rigor_check(...), ...}). Pure.
+    state: 'clean' (every required check passed), 'needs_changes' (a required check failed), 'blocked' (none failed, but a
+    required one is incomplete). reasons: one per check that is not a pass, in T order; retry: whether running the round again
+    could change a blocking outcome (a timeout or an unavailable reviewer could; a missing command cannot)."""
+    reasons, state, retry = [], 'clean', True
+    labels = dict(RIGOR_LABELS)
+    for tid in [t for t, _ in RIGOR_LABELS] + sorted(set(checks) - set(labels)):
+        c = checks.get(tid)
+        if not isinstance(c, dict) or not c.get('required') or c.get('outcome') == 'passed':
+            continue
+        reasons.append('%s: %s' % (labels.get(tid, tid), c.get('reason') or c.get('outcome') or 'no result'))
+        if c.get('outcome') == 'failed':
+            state = 'needs_changes'
+        elif state == 'clean':
+            state = 'blocked'
+        retry = retry and bool(c.get('retry'))
+    return {'state': state, 'clean': state == 'clean', 'reasons': reasons, 'retry': state != 'clean' and retry}
+
+
+def review_outcome(review):
+    """T4 from one parsed review (worker.parse_review). Pure. Returns (rigor_check, findings). Approve counts only with something
+    said; request_changes always fails the check: its high and medium issues become findings, else its low ones, and with no
+    issue at all there is nothing to act on (retry, then hand off). Anything else (unclear, unavailable, malformed) is incomplete."""
+    r = review if isinstance(review, dict) else {}
+    verdict, summary = r.get('verdict'), ' '.join(str(r.get('summary') or '').split())
+    issues = [i for i in (r.get('issues') or []) if isinstance(i, dict) and str(i.get('text') or '').strip()]
+    if verdict == 'request_changes':
+        act = [i for i in issues if i.get('severity') in ('high', 'medium')] or issues
+        findings = [{'title': 'Review: %s' % i['text'][:120], 'detail': ('%s: ' % i['file'] if i.get('file') else '') + i['text']} for i in act]
+        if act:
+            return rigor_check('failed', reason='the review asked for changes (%d issue(s))' % len(act)), findings
+        return rigor_check('failed', reason='the review asked for changes without listing any issue: %s' % (summary or 'no summary')[:100], retry=True), []
+    if verdict == 'approve':
+        if summary:
+            return rigor_check('passed'), []
+        return rigor_check('incomplete', reason='the review approved without saying anything', retry=True), []
+    return rigor_check('incomplete', reason='the whole-diff review gave no verdict (%s)' % (verdict if isinstance(verdict, str) and verdict else 'malformed')[:20], retry=True), []
+
+
+def run_verdict(goal_checks, passing, clean_passes, passes_needed, last_round):
+    """The run's verification. Pure. goal_checks: the frozen check files; passing: those passing; last_round: the last
+    rigor_verdict (None when no rigor pass ran). passed only when nothing is missing; every reason is kept."""
+    reasons = []
+    failing = [c for c in goal_checks if c not in set(passing or [])]
+    if not goal_checks:
+        reasons.append('The run has no goal checks.')
+    if failing:
+        reasons.append('%d of %d goal check(s) fail: %s' % (len(failing), len(goal_checks), ', '.join(failing[:4])))
+    if not isinstance(last_round, dict):
+        reasons.append('No rigor pass ran.')
+    else:
+        reasons += list(last_round.get('reasons') or [])
+        if not last_round.get('reasons') and not last_round.get('clean'):
+            reasons.append('The last rigor pass was not clean.')
+    if clean_passes < passes_needed:
+        reasons.append('%d of the %d rigor passes in a row that the plan asks for were clean.' % (max(0, clean_passes), passes_needed))
+    if not reasons:
+        state = 'verified'
+    elif failing or (isinstance(last_round, dict) and last_round.get('state') == 'needs_changes'):
+        state = 'needs_changes'
+    else:
+        state = 'blocked'
+    return {'passed': not reasons, 'state': state, 'reasons': reasons}
+
+
 def quiet_until(now, quiet, tz):
     """End of the quiet hours (epoch) when `now` falls inside them, else None. 22:00-06:00 crosses midnight."""
     m = QUIET.match(quiet or '')
@@ -1197,111 +1285,162 @@ class MasterRun:
 
     # --- rigor ---------------------------------------------------------------------------------------------------------
     def rigor(self):
-        """T1 to T6 on the kept state. Findings become objectives (the loop goes back to cycles); a pass with none counts,
-        and two clean passes in a row finish the run."""
+        """T1 to T6 on the kept state. Each check ends passed, failed, incomplete or disabled (rigor_check); the round's verdict
+        is rigor_verdict. Findings become objectives (the loop goes back to cycles); a clean round counts, and the plan's number
+        of clean rounds in a row finish the run. A round that is not clean and has nothing to act on (missing evidence, or a
+        review that asks for changes without saying which) never counts: it is tried again when that could help, at most
+        BLOCKED_ROUNDS times in a row, and then the run hands off a draft that says what is missing (finish)."""
         st, sp, W = self.st, self.spec, self.W
         st['rigor_round'] += 1
         rnd = st['rigor_round']
-        rec, findings, gaps = {'round': rnd}, [], []
+        rec, findings, checks = {'round': rnd}, [], {}
+        timeout = int(self.cfg.get('test_timeout_s', 900))
         self.beat_msg = 'Rigor pass %d' % rnd
         self.report('testing', message='Rigor pass %d: the suite %d times, a fresh clone, the review%s' % (rnd, sp['rigor']['reruns'], ', adversarial tests' if sp['rigor']['adversarial'] else ''))
         # T1: the whole suite, N times, no failure and no flaky test
         if self.jobd['test']:
-            bad = []
+            bad, missing, base_only = [], [], False
             for i in range(sp['rigor']['reruns']):
                 t = self.tests('rigor-t1.log', 0)
-                if t.get('state') == 'failed':
-                    base_only = t.get('structured') and t.get('failures') and all(f.get('since') == 'base' for f in t['failures']) or t.get('already_failing_suite')
-                    if base_only:
-                        gaps.append('Tests that already failed on the base commit still fail.')
+                if t.get('status') == 'timed_out':
+                    missing.append('run %d timed out' % (i + 1))
+                elif t.get('state') == 'unavailable':
+                    missing.append('run %d: the test command could not start' % (i + 1))
+                elif t.get('state') == 'failed':
+                    if t.get('structured') and t.get('failures') and all(f.get('since') == 'base' for f in t['failures']) or t.get('already_failing_suite'):
+                        base_only = True
                     else:
                         bad.append('run %d: %s' % (i + 1, W.tests_line(t)))
+                elif t.get('state') != 'passed':
+                    missing.append('run %d gave no result' % (i + 1))
                 if t.get('flaky'):
                     bad.append('run %d: flaky %s' % (i + 1, ', '.join(f['name'] for f in t['flaky'][:5])))
             self.last_tests = t
-            rec['t1'] = 'passed' if not bad else 'failed'
             if bad:
                 findings.append({'title': 'Make the test suite pass every time', 'detail': 'Rigor T1: ' + '; '.join(bad)[:900]})
+                checks['t1'] = rigor_check('failed', reason='; '.join(bad))
+            elif missing:
+                checks['t1'] = rigor_check('incomplete', reason='; '.join(missing), retry=True)
+            elif base_only:
+                checks['t1'] = rigor_check('incomplete', reason='tests that already failed on the base commit still fail (an exception needs the owner)')
+            else:
+                checks['t1'] = rigor_check('passed')
         else:
-            rec['t1'] = 'not run'
-            gaps.append('The repo has no test command on this box, so the suite was not run.')
+            checks['t1'] = rigor_check('incomplete', reason='the repo has no test command on this box, so the suite was not run')
         # T2: a fresh clone of the pushed branch: install, build and test from nothing
         if self.push():
             tmp = tempfile.mkdtemp(prefix='procurator-t2-', dir=self.job_dir)
             try:
                 fresh = os.path.join(tmp, 'repo')
                 code, out = self.j.run_cmd([self.gh, 'repo', 'clone', self.jobd['repo'], fresh, '--', '--branch', self.branch, '--single-branch'], tmp, 600)
-                steps = [c for c in (self.repo_cfg.get('install'), self.jobd['test']) if c]
-                for c in steps if code == 0 else []:
-                    code, out = self.run_long(shlex.split(c), int(self.cfg.get('test_timeout_s', 900)), 'rigor-t2.log', env=self.j.test_env, cwd=fresh)
-                    if code != 0:
-                        break
-                rec['t2'] = 'passed' if code == 0 else 'failed'
                 if code != 0:
-                    findings.append({'title': 'Make a fresh clone install and pass its tests', 'detail': 'Rigor T2 failed in a fresh clone: %s' % out.strip()[-700:]})
+                    checks['t2'] = rigor_check('incomplete', reason='the fresh clone could not be made: %s' % out.strip()[-120:], retry=True)
+                else:
+                    for c in [c for c in (self.repo_cfg.get('install'), self.jobd['test']) if c]:
+                        code, out = self.run_long(shlex.split(c), timeout, 'rigor-t2.log', env=self.j.test_env, cwd=fresh)
+                        if code != 0:
+                            break
+                    if code == 124:
+                        checks['t2'] = rigor_check('incomplete', reason='the fresh clone timed out', retry=True)
+                    elif code != 0:
+                        findings.append({'title': 'Make a fresh clone install and pass its tests', 'detail': 'Rigor T2 failed in a fresh clone: %s' % out.strip()[-700:]})
+                        checks['t2'] = rigor_check('failed', reason='a fresh clone did not install or pass its tests')
+                    else:
+                        checks['t2'] = rigor_check('passed')
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         else:
-            rec['t2'] = 'not run'
-            gaps.append('The branch could not be pushed, so the fresh-clone test did not run.')
+            checks['t2'] = rigor_check('incomplete', reason='the branch could not be pushed, so the fresh-clone test did not run', retry=True)
         # T3: coverage of the changed lines against the bar
         bar = sp['rigor']['coverage']
-        if self.repo_cfg.get('coverage'):
-            code, out = self.run_long(shlex.split(self.repo_cfg['coverage']), int(self.cfg.get('test_timeout_s', 900)), 'rigor-t3.log', env=self.j.test_env)
+        if bar is None:
+            checks['t3'] = rigor_check('disabled', required=False, reason='the plan asks for no coverage bar')
+        elif not self.repo_cfg.get('coverage'):
+            rec['t3'] = None
+            checks['t3'] = rigor_check('incomplete', reason='the plan asks for %s%% coverage but this box has no coverage command for the repo (worker.py add-repo --coverage)' % bar)
+        else:
+            code, out = self.run_long(shlex.split(self.repo_cfg['coverage']), timeout, 'rigor-t3.log', env=self.j.test_env)
             m = re.findall(r'COVERAGE:\s*([\d.]+)', out)
             val = float(m[-1]) if m else None
             rec['t3'] = val
             self.restore()
-            if val is None:
-                gaps.append('The coverage command printed no "COVERAGE: <percent>" line.')
-            elif bar is not None and val < bar:
+            if val is not None and val < bar:
                 findings.append({'title': 'Raise test coverage of the changed code to %s%%' % bar, 'detail': 'Rigor T3: coverage is %s%%, the bar is %s%%.' % (val, bar)})
-        elif bar is not None:
-            rec['t3'] = None
-            gaps.append('The plan asks for %s%% coverage but this box has no coverage command for the repo (worker.py add-repo --coverage).' % bar)
-        # T4: the whole diff, reviewed by a different model
+                checks['t3'] = rigor_check('failed', reason='coverage is %s%%, the bar is %s%%' % (val, bar))
+            elif code == 124:
+                checks['t3'] = rigor_check('incomplete', reason='the coverage command timed out', retry=True)
+            elif code != 0:
+                checks['t3'] = rigor_check('incomplete', reason='the coverage command exited %s' % code)
+            elif val is None:
+                checks['t3'] = rigor_check('incomplete', reason='the coverage command printed no "COVERAGE: <percent>" line')
+            else:
+                checks['t3'] = rigor_check('passed')
+        # T4: the whole diff, reviewed by a different model. It is always required; any request_changes blocks.
         review = self.review()
         rec['t4'] = review['verdict']
         self.last_review = review
-        if review['verdict'] == 'request_changes':
-            for i in review['issues']:
-                if i['severity'] in ('high', 'medium'):
-                    findings.append({'title': 'Review: %s' % i['text'][:120], 'detail': ('%s: ' % i['file'] if i.get('file') else '') + i['text']})
-        elif review['verdict'] in ('unclear', 'unavailable'):
-            gaps.append('The whole-diff review did not give a verdict (%s).' % review['verdict'])
+        checks['t4'], rf = review_outcome(review)
+        findings += rf
         # T5: adversarial tests against each goal
-        if sp['rigor']['adversarial'] and self.jobd['test']:
-            rec['t5'], adv = self.adversarial()
+        if not sp['rigor']['adversarial']:
+            checks['t5'] = rigor_check('disabled', required=False, reason='the plan turned adversarial tests off')
+        elif not self.jobd['test']:
+            checks['t5'] = rigor_check('incomplete', reason='adversarial tests were asked for but the repo has no test command on this box')
+        else:
+            rec['t5'], adv, outcome, retry = self.adversarial()
             findings += adv
+            checks['t5'] = rigor_check(outcome, reason='' if outcome == 'passed' else rec['t5'], retry=retry)
         # T6: mutation testing sample
         mbar = sp['rigor']['mutation']
-        if mbar is not None:
-            if self.repo_cfg.get('mutation'):
-                code, out = self.run_long(shlex.split(self.repo_cfg['mutation']), int(self.cfg.get('test_timeout_s', 900)) * 2, 'rigor-t6.log', env=self.j.test_env)
-                m = re.findall(r'MUTATION SCORE:\s*([\d.]+)', out)
-                val = float(m[-1]) if m else None
-                rec['t6'] = val
-                self.restore()
-                if val is not None and val < mbar:
-                    findings.append({'title': 'Strengthen the tests (mutation score %s%% < %s%%)' % (val, mbar), 'detail': 'Rigor T6: surviving mutants in the changed code.'})
+        if mbar is None:
+            checks['t6'] = rigor_check('disabled', required=False, reason='the plan asks for no mutation testing')
+        elif not self.repo_cfg.get('mutation'):
+            checks['t6'] = rigor_check('incomplete', reason='the plan asks for a %s%% mutation score but this box has no mutation command for the repo' % mbar)
+        else:
+            code, out = self.run_long(shlex.split(self.repo_cfg['mutation']), timeout * 2, 'rigor-t6.log', env=self.j.test_env)
+            m = re.findall(r'MUTATION SCORE:\s*([\d.]+)', out)
+            val = float(m[-1]) if m else None
+            rec['t6'] = val
+            self.restore()
+            if val is not None and val < mbar:
+                findings.append({'title': 'Strengthen the tests (mutation score %s%% < %s%%)' % (val, mbar), 'detail': 'Rigor T6: surviving mutants in the changed code.'})
+                checks['t6'] = rigor_check('failed', reason='the mutation score is %s%%, the bar is %s%%' % (val, mbar))
+            elif code == 124:
+                checks['t6'] = rigor_check('incomplete', reason='the mutation command timed out', retry=True)
+            elif code != 0:
+                checks['t6'] = rigor_check('incomplete', reason='the mutation command exited %s' % code)
+            elif val is None:
+                checks['t6'] = rigor_check('incomplete', reason='the mutation command printed no "MUTATION SCORE: <percent>" line')
             else:
-                gaps.append('The plan asks for mutation testing but this box has no mutation command for the repo.')
-        rec['findings'] = len(findings)
+                checks['t6'] = rigor_check('passed')
+        verdict = rigor_verdict(checks)
+        rec['t1'], rec['t2'] = checks['t1']['outcome'], checks['t2']['outcome']
+        rec.update({'findings': len(findings), 'checks': checks, 'verdict': verdict['state'], 'reasons': verdict['reasons']})
         st['rigor'] = (st.get('rigor') or [])[-9:] + [rec]
-        st['gaps'] = sorted(set(gaps))
+        st['gaps'] = [r for r in verdict['reasons']]
         if findings:
-            st['clean_passes'] = 0
+            st['clean_passes'], st['blocked_rounds'] = 0, 0
             for f in findings[:8]:
                 oid = 'r%d' % (len(st['objectives']) + 1)
                 st['objectives'].append(dict({'id': oid, 'goals': [], 'depends': [], 'status': 'open', 'attempts': 0, 'source': 'rigor'}, **f))
             st['phase'] = 'cycles'
             st['last_progress'] = st['cycle']
             line = 'Rigor pass %d: %d finding(s), back to cycles: %s' % (rnd, len(findings), '; '.join(f['title'] for f in findings[:4]))
-        else:
+        elif verdict['clean']:
+            st['blocked_rounds'] = 0
             st['clean_passes'] += 1
             line = 'Rigor pass %d: clean (%d of %d in a row).' % (rnd, st['clean_passes'], sp['rigor']['passes'])
             if st['clean_passes'] >= sp['rigor']['passes']:
                 st['phase'] = 'finish'
+        else:
+            st['clean_passes'] = 0
+            st['blocked_rounds'] = st.get('blocked_rounds', 0) + 1
+            why = '; '.join(verdict['reasons'])[:400]
+            if verdict['retry'] and st['blocked_rounds'] < BLOCKED_ROUNDS:
+                line = 'Rigor pass %d: not clean, nothing to act on yet (%s). Running the pass again.' % (rnd, why)
+            else:
+                st['phase'] = 'finish'
+                line = 'Rigor pass %d: not clean (%s). The run hands off a draft that is NOT verified.' % (rnd, why)
         self.journal(line)
         self.write_branch_state()
         st['kept'] = self.commit('master: %s\n\nPROCURATOR master run %s.' % (line[:100], self.id))
@@ -1337,7 +1476,8 @@ class MasterRun:
 
     def adversarial(self):
         """T5. A fresh session writes tests that try to break each goal, changing nothing but test files. Its new failing tests
-        are judged (orchestrator, else a second session); a valid one stays and becomes an objective, an invalid one goes."""
+        are judged (orchestrator, else a second session); a valid one stays and becomes an objective, an invalid one goes.
+        Returns (what happened, findings, outcome, whether a retry could change it)."""
         st, W = self.st, self.W
         goals = '\n'.join('%s: %s' % (g['id'], g['text']) for g in self.spec['goals'])
         prompt = '\n'.join(['You are an ADVERSARIAL tester in PROCURATOR master run %s. The code in this repository claims to meet these goals:' % self.id, goals, '',
@@ -1349,15 +1489,15 @@ class MasterRun:
         if limit is not None:
             self.discard_tree()
             self.st['limit_until'] = limit or (time.time() + float(self.cfg.get('limit_sleep_s', 1800)))
-            return 'stopped at the plan limit', []
+            return 'stopped at the plan limit', [], 'incomplete', True
         self.git('add', '-A')
         files = [f for f in self.git('diff', '--cached', '--name-only', st['kept'])[1].splitlines() if f]
         self.git('reset', '-q', check=False)
         if not files:
-            return 'no new tests', []
+            return 'no new tests', [], 'passed', False
         if [f for f in files if not TEST_FILE.search(f)] or frozen_hits(files, self.spec['frozen']):
             self.discard_tree()
-            return 'discarded (changed files other than tests)', []
+            return 'the adversarial session changed files other than tests, so its work was discarded', [], 'incomplete', True
         self.git('add', '-A')
         self.git('commit', '-q', '-m', 'master: adversarial tests (provisional)')
         t = self.tests('rigor-t5.log', 1)
@@ -1366,11 +1506,10 @@ class MasterRun:
             self.journal('Adversarial tests: %d file(s), all pass; kept as added coverage.' % len(files))
             self.git('commit', '-q', '--amend', '-m', 'master: adversarial tests (all pass)\n\nPROCURATOR master run %s.' % self.id)
             st['kept'] = self.head()
-            return 'all pass', []
+            return 'all pass', [], 'passed', False
         if not t.get('structured'):
             self.discard_tree()
-            self.st['gaps'] = sorted(set((self.st.get('gaps') or []) + ['Adversarial tests failed, but without per-test results (worker.py add-repo --test-report) they could not be judged one by one.']))
-            return 'failing tests could not be judged one by one (no per-test results)', []
+            return 'its failing tests could not be judged one by one (no per-test results: worker.py add-repo --test-report)', [], 'incomplete', False
         fails = [f for f in t.get('failures') or [] if f['name'] in new][:8] or [{'name': n, 'message': ''} for n in new[:8]]
         verdicts = self.judge(fails, goals)
         valid = [f for f in fails if verdicts.get(f['name'])]
@@ -1385,7 +1524,7 @@ class MasterRun:
                 self.journal('Adversarial tests: %d of %d failing judged invalid; they stay as known failures, for a cycle to fix or remove.' % (len(fails) - len(valid), len(fails)))
         else:
             self.discard_tree()
-        return '%d failing, %d valid' % (len(fails), len(valid)), findings
+        return '%d failing, %d valid' % (len(fails), len(valid)), findings, 'failed' if findings else 'passed', False
 
     def judge(self, fails, goals):
         """{test name: valid?} from the orchestrator, else from a read-only session on the box."""
@@ -1410,26 +1549,54 @@ class MasterRun:
         return {f['name']: bool(valid.get(f['name'])) for f in fails}
 
     # --- the end -------------------------------------------------------------------------------------------------------
+    def verdict(self):
+        """The run's verification (run_verdict) from the state: the one source for the report, the PR body, the summary and
+        the verification the relay carries to the dashboard and the messenger."""
+        st = self.st
+        last = (st.get('rigor') or [None])[-1]
+        if not isinstance(last, dict):
+            last_round = None
+        elif 'verdict' not in last:      # a pass recorded by worker 1.8.0, before the explicit verdict: it proves nothing now
+            last_round = {'state': 'blocked', 'clean': False, 'reasons': ['The last rigor pass ran on an older builder worker, without the explicit verdict; it is not counted.']}
+        else:
+            last_round = {'state': last['verdict'], 'clean': last['verdict'] == 'clean', 'reasons': last.get('reasons') or []}
+        return run_verdict([c['file'] for c in self.checks], st['passing'], st['clean_passes'], self.spec['rigor']['passes'], last_round)
+
     def report_md(self):
         st, sp = self.st, self.spec
+        v = self.verdict()
         L = ['# Master run %s: report' % self.id, '', 'Repository %s, branch `%s`, from `%s` at `%s`.' % (self.jobd['repo'], self.branch, self.jobd['base'], st['base'][:12]), '',
-             '## Goals', ''] + ['- **%s**: %s' % (g['id'], g['text']) for g in sp['goals']]
+             '## Verification', '', '**%s**' % ('Verified: every goal check passes and %d rigor passes in a row were clean.' % st['clean_passes'] if v['passed'] else
+                                                'NOT VERIFIED (%s). Do not rely on this draft until each reason below is resolved.' % v['state'].replace('_', ' '))]
+        if v['reasons']:
+            L += [''] + ['- ' + r for r in v['reasons']]
+        last = (st.get('rigor') or [None])[-1]
+        if isinstance(last, dict) and isinstance(last.get('checks'), dict):
+            L += ['', 'Last rigor pass (%d):' % last['round'], '', '| Check | Outcome | Required | Why |', '|---|---|---|---|']
+            for tid, label in RIGOR_LABELS:
+                c = last['checks'].get(tid)
+                if c:
+                    L.append('| %s | %s | %s | %s |' % (label, c['outcome'], 'yes' if c['required'] else 'no', (c.get('reason') or '').replace('|', '/')))
+        L += ['', '## Goals', ''] + ['- **%s**: %s' % (g['id'], g['text']) for g in sp['goals']]
         L += ['', '## Goal checks (frozen at approval)', ''] + ['- %s `%s`' % ('passed' if c['file'] in st['passing'] else 'FAILED', c['file']) for c in self.checks]
         L += ['', '## Objectives', ''] + ['- %s %s (%s%s)' % (o['id'], o['title'], o['status'], ', %d attempts' % o['attempts'] if o.get('attempts') else '') for o in st['objectives']]
         L += ['', '## Work', '', '- Cycles: %d (%d kept, %d discarded)' % (st['cycle'], self.kept_count, st['discarded']),
               '- Agent time: %d min on the owner\'s Claude plan' % (st.get('agent_s', 0) // 60),
-              '- Rigor passes: ' + '; '.join('%d: T1 %s, T2 %s, T4 %s, %d finding(s)' % (r['round'], r.get('t1'), r.get('t2'), r.get('t4'), r.get('findings', 0)) for r in st.get('rigor') or [])]
-        if st.get('gaps'):
-            L += ['', '## Not covered', ''] + ['- ' + g for g in st['gaps']]
+              '- Rigor passes: ' + '; '.join('%d: %s, T1 %s, T2 %s, T4 %s, %d finding(s)' % (r['round'], r.get('verdict', '?'), r.get('t1'), r.get('t2'), r.get('t4'), r.get('findings', 0)) for r in st.get('rigor') or [])]
         L += ['', '## Journal', '', 'See `%s/journal.md` on this branch.' % STATE_DIR, '', '**Draft. Nothing is merged or deployed until you do it.**']
         return '\n'.join(L) + '\n'
 
     def finish(self):
         st, W, j = self.st, self.W, self.j
+        v = self.verdict()
         with open(os.path.join(self.repo, STATE_DIR, 'report.md'), 'w') as f:
             f.write(self.report_md())
         self.write_branch_state()
-        st['kept'] = self.commit('master run %s: done\n\nEvery goal check passes and %d rigor passes in a row were clean.' % (self.id, st['clean_passes']))
+        if v['passed']:
+            msg = 'master run %s: done\n\nEvery goal check passes and %d rigor passes in a row were clean.' % (self.id, st['clean_passes'])
+        else:
+            msg = 'master run %s: draft, NOT VERIFIED\n\n%s' % (self.id, '\n'.join('- ' + r for r in v['reasons']))
+        st['kept'] = self.commit(msg)
         self.save()
         if not self.push():
             raise W.JobError('The run finished but the branch %s could not be pushed. The work is on the box in %s.' % (self.branch, self.repo))
@@ -1452,17 +1619,19 @@ class MasterRun:
         verification = {'checks': [{'n': i + 1, 'text': c['file'], 'status': 'passed' if c['file'] in st['passing'] else 'failed', 'output': ''} for i, c in enumerate(self.checks[:10])],
                         'review': {k: review[k] for k in ('verdict', 'summary', 'issues', 'agent', 'model')} if review and review.get('verdict') in ('approve', 'request_changes', 'unclear', 'unavailable') else None,
                         'rounds': st['rigor_round'], 'unresolved': None, 'screenshots': 0, 'screenshot_note': '',
-                        'passed': all(c['file'] in st['passing'] for c in self.checks) and st['clean_passes'] >= self.spec['rigor']['passes'],
-                        'gaps': [g[:200] for g in st.get('gaps') or []][:10]}
-        summary = ('Master run done: %d goal(s), every goal check passes (%d), %d rigor passes clean in a row. %d cycles (%d kept, %d discarded), '
-                   '%d min of agent time.' % (len(self.spec['goals']), len(self.checks), st['clean_passes'], st['cycle'], self.kept_count, st['discarded'], st.get('agent_s', 0) // 60))
+                        'passed': v['passed'], 'gaps': [g[:200] for g in v['reasons']][:10]}
+        work = '%d cycles (%d kept, %d discarded), %d min of agent time.' % (st['cycle'], self.kept_count, st['discarded'], st.get('agent_s', 0) // 60)
+        if v['passed']:
+            summary = 'Master run done: %d goal(s), every goal check passes (%d), %d rigor passes clean in a row. %s' % (len(self.spec['goals']), len(self.checks), st['clean_passes'], work)
+        else:
+            summary = 'Master run done, NOT VERIFIED (%s): %s. %s' % (v['state'].replace('_', ' '), '; '.join(v['reasons'])[:1600], work)
         st['phase'] = 'done'
         self.save()
         self.report('done', pr_url=m[-1], summary=summary, tests=W.tests_report(tests), files=files[:60], file_count=len(files), verification=verification,
                     insertions=int(ins.group(1)) if ins else 0, deletions=int(dels.group(1)) if dels else 0, duration_s=int(time.time() - st['started']),
-                    message=W.clip('Master run done: draft pull request opened', 600))
+                    message=W.clip('Master run done: draft pull request opened' + ('' if v['passed'] else ', NOT VERIFIED'), 600))
         W.track_pr(self.id, self.jobd['repo'], m[-1])
-        W.log('master run %s done: %s' % (self.id, m[-1]))
+        W.log('master run %s done%s: %s' % (self.id, '' if v['passed'] else ' (not verified)', m[-1]))
 
 
 # ---------------------------------------------------------------------------------------------------------------- the box's own CLI
