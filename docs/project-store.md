@@ -1,4 +1,4 @@
-# The project store (X-LAB packet 03)
+# The project store (X-LAB packets 03 and 04)
 
 `integrations/web/project_store.py` keeps one long-lived engineering project. It outlives the BUILD and MASTER jobs that work on it. Nothing in PROCURATOR opens it yet: it is opt-in, and builds and master runs work without it.
 
@@ -48,7 +48,36 @@ python3 integrations/web/project_store.py /var/lib/procurator-web/projects.sqlit
 python3 integrations/web/project_store.py /var/lib/procurator-web/projects.sqlite3 audit <project>
 ```
 
+## Budgets, approvals and leases (X-LAB packet 04)
+
+Off until the owner sets a budget and approves a goal: without both, nothing can be claimed or reserved.
+
+- **Approval binds the goal as it stands.**
+  - `binding(state, goal)` is a digest of the goal's revision, plan, base shas, allowed paths, lab digest and evaluation policy version, plus the project's ceiling, cleanup reserve, price table, unit limits and policy revision.
+  - A claim or renewal needs an owner approval with subject `goal:<id>` and that digest.
+  - Change any of them and work stops until the owner approves again.
+  - A work item may only write inside its goal's allowed paths.
+- **Role profiles.** Each role has a ceiling: lease length, dollars per reservation, and which paid categories it may use.
+  - Builder: 1 h, $5, api and runner. Reviewer: 30 min, $2, api. Controller: 2 h, $50, all.
+  - The owner's policy (`rules.capabilities`) can narrow a role, never widen it.
+- **Reservations before work.**
+  - api, runner and storage are reserved at their upper bound: units × the owner's price, before the work starts.
+  - A reservation must fit in the ceiling less what is spent, what is already reserved and the cleanup reserve. It is checked and written in one transaction, so two $6 reservations against $10 cannot both succeed.
+  - An unknown price, or a request with no bound within `max_units`, reserves nothing. It puts the work item on hold and tells the owner. A held item cannot be claimed.
+  - Cleanup reserves dollars directly and may use the cleanup reserve, even while the project is paused or the item is held.
+  - Subscription time is counted apart, in minutes (`usage.subscription`), never as dollars.
+- **Usage callbacks.** Counted once per key, however often they arrive. A receipt settles its reservation once; one that arrives after the reservation was released is marked `settled_late`. A contradicting copy is set aside, not charged.
+- **Leases.**
+  - One live lease per work item. Each claim raises the item's generation; the lease id is `<work>#<generation>`. Two claims at once: one wins, the other gets a conflict.
+  - A lease has an explicit deadline. Renew moves it; the role's lease length caps it.
+  - Complete, renew, reserve and any write to the item need the current generation and a deadline not yet passed. An expired worker cannot overwrite the replacement's result.
+  - Cancel (owner or controller) and expire (the controller's `sweep`) release the lease's open reservations, reopen the item and queue a `cleanup` message in the outbox.
+  - A child lease (`parent_lease`) gets no more than its parent: paths, categories, money, role and deadline.
+- **Pause.** Stops claims, renewals and new paid reservations. Running leases may still complete. Cleanup goes on.
+
+API on `ProjectStore`: `reserve`, `claim`, `renew`, `complete`, `cancel`, `expire`, `sweep`, `usage`. Each is one command, retried only when the project's revision moved underneath it.
+
 ## Next
 
-- Packet 04 adds leases, budgets and approvals on top.
+- Packet 05 adds immutable lab plans and evidence records.
 - Packet 13 adds the dashboard.
