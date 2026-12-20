@@ -55,6 +55,8 @@
     "integrations/builder/test_builder.py",
     "integrations/web/master_orchestrator.py",
     "integrations/web/test_master_orchestrator.py",
+    "integrations/web/project_store.py",
+    "integrations/web/test_project_store.py",
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",
