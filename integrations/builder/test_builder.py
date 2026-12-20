@@ -801,6 +801,10 @@ def count(name):
 if '--permission-mode' in sys.argv and sys.argv[sys.argv.index('--permission-mode') + 1] == 'default':
     open(log, 'a').write(json.dumps(['master-review', sys.argv[sys.argv.index('--model') + 1] if '--model' in sys.argv else '']) + '\n')
     if 'judge failing tests' in prompt: done(json.dumps({'valid': {}}))
+    review = os.environ.get('FAKE_REVIEW', 'approve')   # X-LAB packet 01: empty (changes, no issue), silent (approve, nothing said), garbage
+    if review == 'empty': done('Review: ' + json.dumps({'verdict': 'request_changes', 'summary': 'Review requires changes.', 'issues': []}))
+    if review == 'silent': done('Review: ' + json.dumps({'verdict': 'approve', 'summary': '', 'issues': []}))
+    if review == 'garbage': done('I looked at it and it seems fine.')
     done('Review: ' + json.dumps({'verdict': 'approve', 'summary': 'The change meets the goals.', 'issues': []}))
 if prompt.startswith('You are the planner'):
     open(log, 'a').write(json.dumps(['master-planner', 'GOAL CHECKS' in prompt]) + '\n')
@@ -911,6 +915,87 @@ class MasterRunTests(BuilderTest):
         self.assertTrue(r.get('summary', '').startswith('Master run done'))
         pr = next(c for c in self.calls() if c[:2] == ['pr', 'create'])
         self.assertIn('--draft', pr)
+        # X-LAB packet 01: the same verdict in the report on the branch, the PR body and the relay's verification
+        report, body = self.branch_file(i, '.procurator/master/report.md'), self.pr_body()
+        self.assertEqual(report, body)
+        self.assertIn('**Verified: every goal check passes and 2 rigor passes in a row were clean.**', report)
+        for row in ('| T1 the whole test suite | passed | yes |', '| T2 a fresh clone | passed | yes |', '| T4 the whole-diff review | passed | yes |',
+                    '| T5 adversarial tests | passed | yes |', '| T3 coverage | disabled | no |', '| T6 mutation testing | disabled | no |'):
+            self.assertIn(row, report)
+        self.assertEqual(r['verification']['gaps'], [])
+        self.assertEqual(r['message'], 'Master run done: draft pull request opened')
+
+    def pr_body(self):
+        pr = next(c for c in self.calls() if c[:2] == ['pr', 'create'])
+        with open(pr[pr.index('--body-file') + 1]) as f:
+            return f.read()
+
+    def not_verified(self, i):
+        """X-LAB packet 01: a run that hands off unverified says so everywhere, with the same reasons."""
+        r = self.report(i)
+        v = r['verification']
+        self.assertEqual(r['status'], 'done', r)
+        self.assertIs(v['passed'], False, v)
+        self.assertTrue(v['gaps'], v)
+        self.assertIn('NOT VERIFIED', r['summary'])
+        self.assertNotIn('rigor passes clean', r['summary'])
+        self.assertEqual(r['message'], 'Master run done: draft pull request opened, NOT VERIFIED')
+        report, body = self.branch_file(i, '.procurator/master/report.md'), self.pr_body()
+        self.assertEqual(report, body)
+        self.assertIn('NOT VERIFIED', report)
+        for g in v['gaps']:
+            self.assertIn(g, report + '\n'.join(r['summary'].split('; ')))
+        journal = self.branch_file(i, '.procurator/master/journal.md')
+        self.assertIn('The run hands off a draft that is NOT verified', journal)
+        self.assertNotIn('clean (1 of', journal)
+        log = subprocess.run(['git', 'log', '-1', '--format=%B', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
+        self.assertIn('NOT VERIFIED', log)
+        return r, v, report
+
+    def test_missing_measurements_never_verify_and_both_reasons_survive(self):
+        """X-LAB packet 01 probe 1: 85% coverage and a 75% mutation score asked for, neither command on the box."""
+        m = json.loads(json.dumps(ONE_GOAL))
+        m['rigor'].update(coverage=85, mutation=75)
+        i = self.queue_master(master=m)
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, report = self.not_verified(i)
+        gaps = ' '.join(v['gaps'])
+        self.assertIn('85% coverage', gaps); self.assertIn('75% mutation score', gaps)
+        self.assertIn('| T3 coverage | incomplete | yes |', report); self.assertIn('| T6 mutation testing | incomplete | yes |', report)
+        self.assertIn('NOT VERIFIED (blocked)', report)
+        self.assertEqual(len([c for c in self.calls() if c[0] == 'master-review']), 1, 'a missing command is not retried: one pass, then the hand-off')
+
+    def test_a_review_asking_for_changes_without_issues_never_verifies(self):
+        """X-LAB packet 01 probe 2: request_changes with [] issues. Bounded: tried again once, then a draft that says so."""
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, FAKE_REVIEW='empty')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, report = self.not_verified(i)
+        self.assertEqual(v['review']['verdict'], 'request_changes')
+        self.assertTrue(any('without listing any issue' in g for g in v['gaps']), v['gaps'])
+        self.assertIn('| T4 the whole-diff review | failed | yes |', report)
+        self.assertIn('NOT VERIFIED (needs changes)', report)
+        self.assertEqual(len([c for c in self.calls() if c[0] == 'master-review']), 2, 'BLOCKED_ROUNDS passes, never more')
+        journal = self.branch_file(i, '.procurator/master/journal.md')
+        self.assertIn('Rigor pass 1: not clean, nothing to act on yet', journal)
+
+    def test_a_silent_approval_and_failing_tools_cannot_earn_a_clean_round(self):
+        """X-LAB packet 01: an approval that says nothing, a coverage tool that exits nonzero and a mutation tool that prints no
+        score are each incomplete; none of them is a pass."""
+        cfg = json.load(open(self.t('builder', 'config.json')))
+        cfg['repos']['example-user/demo'].update(coverage='sh -c "echo COVERAGE: 99; exit 2"', mutation='true')
+        json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+        m = json.loads(json.dumps(ONE_GOAL))
+        m['rigor'].update(coverage=85, mutation=75)
+        i = self.queue_master(master=m)
+        out = self.worker('once', timeout=170, FAKE_REVIEW='silent')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, report = self.not_verified(i)
+        gaps = ' '.join(v['gaps'])
+        self.assertIn('the coverage command exited 2', gaps)
+        self.assertIn('printed no "MUTATION SCORE: <percent>" line', gaps)
+        self.assertIn('the review approved without saying anything', gaps)
 
     def test_a_cycle_that_edits_its_own_check_is_discarded(self):
         """G2: the builder never grades itself. The frozen check is restored; the run still finishes honestly."""
@@ -1107,6 +1192,47 @@ class WorkbenchBoxTests(BuilderTest):
         out = self.worker('add-repo', 'example-user/other', '--test', 'npm test', '--install', 'npm ci', FAKE_WORKFLOW='on:\n  push:\n    branches: [main]\njobs:\n  d:\n    steps:\n      - run: npm run deploy\n')
         self.assertEqual(out.returncode, 0, out.stdout)
         self.assertEqual(json.load(open(self.t('builder', 'config.json')))['repos']['example-user/other']['install'], 'npm ci')
+
+    def test_the_verdict_is_explicit_and_pure(self):
+        """X-LAB packet 01: rigor_check, rigor_verdict, review_outcome and run_verdict, positive and negative."""
+        sys.path.insert(0, HERE)
+        import master as M
+        ok, off = M.rigor_check('passed'), M.rigor_check('disabled', required=False, reason='not asked for')
+        clean = {'t1': ok, 't2': ok, 't3': off, 't4': ok, 't5': ok, 't6': off}
+        self.assertEqual(M.rigor_verdict(clean), {'state': 'clean', 'clean': True, 'reasons': [], 'retry': False})
+        # a required check cannot be "disabled": it is missing
+        self.assertEqual(M.rigor_check('disabled', reason='no command')['outcome'], 'incomplete')
+        with self.assertRaises(ValueError):
+            M.rigor_check('skipped')
+        miss = dict(clean, t3=M.rigor_check('incomplete', reason='no coverage command'), t6=M.rigor_check('incomplete', reason='no mutation command'))
+        v = M.rigor_verdict(miss)
+        self.assertEqual((v['state'], v['clean'], v['retry']), ('blocked', False, False))
+        self.assertEqual(v['reasons'], ['T3 coverage: no coverage command', 'T6 mutation testing: no mutation command'])
+        v = M.rigor_verdict(dict(clean, t4=M.rigor_check('incomplete', reason='no verdict', retry=True)))
+        self.assertEqual((v['state'], v['retry']), ('blocked', True))
+        v = M.rigor_verdict(dict(miss, t1=M.rigor_check('failed', reason='2 tests fail')))
+        self.assertEqual(v['state'], 'needs_changes'); self.assertEqual(len(v['reasons']), 3)
+        # T4: request_changes always fails the check, whatever the severity filter leaves
+        c, f = M.review_outcome({'verdict': 'request_changes', 'summary': 'Needs work.', 'issues': []})
+        self.assertEqual((c['outcome'], c['retry'], f), ('failed', True, []))
+        c, f = M.review_outcome({'verdict': 'request_changes', 'summary': 'x', 'issues': [{'severity': 'low', 'file': 'a.py', 'text': 'Rename y.'}]})
+        self.assertEqual((c['outcome'], len(f)), ('failed', 1))
+        c, f = M.review_outcome({'verdict': 'request_changes', 'summary': 'x', 'issues': [{'severity': 'high', 'text': 'Bug.'}, {'severity': 'low', 'text': 'Nit.'}]})
+        self.assertEqual([x['title'] for x in f], ['Review: Bug.'])
+        for bad in ({'verdict': 'approve', 'summary': '  ', 'issues': []}, {'verdict': 'unclear', 'summary': 'garbage'}, {'verdict': 'unavailable'}, {}, None, 'approve'):
+            self.assertEqual(M.review_outcome(bad)[0]['outcome'], 'incomplete', bad)
+        self.assertEqual(M.review_outcome({'verdict': 'approve', 'summary': 'Meets the goals.', 'issues': []})[0]['outcome'], 'passed')
+        # the run: every reason is kept; verified only when nothing is missing
+        good = M.rigor_verdict(clean)
+        self.assertEqual(M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, good), {'passed': True, 'state': 'verified', 'reasons': []})
+        v = M.run_verdict(['g1.sh'], ['g1.sh'], 0, 2, M.rigor_verdict(miss))
+        self.assertEqual((v['passed'], v['state']), (False, 'blocked'))
+        self.assertEqual(v['reasons'][:2], ['T3 coverage: no coverage command', 'T6 mutation testing: no mutation command'])
+        self.assertIn('0 of the 2 rigor passes', v['reasons'][2])
+        v = M.run_verdict(['g1.sh', 'g2.sh'], ['g1.sh'], 2, 2, good)
+        self.assertEqual((v['passed'], v['state']), (False, 'needs_changes')); self.assertIn('g2.sh', v['reasons'][0])
+        self.assertEqual(M.run_verdict(['g1.sh'], ['g1.sh'], 2, 2, None)['reasons'], ['No rigor pass ran.'])
+        self.assertFalse(M.run_verdict([], [], 2, 2, good)['passed'])
 
     def test_pure_helpers(self):
         W = load_worker()

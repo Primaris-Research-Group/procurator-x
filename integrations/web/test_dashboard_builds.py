@@ -123,6 +123,31 @@ class Builds(unittest.TestCase):
         self.assertIn('draft pr open', page)
         self.assertNotIn('chip ok">verified', page)
 
+    def test_a_gap_or_a_review_asking_for_changes_is_never_shown_verified(self):
+        """X-LAB packet 01: the dashboard reads a run as the messenger does (builds.mjs verificationLines): every reported gap
+        and a review that asked for changes withhold "verified", even when an older builder said passed."""
+        self.login()
+        head, ok = 'a' * 40, {'status': 'passed', 'state': 'passed', 'command': './test.sh', 'commit': 'a' * 40}
+        rev = lambda verdict: {'verdict': verdict, 'agent': 'claude', 'model': 'opus', 'summary': 'Reviewed.', 'issues': []}
+        good, gap, changes, honest = job(5), job(6), job(7), job(8)
+        base = {'status': 'done', 'pr_url': 'https://github.com/owner/demo/pull/9', 'pr_head': head, 'tests': ok}
+        self.seed([good, gap, changes, honest], {
+            good['id']: dict(base, verification={'checks': [], 'review': rev('approve'), 'passed': True, 'gaps': [], 'rounds': 2}),
+            gap['id']: dict(base, verification={'checks': [], 'review': rev('approve'), 'passed': True, 'rounds': 2,
+                                                'gaps': ['The plan asks for 85% coverage but this box has no coverage command for the repo.']}),
+            changes['id']: dict(base, verification={'checks': [], 'review': rev('request_changes'), 'passed': True, 'gaps': [], 'rounds': 2}),
+            honest['id']: dict(base, verification={'checks': [], 'review': rev('request_changes'), 'passed': False, 'rounds': 2,
+                                                   'gaps': ['T4 the whole-diff review: the review asked for changes without listing any issue: Reviewed.']})})
+        _, page = self.req('/builds/' + good['id'])
+        self.assertIn('chip verified ok">verified', page); self.assertIn('Ready for your review on GitHub', page)
+        _, page = self.req('/builds/' + gap['id'])
+        self.assertNotIn('chip verified ok', page); self.assertIn('not verified', page); self.assertIn('85% coverage', page); self.assertIn('Merge blocked by this run: not verified', page)
+        _, page = self.req('/builds/' + changes['id'])
+        self.assertNotIn('chip verified ok', page); self.assertIn('not verified', page); self.assertIn('The review asked for changes.', page)
+        _, page = self.req('/builds/' + honest['id'])
+        self.assertNotIn('chip verified ok', page); self.assertIn('not verified', page); self.assertIn('without listing any issue', page)
+        self.assertNotIn('The review asked for changes.', page, 'the builder\'s own reason is shown, not a second one')
+
     # ------------------------------------------------------------------ authority
     def test_telegram_session_reads_but_cannot_act(self):
         self.login()
