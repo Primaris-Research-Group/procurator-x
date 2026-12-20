@@ -67,7 +67,25 @@ WHO = {'project.create': ('owner',), 'policy.revise': ('owner',), 'goal.revise':
        'work.status': ('owner', 'controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator'),
        'attempt.record': ('controller', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
        'job.link': ('owner', 'controller'), 'decision.record': ('owner', 'reviewer', 'controller'), 'approval.record': ('owner',),
-       'spend.record': ('controller',), 'note.add': ROLES, 'project.archive': ('owner',), 'project.restore': ('owner',)}
+       'spend.record': ('controller',), 'note.add': ROLES, 'project.archive': ('owner',), 'project.restore': ('owner',),
+       # packet 04: budgets, approvals, leases
+       'budget.set': ('owner',), 'project.pause': ('owner', 'controller'), 'project.resume': ('owner',),
+       'budget.reserve': ('controller', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader', 'planner'),
+       'lease.claim': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
+       'lease.renew': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
+       'lease.complete': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
+       'lease.cancel': ('owner', 'controller'), 'lease.expire': ('controller',), 'usage.subscription': ('controller',)}
+PAID = ('api', 'runner', 'storage')              # dollars, against the ceiling; subscription time is counted apart, in minutes
+CATEGORIES = PAID + ('cleanup',)
+# What each role may do with money and time (the policy may set its own per role: policy.capabilities.<role>)
+CAPABILITIES = {'planner': {'max_lease_s': 1800, 'max_reserve_usd': 2.0, 'categories': ['api']},
+                'builder': {'max_lease_s': 3600, 'max_reserve_usd': 5.0, 'categories': ['api', 'runner']},
+                'scenario_designer': {'max_lease_s': 1800, 'max_reserve_usd': 3.0, 'categories': ['api']},
+                'reviewer': {'max_lease_s': 1800, 'max_reserve_usd': 2.0, 'categories': ['api']},
+                'integrator': {'max_lease_s': 3600, 'max_reserve_usd': 3.0, 'categories': ['runner', 'storage']},
+                'grader': {'max_lease_s': 3600, 'max_reserve_usd': 5.0, 'categories': ['api', 'runner', 'storage']},
+                'controller': {'max_lease_s': 7200, 'max_reserve_usd': 50.0, 'categories': list(CATEGORIES)},
+                'owner': {'max_lease_s': 7200, 'max_reserve_usd': 0.0, 'categories': []}}
 
 
 class StoreError(ValueError):
@@ -84,6 +102,10 @@ class Conflict(StoreError):
     def __init__(self, message, current=None):
         super().__init__(message)
         self.current = current
+
+
+class Stale(Conflict):
+    """The expected revision is not the project's revision: read it again and retry (the only conflict worth retrying)."""
 
 
 def canon(v):
@@ -127,7 +149,14 @@ def _paths(v, name):
 def empty(project_id):
     return {'id': project_id, 'revision': 0, 'status': 'new', 'owner': None, 'title': '', 'repos': {}, 'policy': None, 'policies': [],
             'goals': {}, 'work': {}, 'attempts': {}, 'decisions': [], 'approvals': [], 'notes': [], 'jobs': {},
-            'spend': {'ceiling_usd': None, 'total_usd': 0.0, 'receipts': {}, 'quarantined': []}}
+            'spend': {'ceiling_usd': None, 'total_usd': 0.0, 'receipts': {}, 'quarantined': []},
+            **parts04()}
+
+
+def parts04():
+    """Packet 04's part of a project (also added to a state written before it)."""
+    return {'budget': {'cleanup_reserve_usd': 0.0, 'prices': {}, 'max_units': {}}, 'reservations': {}, 'leases': {},
+            'holds': {}, 'paused': None, 'subscription_minutes': 0.0}
 
 
 def apply(state, event):
@@ -151,14 +180,14 @@ def apply(state, event):
         s['repos'][p['repo']] = {'base': p['base'], 'sha': p.get('sha')}
     elif t == 'goal.revise':
         g = s['goals'].get(p['goal_id']) or {'history': []}
-        rev = {k: p.get(k) for k in ('text', 'plan_digest', 'baselines', 'lab_digest', 'grader_version')}
+        rev = {k: p.get(k) for k in ('text', 'plan_digest', 'baselines', 'lab_digest', 'grader_version', 'allowed_paths')}
         rev.update({'revision': len(g['history']) + 1, 'by': event['actor'], 'at': at})
         g['history'].append(rev)
-        g.update({k: rev[k] for k in ('text', 'plan_digest', 'baselines', 'lab_digest', 'grader_version', 'revision')})
+        g.update({k: rev[k] for k in ('text', 'plan_digest', 'baselines', 'lab_digest', 'grader_version', 'allowed_paths', 'revision')})
         s['goals'][p['goal_id']] = g
     elif t == 'work.add':
         it = dict(p['item'])
-        it.update({'status': 'open', 'attempts': 0, 'assigned': None, 'added_at': at, 'reason': ''})
+        it.update({'status': 'open', 'attempts': 0, 'assigned': None, 'added_at': at, 'reason': '', 'generation': 0, 'lease': None})
         s['work'][it['id']] = it
     elif t == 'work.depends':
         s['work'][p['work_id']]['depends'] = list(p['depends'])
@@ -183,8 +212,14 @@ def apply(state, event):
         if p['key'] in s['spend']['receipts']:
             s['spend']['quarantined'].append({'key': p['key'], 'usd': p['usd'], 'source': p['source'], 'at': at})
         else:
-            s['spend']['receipts'][p['key']] = {'usd': p['usd'], 'source': p['source'], 'work_id': p.get('work_id'), 'at': at}
+            s['spend']['receipts'][p['key']] = {'usd': p['usd'], 'source': p['source'], 'work_id': p.get('work_id'), 'at': at,
+                                               'reservation_id': p.get('reservation_id')}
             s['spend']['total_usd'] = round(s['spend']['total_usd'] + p['usd'], 6)
+            r = (s.get('reservations') or {}).get(p.get('reservation_id') or '')
+            if r:                                        # packet 04: the receipt settles its reservation, once (late ones too)
+                r['actual_usd'] = round(r.get('actual_usd', 0.0) + p['usd'], 6)
+                r['status'] = 'settled' if r['status'] == 'open' else 'settled_late' if r['status'] in ('released', 'settled_late') else r['status']
+                r['overrun'] = r['actual_usd'] > r['bound_usd']
     elif t == 'note.add':
         s['notes'].append({k: p.get(k) for k in ('note_id', 'kind', 'text', 'scope', 'visibility', 'roles', 'source')})
         s['notes'][-1].update({'by': event['actor'], 'at': at})
@@ -193,6 +228,10 @@ def apply(state, event):
     elif t == 'project.restore':
         s['status'] = 'active'
         s.setdefault('restored', []).append({'by': event['actor'], 'at': at, 'reason': p.get('reason') or ''})
+    elif t in APPLY04:
+        for k, v in parts04().items():
+            s.setdefault(k, v)
+        APPLY04[t](s, p, event)
     else:
         raise StoreError('Unknown event type %s.' % t)
     return s
@@ -283,8 +322,8 @@ def context_for(state, role, work_id=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- checking a command
-def check(state, kind, payload, actor, role):
-    """The event payload for one command against the current state, or StoreError. Pure."""
+def check(state, kind, payload, actor, role, now=0):
+    """The event payload for one command against the current state, or StoreError. Pure (now: the store's clock, seconds)."""
     if kind not in WHO:
         raise StoreError('Unknown command %s.' % kind)
     if role not in ROLES:
@@ -313,6 +352,11 @@ def check(state, kind, payload, actor, role):
         raise StoreError('No such project.')
     if state['status'] == 'archived' and kind != 'project.restore':
         raise StoreError('The project is archived; restore it first. Nothing was changed.')
+    if kind in CHECK04:
+        st = dict(state)
+        for k, v in parts04().items():
+            st.setdefault(k, v)
+        return CHECK04[kind](st, payload if isinstance(payload, dict) else {}, actor, role, int(now))
     if kind == 'project.restore':
         if state['status'] != 'archived':
             raise StoreError('The project is not archived.')
@@ -344,7 +388,8 @@ def check(state, kind, payload, actor, role):
             if p.get(k) is not None and not DIGEST.match(str(p[k])):
                 raise StoreError('%s is 16 to 64 hex characters.' % k)
         return {'goal_id': _id(p.get('goal_id'), 'goal_id'), 'text': _txt(p.get('text'), 'text', 4000), 'plan_digest': p.get('plan_digest'),
-                'baselines': base, 'lab_digest': p.get('lab_digest'), 'grader_version': _txt(p.get('grader_version'), 'grader_version', 40, required=False) or None}
+                'baselines': base, 'lab_digest': p.get('lab_digest'), 'grader_version': _txt(p.get('grader_version'), 'grader_version', 40, required=False) or None,
+                'allowed_paths': _paths(p.get('allowed_paths'), 'allowed_paths') or None}
     if kind == 'work.add':
         it = p.get('item') if isinstance(p.get('item'), dict) else {}
         wid = _id(it.get('id'), 'item id')
@@ -370,6 +415,9 @@ def check(state, kind, payload, actor, role):
                 'role': role_, 'retry_ceiling': int(_num(it.get('retry_ceiling', 3), 'retry_ceiling', 0, 20)), 'verification': list(ver)}
         if has_cycle(dict(state['work'], **{wid: item})):
             raise StoreError('That dependency would make a cycle.')
+        allowed = (state['goals'].get(gid) or {}).get('allowed_paths') if gid else None
+        if allowed and not within(item['write_paths'], allowed):
+            raise StoreError('Work item %s would write outside its goal\'s allowed paths (%s).' % (wid, ', '.join(allowed)))
         return {'item': item}
     if kind in ('work.depends', 'work.assign', 'work.status'):
         wid = p.get('work_id')
@@ -396,6 +444,8 @@ def check(state, kind, payload, actor, role):
             raise StoreError('Work item %s is blocked by %s.' % (wid, ', '.join(readiness(state)[wid]['blocked_by'])))
         if role not in ('owner', 'controller') and (w['assigned'] or {}).get('worker') != actor:
             raise StoreError('Only the worker assigned to %s may change it.' % wid)
+        if role not in ('owner', 'controller') and w.get('generation') and not holds_lease(state, wid, actor, now):
+            raise Conflict('%s has no live lease on %s: it no longer has write authority.' % (actor, wid))
         return {'work_id': wid, 'status': new, 'reason': _txt(p.get('reason'), 'reason', 1000, required=new == 'parked')}
     if kind == 'attempt.record':
         wid = p.get('work_id')
@@ -403,6 +453,8 @@ def check(state, kind, payload, actor, role):
             raise StoreError('Unknown work item.')
         if role != 'controller' and (state['work'][wid]['assigned'] or {}).get('worker') != actor:
             raise StoreError('Only the worker assigned to %s may record its attempts.' % wid)
+        if role != 'controller' and state['work'][wid].get('generation') and not holds_lease(state, wid, actor, now):
+            raise Conflict('%s has no live lease on %s: it no longer has write authority.' % (actor, wid))
         aid = _id(p.get('attempt_id'), 'attempt_id')
         if aid in state['attempts']:
             raise Conflict('Attempt %s is already recorded.' % aid, state['revision'])
@@ -460,11 +512,358 @@ def check(state, kind, payload, actor, role):
         if p.get('work_id') is not None and p['work_id'] not in state['work']:
             raise StoreError('Unknown work item.')
         out = {'key': key, 'usd': _num(p.get('usd'), 'usd', 0, 10000), 'source': _txt(p.get('source'), 'source', 60), 'work_id': p.get('work_id')}
+        if p.get('reservation_id') is not None:
+            if p['reservation_id'] not in (state.get('reservations') or {}):
+                raise StoreError('Unknown reservation %s.' % p['reservation_id'])
+            out['reservation_id'] = p['reservation_id']
         had = state['spend']['receipts'].get(key)
-        if had and all(had.get(k) == out[k] for k in ('usd', 'source', 'work_id')):
+        if had and all(had.get(k) == out.get(k) for k in ('usd', 'source', 'work_id', 'reservation_id')):
             raise Duplicate()                           # the same receipt again: counted once
         return out                                      # a different receipt under a key already used is quarantined (apply)
     raise StoreError('Unknown command %s.' % kind)
+
+
+# ---------------------------------------------------------------------------------------------------------------- packet 04
+# Budgets, approvals and leases. Money is reserved at its upper bound before work starts (api, runner and storage, priced by
+# the owner's price table; subscription time is counted apart, in minutes); a reservation that cannot be bounded or priced
+# puts the work item on hold instead of dispatching it. A cleanup reserve is kept back for cleanup only. Work is done under a
+# lease: one live lease per work item, with a generation that only grows and an explicit deadline; a worker whose lease
+# expired or was replaced cannot renew it, complete it or spend under it. A claim needs the owner's approval of the goal's
+# current binding (base shas, allowed paths, limits, lab and evaluation policy versions): a change to any of them needs a
+# new approval. A child lease never gets more than its parent: paths, money, categories and deadline.
+def within(paths, allowed):
+    """Every path in paths is inside one of the allowed paths (prefix by directory; "src/" covers "src/a/")."""
+    def inside(p, a):
+        a, p = a.rstrip('*'), p.rstrip('*')
+        return p == a or p.startswith(a if a.endswith('/') else a + '/') or a == ''
+    return all(any(inside(p, a) for a in allowed) for p in paths or [])
+
+
+def capability(state, role):
+    """A role's ceiling: the built-in profile, narrowed (never widened) by the owner's policy rules['capabilities'][role]."""
+    caps = dict(CAPABILITIES.get(role) or CAPABILITIES['owner'])
+    caps['categories'] = list(caps['categories'])
+    own = (((state.get('policy') or {}).get('rules') or {}).get('capabilities') or {}).get(role)
+    if isinstance(own, dict):
+        for k in ('max_lease_s', 'max_reserve_usd'):
+            if isinstance(own.get(k), (int, float)) and not isinstance(own[k], bool) and own[k] >= 0:
+                caps[k] = min(caps[k], own[k])
+        if isinstance(own.get('categories'), list):
+            caps['categories'] = [c for c in caps['categories'] if c in own['categories']]
+    return caps
+
+
+def binding(state, goal_id):
+    """What the owner approves for a goal: 32 hex characters over its revision, plan, base shas, allowed paths, lab and
+    evaluation policy versions, and the project's limits and policy revision. Any change makes a new binding."""
+    g = state['goals'].get(goal_id)
+    if not g:
+        return None
+    b = state.get('budget') or {}
+    return digest({'goal': goal_id, 'revision': g.get('revision'), 'plan_digest': g.get('plan_digest'), 'baselines': g.get('baselines') or {},
+                   'allowed_paths': g.get('allowed_paths') or [], 'lab_digest': g.get('lab_digest'), 'eval_policy': g.get('grader_version'),
+                   'limits': {'ceiling_usd': state['spend'].get('ceiling_usd'), 'cleanup_reserve_usd': b.get('cleanup_reserve_usd', 0.0),
+                              'prices': b.get('prices') or {}, 'max_units': b.get('max_units') or {}},
+                   'policy_revision': (state.get('policy') or {}).get('revision')})[:32]
+
+
+def approved(state, goal_id):
+    want = binding(state, goal_id)
+    return bool(want) and any(a.get('subject') == 'goal:' + goal_id and a.get('digest') == want for a in state['approvals'])
+
+
+def money(state):
+    """{'ceiling', 'spent', 'reserved' (open reservations' bounds), 'available' (for work), 'available_cleanup'}."""
+    ceiling = state['spend'].get('ceiling_usd')
+    reserved = round(sum(r['bound_usd'] for r in state['reservations'].values() if r['status'] == 'open'), 6)
+    spent = state['spend']['total_usd']
+    if ceiling is None:
+        return {'ceiling': None, 'spent': spent, 'reserved': reserved, 'available': 0.0, 'available_cleanup': 0.0}
+    left = round(ceiling - spent - reserved, 6)
+    return {'ceiling': ceiling, 'spent': spent, 'reserved': reserved, 'available': round(left - state['budget'].get('cleanup_reserve_usd', 0.0), 6),
+            'available_cleanup': left}
+
+
+def holds_lease(state, work_id, actor, now):
+    """Packet 04: once a work item has had a lease, only the worker of its live lease writes to it."""
+    l = (state.get('leases') or {}).get(state['work'][work_id].get('lease') or '')
+    return bool(l) and l['status'] == 'active' and l['deadline'] >= now and l['worker'] == actor
+
+
+def live_lease(state, work_id, now):
+    w = state['work'][work_id]
+    l = state['leases'].get(w.get('lease') or '')
+    return l if l and l['status'] == 'active' and l['deadline'] >= now else None
+
+
+def _lease_of(state, p, actor, role, now, need_live=True):
+    lid = p.get('lease_id')
+    l = state['leases'].get(lid) if isinstance(lid, str) else None
+    if not l:
+        raise StoreError('Unknown lease.')
+    w = state['work'][l['work_id']]
+    if p.get('generation') != l['generation']:
+        raise Conflict('Lease %s is generation %s; the work item is at %s.' % (lid, l['generation'], w['generation']))
+    if role != 'controller' and l['worker'] != actor:
+        raise StoreError('Lease %s belongs to %s.' % (lid, l['worker']))
+    if need_live:
+        if l['status'] != 'active' or w['generation'] != l['generation']:
+            raise Conflict('Lease %s is %s: its worker no longer has write authority.' % (lid, 'replaced' if w['generation'] != l['generation'] else l['status']))
+        if l['deadline'] < now:
+            raise Conflict('Lease %s expired at %d: its worker no longer has write authority.' % (lid, l['deadline']))
+    return l
+
+
+def c_budget_set(st, p, actor, role, now):
+    out = {'ceiling_usd': _num(p.get('ceiling_usd'), 'ceiling_usd', 0, 100000), 'cleanup_reserve_usd': _num(p.get('cleanup_reserve_usd', 0), 'cleanup_reserve_usd', 0, 100000)}
+    if out['cleanup_reserve_usd'] > out['ceiling_usd']:
+        raise StoreError('The cleanup reserve cannot be more than the ceiling.')
+    prices, maxu = {}, {}
+    for cat, v in (p.get('prices') or {}).items():
+        if cat not in PAID or not isinstance(v, dict) or v.get('unit') not in ('mtok', 'minute', 'gb_hour', 'call'):
+            raise StoreError('A price is {api|runner|storage: {unit: mtok|minute|gb_hour|call, usd: n}}.')
+        prices[cat] = {'unit': v['unit'], 'usd': _num(v.get('usd'), 'price', 0, 10000)}
+    for cat, n in (p.get('max_units') or {}).items():
+        if cat not in PAID:
+            raise StoreError('max_units are per api, runner or storage.')
+        maxu[cat] = _num(n, 'max_units', 0, 1e9)
+    out.update({'prices': prices, 'max_units': maxu})
+    return out
+
+
+def c_pause(st, p, actor, role, now):
+    if st['paused']:
+        raise StoreError('The project is already paused.')
+    return {'reason': _txt(p.get('reason'), 'reason', 500)}
+
+
+def c_resume(st, p, actor, role, now):
+    if not st['paused']:
+        raise StoreError('The project is not paused.')
+    return {'reason': _txt(p.get('reason'), 'reason', 500, required=False)}
+
+
+def c_reserve(st, p, actor, role, now):
+    """Reserve the upper bound before work: units x the owner's price. An unknown price or no bound holds the work item
+    (nothing is reserved). Cleanup reserves dollars directly and may use the cleanup reserve, paused or held."""
+    cat = p.get('category')
+    if cat not in CATEGORIES:
+        raise StoreError('category is one of %s.' % ', '.join(CATEGORIES))
+    rid = _id(p.get('reservation_id'), 'reservation_id')
+    if rid in st['reservations']:
+        raise Conflict('Reservation %s already exists.' % rid)
+    wid = p.get('work_id')
+    if wid not in st['work']:
+        raise StoreError('Unknown work item.')
+    lease = None
+    if p.get('lease_id') is not None:
+        lease = _lease_of(st, p, actor, role, now)
+        if lease['work_id'] != wid:
+            raise StoreError('That lease is for another work item.')
+    elif role != 'controller':
+        raise StoreError('A worker reserves under its lease.')
+    caps = capability(st, role)
+    m = money(st)
+    if cat == 'cleanup':
+        usd = _num(p.get('usd'), 'usd', 0, 100000)
+        if usd > m['available_cleanup']:
+            raise StoreError('Cleanup needs $%.2f; $%.2f is left, the cleanup reserve included.' % (usd, max(0, m['available_cleanup'])))
+        return {'reservation_id': rid, 'work_id': wid, 'lease_id': p.get('lease_id'), 'category': cat, 'units': None, 'bound_usd': usd}
+    if st['paused']:
+        raise StoreError('The project is paused: no new work is dispatched.')
+    if cat not in caps['categories'] or (lease and cat not in lease['scope']['categories']):
+        raise StoreError('The %s role may not reserve %s.' % (role, cat))
+    price, units = st['budget']['prices'].get(cat), p.get('units')
+    bounded = isinstance(units, (int, float)) and not isinstance(units, bool) and 0 < units <= st['budget']['max_units'].get(cat, 0)
+    if not price or not bounded:
+        return {'hold': True, 'work_id': wid, 'reservation_id': rid, 'category': cat,
+                'reason': ('no price for %s' % cat) if not price else 'the request has no bound within max_units for %s' % cat}
+    usd = round(units * price['usd'], 6)
+    if usd > caps['max_reserve_usd']:
+        raise StoreError('The %s role may reserve at most $%.2f at a time; this needs $%.2f.' % (role, caps['max_reserve_usd'], usd))
+    if lease:
+        used = sum(r['bound_usd'] if r['status'] == 'open' else r.get('actual_usd', 0.0) for r in st['reservations'].values() if r.get('lease_id') == lease['lease_id'])
+        if used + usd > lease['scope']['max_usd']:
+            raise StoreError('Lease %s may spend $%.2f in all; $%.2f is taken.' % (lease['lease_id'], lease['scope']['max_usd'], used))
+    if m['ceiling'] is None or usd > m['available']:
+        raise StoreError('That needs $%.2f; $%.2f is available under the ceiling (the cleanup reserve kept back). Nothing was reserved.'
+                         % (usd, max(0.0, m['available'])))
+    return {'reservation_id': rid, 'work_id': wid, 'lease_id': p.get('lease_id'), 'category': cat, 'units': units, 'bound_usd': usd}
+
+
+def c_claim(st, p, actor, role, now):
+    wid = p.get('work_id')
+    if wid not in st['work']:
+        raise StoreError('Unknown work item.')
+    w = st['work'][wid]
+    if st['paused']:
+        raise StoreError('The project is paused: no new work is dispatched.')
+    if wid in st['holds']:
+        raise StoreError('Work item %s is on hold: %s.' % (wid, st['holds'][wid]))
+    if live_lease(st, wid, now):
+        raise Conflict('Work item %s is already claimed (lease %s).' % (wid, w['lease']))
+    state_ = readiness(st)[wid]['state']
+    if state_ == 'in_progress' and w.get('lease'):       # its lease's deadline passed before the sweep: a new generation may claim it
+        state_ = 'ready'
+    if state_ != 'ready':
+        raise StoreError('Work item %s is %s.' % (wid, state_))
+    if not w.get('goal_id') or not approved(st, w['goal_id']):
+        raise StoreError('Work item %s needs the owner\'s approval of its goal as it stands now (binding %s).' % (wid, binding(st, w.get('goal_id') or '') or 'none'))
+    worker = _txt(p.get('worker') if role == 'controller' else actor, 'worker', 120)
+    wrole = w['role'] if role == 'controller' else role
+    if wrole != w['role']:
+        raise StoreError('Work item %s is for the %s role.' % (wid, w['role']))
+    caps = capability(st, wrole)
+    ttl = int(_num(p.get('ttl_s', 900), 'ttl_s', 30, caps['max_lease_s']))
+    scope = {'write_paths': list(w['write_paths']), 'categories': list(caps['categories']), 'max_usd': caps['max_reserve_usd'], 'deadline': now + ttl}
+    want = p.get('scope') or {}
+    if want:
+        scope['write_paths'] = _paths(want.get('write_paths', scope['write_paths']), 'write_paths')
+        scope['categories'] = list(want.get('categories', scope['categories']))
+        scope['max_usd'] = _num(want.get('max_usd', scope['max_usd']), 'max_usd', 0, 100000)
+        if not within(scope['write_paths'], w['write_paths']) or not set(scope['categories']) <= set(caps['categories']) or scope['max_usd'] > caps['max_reserve_usd']:
+            raise StoreError('A lease cannot have more than its work item and role allow.')
+    parent = None
+    if p.get('parent_lease') is not None:
+        parent = st['leases'].get(p['parent_lease'])
+        if not parent or parent['status'] != 'active' or parent['deadline'] < now:
+            raise StoreError('The parent lease is not live.')
+        pc = capability(st, parent['role'])
+        if (not within(scope['write_paths'], parent['scope']['write_paths']) or not set(scope['categories']) <= set(parent['scope']['categories'])
+                or scope['max_usd'] > parent['scope']['max_usd'] or not set(caps['categories']) <= set(pc['categories'])
+                or caps['max_reserve_usd'] > pc['max_reserve_usd']):
+            raise StoreError('A child lease cannot have broader rights than its parent (paths, categories, money or role).')
+        scope['deadline'] = min(scope['deadline'], parent['deadline'])
+    gen = w['generation'] + 1
+    return {'lease_id': '%s#%d' % (wid, gen), 'work_id': wid, 'worker': worker, 'role': wrole, 'generation': gen, 'deadline': scope['deadline'],
+            'scope': scope, 'parent': p.get('parent_lease'), 'replaces': w.get('lease')}
+
+
+def c_renew(st, p, actor, role, now):
+    l = _lease_of(st, p, actor, role, now)
+    w = st['work'][l['work_id']]
+    if st['paused']:
+        raise StoreError('The project is paused: leases are not renewed.')
+    if not approved(st, w['goal_id']):
+        raise StoreError('The goal changed since it was approved; a new approval is needed before more work.')
+    ttl = int(_num(p.get('ttl_s', 900), 'ttl_s', 30, capability(st, l['role'])['max_lease_s']))
+    deadline = now + ttl
+    if l.get('parent'):
+        deadline = min(deadline, st['leases'][l['parent']]['deadline'])
+    return {'lease_id': l['lease_id'], 'generation': l['generation'], 'deadline': deadline}
+
+
+def c_complete(st, p, actor, role, now):
+    l = _lease_of(st, p, actor, role, now)
+    if p.get('outcome') not in OUTCOMES:
+        raise StoreError('outcome is one of %s.' % ', '.join(OUTCOMES))
+    if p.get('commit') is not None and not SHA.match(str(p['commit'])):
+        raise StoreError('commit is 40 hex characters.')
+    w = st['work'][l['work_id']]
+    status = 'done' if p['outcome'] == 'passed' else 'parked' if w['attempts'] + 1 >= w['retry_ceiling'] else 'open'
+    return {'lease_id': l['lease_id'], 'generation': l['generation'], 'work_id': l['work_id'], 'outcome': p['outcome'], 'commit': p.get('commit'),
+            'summary': _txt(p.get('summary'), 'summary', 2000, required=False), 'status': status,
+            'attempt_id': '%s-g%d' % (l['work_id'], l['generation'])}
+
+
+def c_cancel(st, p, actor, role, now):
+    l = st['leases'].get(p.get('lease_id') or '')
+    if not l or l['status'] != 'active':
+        raise StoreError('No active lease %s.' % p.get('lease_id'))
+    return {'lease_id': l['lease_id'], 'work_id': l['work_id'], 'reason': _txt(p.get('reason'), 'reason', 500)}
+
+
+def c_expire(st, p, actor, role, now):
+    l = st['leases'].get(p.get('lease_id') or '')
+    if not l or l['status'] != 'active':
+        raise StoreError('No active lease %s.' % p.get('lease_id'))
+    if l['deadline'] >= now:
+        raise StoreError('Lease %s is live until %d.' % (l['lease_id'], l['deadline']))
+    return {'lease_id': l['lease_id'], 'work_id': l['work_id']}
+
+
+def c_subscription(st, p, actor, role, now):
+    return {'key': _txt(p.get('key'), 'key', 120), 'minutes': _num(p.get('minutes'), 'minutes', 0, 100000), 'work_id': p.get('work_id')}
+
+
+CHECK04 = {'budget.set': c_budget_set, 'project.pause': c_pause, 'project.resume': c_resume, 'budget.reserve': c_reserve,
+           'lease.claim': c_claim, 'lease.renew': c_renew, 'lease.complete': c_complete, 'lease.cancel': c_cancel,
+           'lease.expire': c_expire, 'usage.subscription': c_subscription}
+
+
+def _release(s, lease_id):
+    for r in s['reservations'].values():
+        if r.get('lease_id') == lease_id and r['status'] == 'open':
+            r['status'] = 'released'
+
+
+def a_budget_set(s, p, e):
+    s['spend']['ceiling_usd'] = p['ceiling_usd']
+    s['budget'].update({k: p[k] for k in ('cleanup_reserve_usd', 'prices', 'max_units')})
+    s['holds'] = {w: why for w, why in s['holds'].items() if not why.startswith('no price for ') or why[13:] not in p['prices']}
+
+
+def a_reserve(s, p, e):
+    if p.get('hold'):
+        s['holds'][p['work_id']] = p['reason']
+        return
+    s['reservations'][p['reservation_id']] = {'reservation_id': p['reservation_id'], 'work_id': p['work_id'], 'lease_id': p.get('lease_id'),
+                                              'category': p['category'], 'units': p.get('units'), 'bound_usd': p['bound_usd'],
+                                              'status': 'open', 'actual_usd': 0.0, 'at': e['at']}
+
+
+def a_claim(s, p, e):
+    old = s['leases'].get(p.get('replaces') or '')
+    if old and old['status'] == 'active':
+        old['status'] = 'expired'                     # its deadline passed: the new generation replaces it
+        _release(s, old['lease_id'])
+    s['leases'][p['lease_id']] = {k: p[k] for k in ('lease_id', 'work_id', 'worker', 'role', 'generation', 'deadline', 'scope', 'parent')}
+    s['leases'][p['lease_id']].update({'status': 'active', 'at': e['at']})
+    w = s['work'][p['work_id']]
+    w.update({'generation': p['generation'], 'lease': p['lease_id'], 'status': 'in_progress', 'assigned': {'role': p['role'], 'worker': p['worker'], 'at': e['at']}})
+
+
+def a_renew(s, p, e):
+    s['leases'][p['lease_id']]['deadline'] = p['deadline']
+
+
+def a_complete(s, p, e):
+    l = s['leases'][p['lease_id']]
+    l['status'] = 'completed'
+    _release(s, l['lease_id'])
+    w = s['work'][p['work_id']]
+    w['status'], w['attempts'] = p['status'], w['attempts'] + 1
+    w['reason'] = '' if p['status'] != 'parked' else 'Retry ceiling reached after %d attempts.' % w['attempts']
+    s['attempts'][p['attempt_id']] = {'work_id': p['work_id'], 'outcome': p['outcome'], 'job_id': None, 'commit': p.get('commit'), 'cost_usd': None,
+                                      'summary': p.get('summary'), 'by': l['worker'], 'at': e['at'], 'generation': p['generation']}
+
+
+def a_end(status):
+    def f(s, p, e):
+        l = s['leases'][p['lease_id']]
+        l['status'] = status
+        _release(s, l['lease_id'])
+        w = s['work'][p['work_id']]
+        if w.get('lease') == l['lease_id'] and w['status'] == 'in_progress':
+            w['status'] = 'open'
+    return f
+
+
+def a_pause(s, p, e):
+    s['paused'] = {'by': e['actor'], 'at': e['at'], 'reason': p['reason']}
+
+
+def a_resume(s, p, e):
+    s['paused'] = None
+
+
+def a_subscription(s, p, e):
+    s['subscription_minutes'] = round(s['subscription_minutes'] + p['minutes'], 3)
+
+
+APPLY04 = {'budget.set': a_budget_set, 'project.pause': a_pause, 'project.resume': a_resume, 'budget.reserve': a_reserve,
+           'lease.claim': a_claim, 'lease.renew': a_renew, 'lease.complete': a_complete, 'lease.cancel': a_end('cancelled'),
+           'lease.expire': a_end('expired'), 'usage.subscription': a_subscription}
 
 
 def outbound(state, event):
@@ -472,6 +871,10 @@ def outbound(state, event):
     t, p = event['type'], event['payload']
     if t == 'work.status' and p['status'] == 'parked':
         return [('owner', {'text': 'Project %s: work item %s is parked: %s' % (state['id'], p['work_id'], p['reason'])})]
+    if t in ('lease.cancel', 'lease.expire'):          # packet 04: whatever the lease started is cleaned up, paused or not
+        return [('cleanup', {'lease_id': p['lease_id'], 'work_id': p['work_id'], 'why': 'cancelled' if t == 'lease.cancel' else 'expired'})]
+    if t == 'budget.reserve' and p.get('hold'):
+        return [('owner', {'text': 'Project %s: work item %s is on hold: %s.' % (state['id'], p['work_id'], p['reason'])})]
     if t in ('project.archive', 'project.restore'):
         return [('owner', {'text': 'Project %s was %s by %s.' % (state['id'], 'archived' if t == 'project.archive' else 'restored', event['actor'])})]
     return []
@@ -554,13 +957,14 @@ class ProjectStore:
                 return dict(json.loads(seen['result']), duplicate=True)
             state = self._state(db, project_id)
             if expected_revision != state['revision']:
-                raise Conflict('The project is at revision %d, not %s. Read it again and retry.' % (state['revision'], expected_revision), state['revision'])
+                raise Stale('The project is at revision %d, not %s. Read it again and retry.' % (state['revision'], expected_revision), state['revision'])
+            t_now = self.now()
             try:
-                body = check(state, kind, payload, actor, role)
+                body = check(state, kind, payload, actor, role, t_now)
             except Duplicate:
                 return {'revision': state['revision'], 'event_id': None, 'duplicate': True}
             event = {'revision': state['revision'] + 1, 'event_id': event_id, 'type': kind, 'actor': actor, 'role': role,
-                     'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self.now())), 'correlation_id': correlation_id, 'payload': body}
+                     'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t_now)), 'correlation_id': correlation_id, 'payload': body}
             new = apply(state, event)
             db.execute('INSERT INTO events(project_id,revision,event_id,command_id,type,actor,role,at,correlation_id,payload) VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (project_id, event['revision'], event_id, command_id, kind, actor, role, event['at'], correlation_id, canon(body)))
@@ -577,6 +981,60 @@ class ProjectStore:
             if os.environ.get('PROCURATOR_PROJECT_STORE_TEST_CRASH') == 'before-commit':
                 os._exit(9)                               # tests only: a hard stop inside the transaction
         return dict(result, duplicate=False)
+
+    # --- packet 04: the budget and lease API. One command each, retried only when the revision moved underneath it. ----
+    def run(self, project_id, kind, payload, actor, role, command_id=None, tries=8):
+        command_id = command_id or uuid.uuid4().hex
+        for _ in range(tries):
+            try:
+                return self.execute(project_id, kind, payload, self.state(project_id)['revision'], actor, role, command_id)
+            except Stale:
+                continue
+        raise Conflict('The project kept changing; nothing was written. Try again.')
+
+    def reserve(self, project_id, work_id, reservation_id, category, actor, role, units=None, usd=None, lease=None, command_id=None):
+        """Reserve the upper bound before work. Returns {'reservation': ...} or {'hold': reason} (an unknown price or no bound)."""
+        p = {'work_id': work_id, 'reservation_id': reservation_id, 'category': category, 'units': units, 'usd': usd}
+        if lease:
+            p.update({'lease_id': lease['lease_id'], 'generation': lease['generation']})
+        r = self.run(project_id, 'budget.reserve', p, actor, role, command_id)
+        st = self.state(project_id)
+        if reservation_id in st['reservations']:
+            return dict(r, reservation=st['reservations'][reservation_id])
+        return dict(r, hold=st['holds'].get(work_id))
+
+    def claim(self, project_id, work_id, actor, role, ttl_s=900, worker=None, scope=None, parent_lease=None, command_id=None):
+        p = {'work_id': work_id, 'ttl_s': ttl_s, 'worker': worker, 'scope': scope, 'parent_lease': parent_lease}
+        r = self.run(project_id, 'lease.claim', {k: v for k, v in p.items() if v is not None}, actor, role, command_id)
+        st = self.state(project_id)
+        return dict(r, lease=st['leases'][st['work'][work_id]['lease']])
+
+    def renew(self, project_id, lease, actor, role, ttl_s=900, command_id=None):
+        r = self.run(project_id, 'lease.renew', {'lease_id': lease['lease_id'], 'generation': lease['generation'], 'ttl_s': ttl_s}, actor, role, command_id)
+        return dict(r, lease=self.state(project_id)['leases'][lease['lease_id']])
+
+    def complete(self, project_id, lease, outcome, actor, role, commit=None, summary='', command_id=None):
+        return self.run(project_id, 'lease.complete', {'lease_id': lease['lease_id'], 'generation': lease['generation'], 'outcome': outcome,
+                                                       'commit': commit, 'summary': summary}, actor, role, command_id)
+
+    def cancel(self, project_id, lease_id, actor, role='owner', reason='Cancelled by the owner.', command_id=None):
+        return self.run(project_id, 'lease.cancel', {'lease_id': lease_id, 'reason': reason}, actor, role, command_id)
+
+    def expire(self, project_id, lease_id, actor='controller', command_id=None):
+        return self.run(project_id, 'lease.expire', {'lease_id': lease_id}, actor, 'controller', command_id)
+
+    def sweep(self, project_id, actor='controller'):
+        """Expire every active lease past its deadline (the controller's timer; the work goes back to open, cleanup follows)."""
+        now, out = self.now(), []
+        for lid, l in sorted(self.state(project_id).get('leases', {}).items()):
+            if l['status'] == 'active' and l['deadline'] < now:
+                out.append(self.expire(project_id, lid, actor, command_id='expire-' + digest(lid)[:24]))
+        return out
+
+    def usage(self, project_id, key, usd, source, reservation_id=None, work_id=None, actor='controller'):
+        """A provider's usage callback: counted once per key, however often it arrives; late ones settle their reservation."""
+        p = {'key': key, 'usd': usd, 'source': source, 'reservation_id': reservation_id, 'work_id': work_id}
+        return self.run(project_id, 'spend.record', {k: v for k, v in p.items() if v is not None}, actor, 'controller', command_id='u-' + digest([key, p])[:30])
 
     # --- replay and audit ----------------------------------------------------------------------------------------------
     def events(self, project_id, after=0):
