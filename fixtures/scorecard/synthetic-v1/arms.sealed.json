@@ -1,0 +1,32 @@
+{
+ "arms": {
+  "arm-2a9c44d0": {
+   "aliases": [
+    "procurator",
+    "x-only"
+   ],
+   "label": "X without the lab (synthetic stand-in)",
+   "product": "procurator-x-only"
+  },
+  "arm-5d1e0c7a": {
+   "aliases": [
+    "procurator",
+    "x-lab",
+    "xlab"
+   ],
+   "label": "X with X-LAB (synthetic stand-in)",
+   "product": "procurator-x-lab"
+  },
+  "arm-b83f2e19": {
+   "aliases": [
+    "factory",
+    "workstream"
+   ],
+   "label": "Comparator (synthetic stand-in for Factory Workstreams)",
+   "product": "factory-workstreams"
+  }
+ },
+ "salt": "0aa8b9b906c0293921643149cbb359f7",
+ "schema": "x-scorecard-arms/1",
+ "synthetic": true
+}
