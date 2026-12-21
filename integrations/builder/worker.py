@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, errno, fcntl, fnmatch, glob, hashlib, json, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.0'  # 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.1'  # 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -130,6 +130,7 @@ FORBIDDEN_FILE = re.compile(r'(^|/)(\.env(\.[^/]*)?|[^/]*\.pem|[^/]*\.key|[^/]*\
                             r'|\.npmrc|\.pypirc|\.netrc|credentials[^/]*\.json|[^/]*service[-_]account[^/]*\.json|secrets?\.(json|ya?ml|toml|env))$', re.I)
 FORBIDDEN_DIR = re.compile(r'^(\.git/|state/|\.ssh/|\.aws/|\.config/gh/)')
 CHECKS_DIR = '.procurator/checks/'
+CHECK_NAME = re.compile(r'^(\d{1,2})[-_].*\.(?:sh|py|js|mjs)$')
 CONTRACT = 2           # 1.7.0: checks out the commit pinned in a version-2 queue packet and reports it before the agent starts
 # 1.8.0: contract 3 = can run master runs (master.py sits next to this file: the workbench box's installer puts it there).
 if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'master.py')):
@@ -389,14 +390,16 @@ def prompt_for(job, branch):
     if job['acceptance']:
         lines += ['', 'DONE WHEN:'] + ['%d. %s' % (i + 1, a) for i, a in enumerate(job['acceptance'])]
         if job.get('checks'):
-            lines += ['', 'ACCEPTANCE CHECKS (required): for every DONE WHEN item write an executable script %s<NN>-<short-slug>.sh (NN = the item number,' % CHECKS_DIR,
+            lines += ['', 'ACCEPTANCE CHECKS (required): for every DONE WHEN item write an executable script %s<NN>-<short-slug>.sh (NN = the item number,' % checks_dir_for(job),
                       '  two digits) that exits 0 when the item holds and non-zero otherwise, printing one line that says why. Use only tools in this repo',
                       '  (its test runner, curl against a server you start and stop inside the script, grep on files). Run them yourself before you finish;',
                       '  PROCURATOR runs them again, sends you anything that fails, and shows the results in the pull request.',
                       '  An item about the EXISTING test suite as a whole ("existing tests still pass", "no regressions") is judged by PROCURATOR\'s own test',
                       '  gate against the base commit: tests that already failed before your change do not count against you. For such an item write a',
                       '  script whose first line is "# %s" and that simply exits 0; PROCURATOR replaces its result with the gate\'s.' % TEST_GATE,
-                      '  The file named by $PROCURATOR_BASE_FAILING lists the tests that already failed on the base commit, one per line.']
+                      '  The file named by $PROCURATOR_BASE_FAILING lists the tests that already failed on the base commit, one per line.',
+                      '  Only that folder counts, one script per item (.sh, .py, .js or .mjs). Scripts elsewhere in %s belong to earlier builds:' % CHECKS_DIR,
+                      '  leave them as they are; they are never run for this build.']
     lines += ['', 'RULES:',
               '- Change only ' + (', '.join(job['paths']) if job['paths'] else 'files inside this repository') + '. Never touch anything outside this folder.',
               '- Do not commit, push, create branches or change git settings: the build runner commits your work and opens a draft pull request for the owner to review.',
@@ -840,10 +843,11 @@ class Job(threading.Thread):
             self.report('testing', message='Running acceptance checks')
             write_base_failing(self)
             v['checks'] = run_checks(self, job)
-            failed = [c for c in v['checks'] if c['status'] in ('failed', 'timed_out', 'missing')]
+            failed = [c for c in v['checks'] if c['status'] in ('failed', 'timed_out', 'missing', 'duplicate')]
             if failed:
                 lines = ['%d. %s — %s%s' % (c['n'], c['text'], c['status'].replace('_', ' '), (': ' + c['output'][-300:]) if c['output'] else '') for c in failed]
-                fb = self._feedback('CHECKS', 'Acceptance checks that did not pass:\n' + '\n'.join(lines) + '\nMake them pass (a missing check means you did not write the script), then finish again.')
+                fb = self._feedback('CHECKS', 'Acceptance checks that did not pass:\n' + '\n'.join(lines) + '\nMake them pass (a missing check means you did not write '
+                                    'the script in %s; a duplicate means that folder has two scripts for one item), then finish again.' % checks_dir_for(job))
                 if fb:
                     return fb
         if job['test']:
@@ -1225,7 +1229,7 @@ class Job(threading.Thread):
         _, stat = self.git('diff', '--shortstat', base_sha, 'HEAD')
         ins = re.search(r'(\d+) insertion', stat)
         dels = re.search(r'(\d+) deletion', stat)
-        verified = {'checks': [{k: c[k] for k in ('n', 'text', 'status', 'output')} for c in v['checks']],
+        verified = {'checks': [dict({k: c[k] for k in ('n', 'text', 'status', 'output')}, **{k: c[k] for k in ('script', 'sha256', 'scripts') if k in c}) for c in v['checks']],
                     'review': v['review'], 'rounds': v['rounds'], 'unresolved': v['unresolved'],
                     'screenshots': len(shots['files']) if shots else 0, 'screenshot_note': (shots or {}).get('note') or ''}
         verified['passed'], verified['gaps'] = verdict(job, v, tests)
@@ -1333,29 +1337,48 @@ def read_text(path):
         return ''
 
 
+def checks_dir_for(job):
+    """S08 (1.8.1): the folder that holds this build's acceptance checks, and nothing else's: .procurator/checks/<build id>/."""
+    return '%s%s/' % (CHECKS_DIR, job['id'])
+
+
 def run_checks(job_thread, job):
-    """Run the agent's acceptance checks (.procurator/checks/NN-*.sh): one result per DONE WHEN item, in order."""
-    d = os.path.join(job_thread.repo_dir, CHECKS_DIR.rstrip('/'))
-    scripts = {}
-    if os.path.isdir(d):
+    """Run this build's acceptance checks: one result per DONE WHEN item, in order. S08 (1.8.1): only the scripts in the build's
+    own folder (checks_dir_for) count, one per item number. Scripts elsewhere in .procurator/checks/ (earlier builds, the flat
+    1.8.0 layout) are never run or changed. No script for an item is 'missing'; two or more are 'duplicate'. Each result names
+    the script it ran and the sha256 of its bytes."""
+    rel = checks_dir_for(job)
+    d = os.path.join(job_thread.repo_dir, rel.rstrip('/'))
+    found = {}
+    if os.path.isdir(d) and not os.path.islink(d):
         for name in sorted(os.listdir(d)):
-            m = re.match(r'^(\d{1,2})[-_].*\.(?:sh|py|js|mjs)$', name)
-            if m:
-                scripts.setdefault(int(m.group(1)), name)
+            m = CHECK_NAME.match(name)
+            p = os.path.join(d, name)
+            if m and os.path.isfile(p) and not os.path.islink(p):
+                found.setdefault(int(m.group(1)), []).append(name)
+    if isinstance(getattr(job_thread, 'test_env', None), dict):
+        job_thread.test_env['PROCURATOR_CHECKS_DIR'] = rel
     out = []
     for i, text_ in enumerate(job['acceptance'], 1):
-        name = scripts.get(i)
-        if not name:
-            out.append({'n': i, 'text': text_, 'status': 'missing', 'output': ''})
+        names = found.get(i) or []
+        if not names:
+            out.append({'n': i, 'text': text_, 'status': 'missing', 'output': 'No script for item %d in %s (%02d-<slug>.sh, .py, .js or .mjs).' % (i, rel, i)})
             continue
+        if len(names) > 1:
+            out.append({'n': i, 'text': text_, 'status': 'duplicate', 'scripts': [rel + n for n in names],
+                        'output': 'Item %d has %d scripts in %s (%s); keep exactly one.' % (i, len(names), rel, ', '.join(names))})
+            continue
+        name = names[0]
         path = os.path.join(d, name)
         try:
-            with open(path, encoding='utf-8', errors='replace') as f:
-                head = f.read(400)
+            with open(path, 'rb') as f:
+                data = f.read()
         except OSError:
-            head = ''
+            data = b''
+        sha = hashlib.sha256(data).hexdigest()
+        head = data[:400].decode('utf-8', 'replace')
         if TEST_GATE in head:
-            out.append({'n': i, 'text': text_, 'status': 'test_gate', 'output': '', 'script': CHECKS_DIR + name})
+            out.append({'n': i, 'text': text_, 'status': 'test_gate', 'output': '', 'script': rel + name, 'sha256': sha})
             continue
         if name.endswith('.py'):
             argv = [sys.executable, path]
@@ -1365,7 +1388,7 @@ def run_checks(job_thread, job):
             argv = ['bash', path]
         code, text_out = job_thread.run_cmd(argv, job_thread.repo_dir, job['check_timeout_s'], logpath=os.path.join(job_thread.job_dir, 'checks.log'), env=job_thread.test_env)
         out.append({'n': i, 'text': text_, 'status': 'passed' if code == 0 else 'timed_out' if code == 124 else 'failed',
-                    'output': text_out.strip()[-600:], 'script': CHECKS_DIR + name})
+                    'output': text_out.strip()[-600:], 'script': rel + name, 'sha256': sha})
     return out
 
 
@@ -1965,14 +1988,18 @@ def pr_body(job, build_id, summary, tests, verified=None, shots=None, branch='')
     if not v.get('passed'):
         out += [''] + ['- ' + g for g in (v.get('gaps') or ['Open items remain.'])]
     if job['acceptance']:
-        mark = {'passed': '✅', 'failed': '❌', 'timed_out': '⏱', 'missing': '➖'}
+        mark = {'passed': '✅', 'failed': '❌', 'timed_out': '⏱', 'missing': '➖', 'duplicate': '⚠️'}
         by_n = {c['n']: c for c in v.get('checks') or []}
         out += ['', '### Acceptance', '', '| # | Item | Check |', '|---|---|---|']
         for i, a in enumerate(job['acceptance'], 1):
             c = by_n.get(i)
             status = (mark.get(c['status'], c['status']) + ' ' + c['status'].replace('_', ' ')) if c else '— not checked'
             out.append('| %d | %s | %s |' % (i, a.replace('|', '\\|'), status))
-        failed = [c for c in (v.get('checks') or []) if c['status'] in ('failed', 'timed_out') and c.get('output')]
+        ran = [c for c in v.get('checks') or [] if c.get('script')]
+        if ran:                                          # S08: which script answered which item, by digest; an older worker omits this line
+            out += ['', 'Acceptance scripts (this build only, `%s`, worker %s): %s.' % (checks_dir_for({'id': build_id}), VERSION,
+                    '; '.join('#%d `%s` sha256 %s' % (c['n'], c['script'].rsplit('/', 1)[-1], c.get('sha256', '?')[:12]) for c in ran))]
+        failed = [c for c in (v.get('checks') or []) if c['status'] in ('failed', 'timed_out', 'missing', 'duplicate') and c.get('output')]
         if failed:
             out += ['', '<details><summary>Check output</summary>', '', '```'] + ['%d. %s' % (c['n'], c['output'][-400:]) for c in failed] + ['```', '</details>']
     out += ['', '### Tests', ''] + pr_tests_lines(job, tests)
