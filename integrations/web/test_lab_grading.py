@@ -313,6 +313,77 @@ class HeldOut(Base):
         self.assertIn('not the approved version', res['(suite)']['reasons'][0])
 
 
+class Proof(Base):
+    """S01: the approved evidence contract, checked against the bytes the controller kept for each result."""
+    def ran(self, **kw):
+        base, cand, arch = self.archives('fixed.py', 'fixed.py', extra={'NOTES.md': 'candidate\n'})
+        envs, grades = self.run_case('lost-ack', arch, base, cand, **kw)
+        self.assertEqual(envs['candidate']['status'], 'passed', envs['candidate']['reasons'])
+        return envs['candidate']
+
+    def art(self, env, kind):
+        a = next(a for a in env['artifacts'] if a['kind'] == kind)
+        return a, G.artifact_path(a, self.svc.artifacts)
+
+    def test_s01_the_contract_separates_required_optional_and_lifecycle(self):
+        self.assertEqual(G.contract(self.plan), {'required': ['state-diff', 'trace'], 'optional': ['run-log'], 'lifecycle': ['cleanup-receipt']})
+        thin = dict(self.plan, evidence=['cleanup-receipt', 'state-diff'])            # a plan that keeps no trace cannot be graded
+        self.assertEqual(G.contract(thin)['required'], ['state-diff', 'trace'])
+
+    def test_s01_a_healthy_result_has_its_proof(self):
+        e = self.ran()
+        self.assertEqual(G.proof_problems(e, self.plan, self.svc.artifacts), [])
+        self.assertEqual({a['kind'] for a in e['artifacts']}, {'state-diff', 'trace', 'run-log', 'cleanup-receipt'})
+
+    def test_s01_empty_deleted_or_changed_required_bytes_are_named(self):
+        e = self.ran()
+        tr, path = self.art(e, 'trace')
+        self.assertTrue(path and os.path.isfile(path))
+        keep = Path(path).read_bytes()
+        empty = hashlib.sha256(b'').hexdigest()
+        cases = {
+            'required trace not listed': (dict(e, artifacts=[a for a in e['artifacts'] if a['kind'] != 'trace']), None, 'required trace is absent'),
+            'empty trace': (dict(e, artifacts=[dict(a, sha256=empty, bytes=0, ref='lab-artifact://%s/%s' % (a['ref'].split('/')[2], empty))
+                                               if a['kind'] == 'trace' else a for a in e['artifacts']]), None, 'empty'),
+            'deleted bytes': (e, lambda: os.remove(path), 'not in the artifact store'),
+            'changed bytes': (e, lambda: Path(path).write_bytes(keep.replace(b'"kind"', b'"kinD"', 1)), 'changed'),
+            'ref outside the store': (dict(e, artifacts=[dict(a, ref='lab-artifact://../%s' % a['sha256']) if a['kind'] == 'trace' else a
+                                                         for a in e['artifacts']]), None, 'reference'),
+            'ref names other bytes': (dict(e, artifacts=[dict(a, ref=a['ref'][:-64] + 'f' * 64) if a['kind'] == 'trace' else a
+                                                         for a in e['artifacts']]), None, 'reference'),
+            'bytes kept outside the store': (e, lambda: (Path(outside).write_bytes(keep), os.remove(path), os.symlink(outside, path)), 'outside'),
+        }
+        outside = os.path.join(self.root, 'outside-the-store')
+        for name, (env, damage, text) in cases.items():
+            with self.subTest(name):
+                if damage:
+                    damage()
+                bad = G.proof_problems(env, self.plan, self.svc.artifacts)
+                self.assertTrue(bad and any(text in b for b in bad), bad)
+                if os.path.islink(path):
+                    os.remove(path)
+                Path(path).write_bytes(keep)
+                self.assertEqual(G.proof_problems(e, self.plan, self.svc.artifacts), [], 'the untouched record still holds')
+
+    def test_s01_an_optional_absent_artifact_alone_does_not_block(self):
+        e = self.ran()
+        trimmed = dict(e, artifacts=[a for a in e['artifacts'] if a['kind'] != 'run-log'])
+        self.assertEqual(G.proof_problems(trimmed, self.plan, self.svc.artifacts), [])
+        log, path = self.art(e, 'run-log')
+        os.remove(path)                                   # listed, then lost: the record no longer matches what was kept
+        self.assertTrue(any('run-log' in b for b in G.proof_problems(e, self.plan, self.svc.artifacts)))
+
+    def test_s01_an_empty_trace_blocks_at_grading(self):
+        self.pool.tamper = lambda out: Path(out, 'trace.jsonl').write_bytes(b'')
+        base, cand, arch = self.archives('fixed.py', 'fixed.py', extra={'NOTES.md': 'candidate\n'})
+        envs, grades = self.run_case('lost-ack', arch, base, cand)
+        self.assertEqual((envs['candidate']['status'], grades['candidate']['status']), ('blocked', 'blocked'))
+        self.assertIn('no readable trace: no grade', envs['candidate']['reasons'])
+        cur = {'plan': self.digest, 'base_sha': base, 'candidate_sha': cand, 'image': self.plan['template']['image']}
+        d = E.decide(self.plan, list(envs.values()), cur, proof=lambda x: G.proof_problems(x, self.plan, self.svc.artifacts))
+        self.assertEqual((d['cases']['lost-ack']['status'], d['green']), ('blocked', False))
+
+
 class Reading(unittest.TestCase):
     def test_the_store_is_read_read_only_outside_the_app(self):
         import sqlite3

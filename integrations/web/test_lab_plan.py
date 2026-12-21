@@ -362,6 +362,99 @@ class Evidence(unittest.TestCase):
         for c in ('NEEDS_CHANGES', 'FLAKY', 'BLOCKED'):
             self.assertIn(c, codes)
 
+    def required_pass(self, case='edit-remove'):
+        plan = copy.deepcopy(self.plan)
+        next(c for c in plan['cases'] if c['id'] == case)['expect_baseline'] = 'pass'
+        return plan
+
+    def test_s01_a_required_baseline_pass_needs_a_passing_baseline(self):
+        """S01: when the plan says a case must pass on the base, only a passing baseline on the current inputs counts. A failed
+        baseline has its own reason; absent or unusable baseline evidence is inconclusive, never a pass."""
+        plan, g = self.required_pass(), self.green_set()
+        base = lambda status, attempt=1, **kw: self.env('edit-remove', status, attempt, target='base', **kw)
+        old = dict(started_at='2026-12-01T00:00:00Z', finished_at='2026-12-01T00:05:00Z')
+        rejected = {'state': 'rejected', 'by': 'owner@example.com', 'reason': 'trace does not match'}
+        cases = {
+            'absent': ([], 'BLOCKED', 'baseline gave no result (not run)'),
+            'blocked': ([base('blocked')], 'BLOCKED', 'baseline gave no result (blocked)'),
+            'expired': ([base('passed', **old)], 'BLOCKED', 'baseline gave no result (not run)'),
+            'rejected by review': ([base('passed', review=rejected)], 'BLOCKED', 'baseline gave no result (not run)'),
+            'stale': ([base('passed', base_sha='d' * 40)], 'STALE', 'baseline evidence for older inputs'),
+            'mixed': ([base('passed'), base('failed', 2)], 'BLOCKED', 'baseline both passed and failed'),
+            'failed': ([base('failed')], 'BASELINE_FAILURE', 'fails on the baseline, which was expected to pass'),
+        }
+        for name, (extra, verdict, text) in cases.items():
+            with self.subTest(name):
+                d = E.decide(plan, g + extra, self.cur, NOW)
+                self.assertEqual(d['verdict'], verdict, d['reasons'])
+                self.assertFalse(d['green'])
+                self.assertTrue(any(r[1].startswith('case edit-remove') and text in r[1] for r in d['reasons']), d['reasons'])
+                self.assertEqual(d['cases']['edit-remove']['status'], 'passed', 'the candidate result itself is unchanged')
+        d = E.decide(plan, g + [base('passed')], self.cur, NOW)                      # control: a current passing baseline
+        self.assertEqual((d['verdict'], d['cases']['edit-remove']['baseline']), ('VERIFIED', 'passed'), d['reasons'])
+
+    def test_s01_simultaneous_baseline_reasons_are_all_kept(self):
+        plan = self.required_pass()
+        envs = self.green_set()[:3] + [self.env('edit-remove', 'blocked', 1, target='base'), self.env('edit-remove', 'passed', 1, cleanup='pending'),
+                                       self.env('edit-remove', 'passed', 2)]
+        d = E.decide(plan, envs, self.cur, NOW)
+        er = [r[1] for r in d['reasons'] if r[1].startswith('case edit-remove')]
+        self.assertEqual(len(er), 2, d['reasons'])
+        self.assertTrue(any('baseline gave no result' in t for t in er) and any('cleanup not confirmed' in t for t in er), er)
+
+    def test_s01_an_expected_failure_still_needs_reproduction_and_any_stays_compatible(self):
+        g = self.green_set()
+        for name, base in (('blocked', self.env('lost-ack', 'blocked', 1, target='base')), ('passed', self.env('lost-ack', 'passed', 1, target='base')),
+                           ('stale', self.env('lost-ack', 'failed', 1, target='base', base_sha='d' * 40))):
+            with self.subTest('lost-ack baseline ' + name):
+                d = E.decide(self.plan, [base] + g[1:], self.cur, NOW)
+                self.assertEqual(d['verdict'], 'BLOCKED', d['reasons'])
+                self.assertTrue(any('not reproduced' in r[1] for r in d['reasons']), d['reasons'])
+        for name, extra in (('absent', []), ('blocked', [self.env('edit-remove', 'blocked', 1, target='base')]),
+                            ('failed', [self.env('edit-remove', 'failed', 1, target='base')])):
+            with self.subTest('edit-remove any, baseline ' + name):
+                d = E.decide(self.plan, g + extra, self.cur, NOW)                   # expect_baseline any: the base does not matter
+                self.assertEqual(d['verdict'], 'VERIFIED', d['reasons'])
+
+    def test_s01_copies_of_one_result_count_once(self):
+        """Two clean rounds mean two results from two fresh labs. A copy of one result under a new id, lab id or attempt number
+        is kept for inspection but never counted a second time."""
+        g = self.green_set()
+        trace = lambda h: {'kind': 'trace', 'ref': 'artifact://t/%s' % h, 'sha256': h * 64, 'bytes': 10}
+        traced = dict(g[3], artifacts=g[3]['artifacts'] + [trace('a')])
+        copies = {
+            'new id and lab, same attempt': (g[3], dict(g[3], id='ev-copy', lab_id='lab-copy')),
+            'new id and attempt, same lab': (g[3], dict(g[3], id='ev-copy', attempt=2)),
+            'new id, lab and attempt, same trace': (traced, dict(traced, id='ev-copy', lab_id='lab-copy', attempt=2)),
+        }
+        for name, (one, copy_) in copies.items():
+            with self.subTest(name):
+                d = E.decide(self.plan, g[:3] + [one, copy_], self.cur, NOW)
+                self.assertEqual(d['verdict'], 'BLOCKED', d['reasons'])
+                self.assertTrue(any('1 of 2 clean rounds' in r[1] for r in d['reasons']), d['reasons'])
+                self.assertEqual(d['cases']['edit-remove']['attempts'], 1)
+                self.assertEqual([(i['id'], i['kind']) for i in d['inspectable']], [('ev-copy', 'rejected')])
+                self.assertIn('copy of', d['inspectable'][0]['why'])
+        two = dict(traced, id='ev-second', lab_id='lab-second', attempt=2, artifacts=g[3]['artifacts'] + [trace('b')])
+        d = E.decide(self.plan, g[:3] + [traced, two], self.cur, NOW)                   # control: two real results
+        self.assertEqual((d['verdict'], d['cases']['edit-remove']['clean_rounds']), ('VERIFIED', 2), d['reasons'])
+
+    def test_s01_retained_proof_is_checked_when_the_controller_asks(self):
+        """decide() stays pure; the controller passes a proof check, and a counted result without its retained bytes blocks."""
+        g = self.green_set()
+        broken = g[4]['id']
+        proof = lambda e: ['required trace is missing from the artifact store'] if e['id'] == broken else []
+        d = E.decide(self.plan, g, self.cur, NOW, proof=proof)
+        self.assertEqual(d['verdict'], 'BLOCKED', d['reasons'])
+        self.assertTrue(any('case edit-remove' in r[1] and 'retained proof' in r[1] and 'trace' in r[1] for r in d['reasons']), d['reasons'])
+        self.assertEqual(d['cases']['edit-remove']['status'], 'passed')
+        d = E.decide(self.plan, g, self.cur, NOW, proof=lambda e: [])
+        self.assertEqual(d['verdict'], 'VERIFIED')
+        fail = g[:3] + [self.env('edit-remove', 'failed', 1), self.env('edit-remove', 'failed', 2)]
+        d = E.decide(self.plan, fail, self.cur, NOW, proof=lambda e: ['gone'] if e['status'] == 'failed' else [])
+        self.assertEqual(d['verdict'], 'NEEDS_CHANGES', 'a failure without its bytes still counts as a failure')
+        self.assertIn('BLOCKED', [r[0] for r in d['reasons']])
+
     def test_malformed_records_say_why(self):
         e = self.env('edit-remove', 'failed', 1, reasons=[])
         self.assertIn('a failed attempt says why', E.check(e, self.plan))

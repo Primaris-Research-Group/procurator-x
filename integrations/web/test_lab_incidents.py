@@ -1,5 +1,6 @@
 """X-LAB packet 09: reproduced lab failures become bounded repair tasks. Fake VMs (test_lab_grading), synthetic repositories,
 a synthetic held-out suite in a temporary private directory. Nothing is provisioned or paid for."""
+import contextlib
 import copy
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,9 +35,10 @@ def shows_seed(obj, seed=4242):
     return bool(re.search(r'(?<![0-9A-Za-z])%d(?![0-9A-Za-z])' % seed, json.dumps(obj)))
 
 
-def plan_for(root):
+def plan_for(root, expect='any'):
     """The cart plan with its held-out suite. `restart` is optional and off, so one defect is one failing case, and no case
-    expects the base to fail: the base is the working app, and the candidates introduce the regression."""
+    expects the base to fail: the base is the working app, and the candidates introduce the regression. S01's tests pass
+    expect='pass', which says every case must pass on that base."""
     d = os.path.join(root, 'private')
     os.makedirs(d, exist_ok=True)
     Path(d, 'cart-private-v1.json').write_text(json.dumps(HOLDOUT))
@@ -46,7 +49,7 @@ def plan_for(root):
     for c in src['cases']:
         if c['id'] == 'restart':
             c.update(required=False, enabled=False)
-        c['expect_baseline'] = 'any'                    # the base here is the working app: a failure is a regression
+        c['expect_baseline'] = expect                   # the base here is the working app: a failure is a regression
     lab = L.load('```json\n%s\n```\n' % json.dumps(src), cat)
     return lab['resolved'], lab['digest'], cat, d
 
@@ -245,6 +248,151 @@ class Box(Base):
                          {'error': 'no lab is configured on this controller'})
         boom = I.broker_lab({'candidate': self.broken[0], 'base': self.base}, context_factory=lambda p: I.Context(None, None, None, None, None, None, None))
         self.assertTrue(boom['error'].startswith('the lab round failed'))
+
+
+class RequiredBaseline(Base):
+    """S01: a plan that requires every case to pass on the base; the lab controller's round and final receipt."""
+    def setUp(self):
+        super().setUp()
+        self.plan, self.digest, self.cat, self.private = plan_for(self.root, expect='pass')
+
+    def ctx(self):
+        return I.Context(self.svc, self.plan, self.digest, self.cat, GRADERS, self.inc, lambda repo, sha: self.tar[sha], self.private,
+                         'owner@example.com', ['cart/'])
+
+    def box(self, cand=None):
+        a = {'kind': 'lab', 'repo': 'example-org/shop', 'base': self.base, 'candidate': cand or self.good, 'round': 1, 'repaired': []}
+        return I.box_round(a, self.ctx())
+
+    def final(self, plan=None, attempt0=700, head=None):
+        head = head or self.good
+        return I.final_receipt(self.svc, plan or self.plan, self.digest, self.cat, self.base, head,
+                               {'base': self.tar[self.base], 'candidate': self.tar[head]}, GRADERS, self.inc, self.private, attempt0=attempt0)
+
+    def block_base(self, case):
+        real, hits = self.svc.run, []
+
+        def run(alloc, plan, case_id, archive, *args, **kw):
+            if case_id == case and archive == self.tar[self.base]:
+                hits.append(alloc)
+                raise S.LabBlocked('Base lab unavailable (synthetic)')
+            return real(alloc, plan, case_id, archive, *args, **kw)
+        self.svc.run = run
+        return hits
+
+    def test_s01_healthy_rounds_on_fresh_labs_and_held_out_variants_verify(self):
+        ans = self.box()
+        self.assertEqual((ans['lab']['verdict'], ans['incidents'], ans['other']), ('VERIFIED', [], []))
+        self.assertTrue(ans['lab'].get('final'))
+        fin = self.final()
+        self.assertEqual((fin['verdict'], fin['held_out'], fin['reasons']), ('VERIFIED', {'v1': 'passed'}, []))
+
+    def test_s01_a_blocked_required_baseline_blocks_and_invents_no_repair(self):
+        hits = self.block_base('edit-remove')
+        ans = self.box()
+        self.assertGreater(len(hits), 0)
+        self.assertEqual(ans['lab']['verdict'], 'BLOCKED')
+        self.assertNotIn('final', ans['lab'], 'no final receipt rests on an inconclusive round')
+        self.assertEqual(ans['incidents'], [], 'no repair objective')
+        self.assertEqual({o['kind'] for o in ans['other']}, {'infrastructure'}, 'the trouble is named, not turned into an edit')
+        self.assertEqual(self.inc.all('product'), [])
+        fin = self.final()
+        self.assertEqual(fin['verdict'], 'BLOCKED', 'every base attempt blocked: the final receipt is blocked too')
+        r = self.round(self.good, attempt0=900)
+        self.assertTrue(any(x[0] == 'BLOCKED' and 'baseline gave no result (blocked)' in x[1] for x in r['receipt']['reasons']), r['receipt']['reasons'])
+
+    def test_s01_a_failing_required_baseline_is_a_baseline_failure_not_a_repair(self):
+        """The faulty app as the base: lost-ack fails there although the plan says it passes on the base."""
+        r = I.evaluate(self.svc, self.plan, self.digest, self.cat, self.broken[0], self.good, {'base': self.tar[self.broken[0]], 'candidate': self.tar[self.good]},
+                       GRADERS, self.inc, self.broken[0], 'owner@example.com', ['cart/'])
+        self.assertEqual(r['receipt']['verdict'], 'BASELINE_FAILURE', r['receipt']['reasons'])
+        self.assertEqual([(self.inc.get(i['id'])['record']['case'], i['kind']) for i in r['incidents']], [('lost-ack', 'baseline')])
+        self.assertEqual(I.answer_for_box(r, self.inc, self.good)['incidents'], [], 'a baseline failure asks for no code edit')
+
+    def damage_first(self, kind, how, phase, at=1):
+        """Wrap grading or the held-out run so that one candidate artifact (of the `at`-th graded run) loses or changes its bytes."""
+        real_rg, real_ho, seen = G.run_and_grade, G.run_holdout, []
+
+        def damage(env):
+            a = next(x for x in env['artifacts'] if x['kind'] == kind)
+            p = G.artifact_path(a, self.svc.artifacts)
+            if how == 'delete':
+                os.remove(p)
+            else:
+                Path(p).write_bytes(Path(p).read_bytes() + b'\n')
+
+        def rg(*a, **kw):
+            envs, grades = real_rg(*a, **kw)
+            seen.append(envs['candidate'])
+            if phase == 'grading' and len(seen) == at:
+                damage(envs['candidate'])
+            return envs, grades
+
+        def ho(*a, **kw):
+            if phase == 'finalization':
+                damage(seen[-1])
+            return real_ho(*a, **kw)
+        stack = contextlib.ExitStack()
+        stack.enter_context(unittest.mock.patch.object(G, 'run_and_grade', rg))
+        stack.enter_context(unittest.mock.patch.object(G, 'run_holdout', ho))
+        return stack
+
+    def test_s01_deleted_or_changed_bytes_block_at_grading(self):
+        for n, (kind, how) in enumerate((('trace', 'delete'), ('trace', 'change'), ('state-diff', 'delete'))):
+            with self.subTest('%s %s' % (kind, how)), self.damage_first(kind, how, 'grading'):
+                r = self.round(self.good, attempt0=100 + 10 * n)
+                self.assertEqual(r['receipt']['verdict'], 'BLOCKED', r['receipt']['reasons'])
+                self.assertTrue(any('no retained proof' in x[1] and kind in x[1] for x in r['receipt']['reasons']), r['receipt']['reasons'])
+                self.assertTrue(all(i['kind'] == 'infrastructure' for i in r['incidents']) and r['incidents'], r['incidents'])
+
+    def test_s01_deleted_or_changed_bytes_block_at_finalization(self):
+        for n, how in enumerate(('delete', 'change')):
+            with self.subTest(how), self.damage_first('trace', how, 'finalization'):
+                fin = self.final(attempt0=700 + 1000 * n)
+                self.assertEqual(fin['verdict'], 'BLOCKED', fin)
+                self.assertTrue(any('no retained proof' in x[1] for x in fin.get('reasons', [])), fin)
+
+    def test_s01_a_repair_whose_kept_bytes_are_lost_is_not_verified(self):
+        self.plan, self.digest, self.cat, self.private = plan_for(self.root)          # 'any': the regression from packet 09
+        iid = self.round(self.broken[0])['new'][0]
+        with self.damage_first('trace', 'delete', 'grading'):
+            out = self.repair(iid, self.good)
+        self.assertEqual(({s['step']: s['passed'] for s in out['steps']}, out['status']), ({'reproduction': False}, 'open'))
+        self.assertEqual(self.inc.get(iid)['status'], 'repairing', 'not verified')
+        with self.damage_first('trace', 'delete', 'grading', at=I.REPRODUCE + 1):       # the first run of the regression set
+            out = self.repair(iid, self.good, attempt0=200)
+        self.assertEqual(({s['step']: s['passed'] for s in out['steps']}, out['status']), ({'reproduction': True, 'regression set': False}, 'parked'))
+        # the control, the same fix verified with its bytes kept, is Repairs.test_a_successful_repair_has_receipts_on_the_right_revisions...
+
+    def test_s01_an_optional_absent_artifact_alone_does_not_block(self):
+        self.pool.tamper = lambda out: os.remove(os.path.join(out, 'run.log'))
+        ans = self.box()
+        self.assertEqual(ans['lab']['verdict'], 'VERIFIED', ans)
+        self.assertTrue(ans['lab'].get('final'))
+
+    def test_s01_held_out_trouble_is_inconclusive_not_a_product_failure(self):
+        empty = {'suite': 'cart-private-v1', 'variants': []}
+        Path(self.private, 'cart-private-v1.json').write_text(json.dumps(empty))
+        plan = copy.deepcopy(self.plan)
+        plan['holdout_suite'] = dict(plan['holdout_suite'], digest=G.spec_digest(empty))
+        fin = self.final(plan)
+        self.assertEqual((fin['verdict'], fin['held_out']), ('BLOCKED', {}), 'a declared suite that ran nothing proves nothing')
+        Path(self.private, 'cart-private-v1.json').write_text(json.dumps(HOLDOUT))
+        real = self.svc.run
+
+        def run(alloc, plan_, case_id, archive, *args, **kw):
+            if kw.get('variant'):
+                raise S.LabBlocked('held-out lab unavailable (synthetic)')
+            return real(alloc, plan_, case_id, archive, *args, **kw)
+        self.svc.run = run
+        fin = self.final(attempt0=1700)
+        self.assertEqual((fin['verdict'], fin['held_out']), ('BLOCKED', {'v1': 'blocked'}))
+        fin = self.final(attempt0=2700, head=self.broken[0])                  # held-out trouble never hides a failing head
+        self.assertEqual(fin['verdict'], 'NEEDS_CHANGES', fin)
+        self.assertIn(['BLOCKED', 'held-out variant v1 gave no result on the head'], fin['reasons'])
+        self.assertFalse(shows_seed(fin))
+        for hidden in ('"expect"', 'holdout', '"script"', 'cart-private'):
+            self.assertNotIn(hidden, json.dumps(fin))
 
 
 class Manifest(unittest.TestCase):

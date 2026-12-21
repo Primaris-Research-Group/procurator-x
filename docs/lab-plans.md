@@ -71,14 +71,42 @@ Every required case always ends as passed, failed, flaky, blocked or missing.
 `decide()` keeps every reason and reports the most severe:
 - **NEEDS_CHANGES:** a required case fails on the candidate.
 - **FLAKY:** the same inputs passed and failed.
-- **BASELINE_FAILURE:** a case fails on both revisions without the plan expecting it.
+- **BASELINE_FAILURE:**
+  - a case fails on both revisions without the plan expecting it;
+  - or the plan says the case passes on the base (`expect_baseline: pass`) and the base fails it.
 - **BLOCKED:**
   - a case is blocked or missing;
   - it has fewer than `clean_rounds` consecutive passes on different labs;
   - its baseline did not reproduce an expected failure (an inability to launch never proves a fix);
+  - the plan says it passes on the base, but the base gave no usable result: absent, blocked, rejected, expired, or both passed
+    and failed. Only a passing baseline proves "passes on the base";
+  - a counted result has lost its retained proof (checked by the lab controller; see below);
   - its cleanup is not confirmed.
-- **STALE:** a case's only evidence is for older inputs.
+- **STALE:** a case's only evidence, or a required passing baseline's only evidence, is for older inputs.
 - **VERIFIED:** none of the above.
+
+`expect_baseline: any` (the default) ignores the base's result, as before. Every reason is kept when several apply.
+
+### One result counts once
+
+A second usable envelope with the same case and target and the same attempt number, lab or trace bytes is a copy of a result
+already counted. It is listed under `inspectable` as rejected and never counts again, so copies cannot make up the clean rounds.
+
+### The evidence contract (S01)
+
+`lab_grade.contract(plan)` separates three things:
+- **Required:** the trace and the persisted store (`state-diff`). The grader reads both, so a result without either was never
+  graded.
+- **Optional:** any other kind the plan lists, such as `run-log`. A result that never listed one is fine.
+- **Lifecycle:** the `cleanup-receipt`, the service's record of retiring the lab. It is judged through the envelope's `cleanup`.
+
+On the controller, each round and each repair checks every graded result against the bytes it kept
+(`lab_grade.proof_problems`): every required kind listed and non-empty, and every listed artifact still in the artifact store,
+the same size and digest, inside the store. A result that fails this keeps counting as what it reported, so a failure stays a
+failure, and its case is BLOCKED. The final receipt checks its round's bytes again just before it is issued.
+
+The final receipt is the most severe of its round, its held-out variants and that check. A declared held-out suite that is
+missing, unapproved or empty, or a variant that gave no result, is BLOCKED; only a variant that ran and failed is NEEDS_CHANGES.
 
 Draft delivery is separate: a blocked run can still deliver a draft.
 
