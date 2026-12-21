@@ -1,0 +1,33 @@
+{
+ "cart-empty.v1": {
+  "expect": {
+   "live_rows": 0,
+   "rows": 0
+  },
+  "kind": "cart-empty",
+  "predicates": [
+   "cart_empty",
+   "no_orphan_rows"
+  ],
+  "thresholds": {},
+  "version": "1.0.0"
+ },
+ "persisted-once.v1": {
+  "expect": {
+   "rows": 1
+  },
+  "kind": "persisted-once",
+  "predicates": [
+   "one_item",
+   "one_mutation"
+  ],
+  "thresholds": {
+   "max_mutations": [
+    1,
+    3,
+    1
+   ]
+  },
+  "version": "1.0.0"
+ }
+}

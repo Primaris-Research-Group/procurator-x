@@ -526,9 +526,10 @@ class LabService:
         self._move(alloc, 'ready')
         return self.get(alloc)
 
-    def run(self, alloc, plan, case_id, archive, fixtures, timeout_s=600):
+    def run(self, alloc, plan, case_id, archive, fixtures, timeout_s=600, run_id=None, clock_origin=None, variant=None):
         """Run the plan's driver for one case in a ready lab. The guest gets the read-only archive, the fixtures, the driver's
-        name and digest, the seed and a timeout; nothing else. Returns the provider's {exit, timed_out, seconds}."""
+        name and digest, the seed, a run id and clock origin, a timeout and, for a held-out variant, its script; nothing else.
+        Returns the provider's {exit, timed_out, seconds}."""
         a = self.get(alloc)
         if not a or a['state'] != 'ready':
             raise LabBlocked('Allocation %s is %s, not ready.' % (alloc, a and a['state']))
@@ -538,12 +539,19 @@ class LabService:
         bad = scan_archive(archive) + scan_fixtures(fixtures)
         if bad:
             raise LabBlocked('Refused to send these into the lab: %s' % '; '.join(bad))
-        case = next(c for c in plan['cases'] if c['id'] == case_id)
+        if variant:                                          # a held-out variant: its own script and seed, the plan's driver
+            case = next((c for c in plan['cases'] if c['scenario']['id'] == variant.get('scenario')), plan['cases'][0])
+            case = dict(case, scenario={'id': variant.get('scenario'), 'version': 'holdout'}, seed=int(variant.get('seed', 0)))
+        else:
+            case = next(c for c in plan['cases'] if c['id'] == case_id)
         job = {'source': {'mode': 'read-only', 'format': 'tar', 'sha256': hashlib.sha256(archive).hexdigest(), 'bytes': len(archive),
                           'data_b64': base64.b64encode(archive).decode()},
                'fixtures': {n: base64.b64encode(bytes(d)).decode() for n, d in sorted(fixtures.items())},
                'driver': case.get('driver'), 'scenario': {'id': case['scenario']['id'], 'version': case['scenario']['version']},
-               'seed': case['seed'], 'timeout_s': int(min(timeout_s, plan['limits']['allocation_minutes'] * 60)), 'env': {}}
+               'seed': case['seed'], 'timeout_s': int(min(timeout_s, plan['limits']['allocation_minutes'] * 60)), 'env': {},
+               'run': {'id': str(run_id or alloc), 'clock_origin': int(clock_origin if clock_origin is not None else self.now() * 1000)}}
+        if variant:
+            job['variant'] = variant['script']
         self._move(alloc, 'running')
         try:
             out = self.provider.run(a['lab_id'], job)
@@ -661,7 +669,8 @@ class LabService:
         return did
 
     # --- one case: base and candidate in separate labs ------------------------------------------------------------------
-    def run_case(self, project, plan, plan_digest, case_id, base_sha, candidate_sha, archives, fixtures, attempt, reservation=None):
+    def run_case(self, project, plan, plan_digest, case_id, base_sha, candidate_sha, archives, fixtures, attempt, reservation=None,
+                 run_id=None, clock_origin=None, variant=None):
         """Run one case on the base and the candidate, each in its own lab, and retire both whatever happens.
         Returns {'base': record, 'candidate': record}; a record's status is 'ran' or 'blocked' (grading is packet 07)."""
         recs = {t: {'target': t, 'sha': sha, 'image': plan['template']['image'], 'status': 'blocked', 'reasons': [], 'allocation': None,
@@ -681,7 +690,8 @@ class LabService:
                     return recs
             for t in ('base', 'candidate'):
                 try:
-                    r = self.run(recs[t]['allocation'], plan, case_id, archives[t], fixtures)
+                    r = self.run(recs[t]['allocation'], plan, case_id, archives[t], fixtures, run_id=run_id and '%s-%s' % (run_id, t),
+                                 clock_origin=clock_origin, variant=variant)
                     recs[t].update(exit=r['exit'], timed_out=r['timed_out'], seconds=r['seconds'])
                     recs[t]['artifacts'] = self.collect(recs[t]['allocation'], plan)
                     recs[t]['status'] = 'ran'

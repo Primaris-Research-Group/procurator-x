@@ -269,7 +269,7 @@ class Guest(Base):
             out = self.case()
         self.assertEqual(out['candidate']['status'], 'ran')
         for job in self.pool.jobs:
-            self.assertEqual(set(job), {'source', 'fixtures', 'driver', 'scenario', 'seed', 'timeout_s', 'env'})
+            self.assertEqual(set(job), {'source', 'fixtures', 'driver', 'scenario', 'seed', 'timeout_s', 'env', 'run'})
             self.assertEqual(job['env'], {})
             self.assertEqual(job['source']['mode'], 'read-only')
             text = json.dumps(job)
