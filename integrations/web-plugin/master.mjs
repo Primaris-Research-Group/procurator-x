@@ -203,7 +203,7 @@ export function masterReview(r, runsOn) {
     `Limits: ${L.max_cycles} cycles, ${L.max_days} days, ${L.attempts} attempts per objective, stops after ${L.stall} cycles without progress; ${L.cycle_minutes} min per cycle.`,
     `Done when: every goal check passes and ${R.passes} rigor pass(es) in a row find nothing: the suite ${R.reruns}× with no flaky test, a fresh clone, a whole-diff review by a different model` +
       (R.adversarial ? ', adversarial tests' : '') + (R.coverage !== null ? `, coverage ≥ ${R.coverage}%` : '') + (R.mutation !== null ? `, mutation score ≥ ${R.mutation}%` : '') +
-      (R.lab === 'required' ? ', and the lab on this droplet (enrolled: a reproduced failure becomes a repair objective, at most two repairs each)' : '') + '.', '',
+      (R.lab === 'required' ? '. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified' : '') + '.', '',
     'While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.',
     'What happens: each cycle is a fresh Claude Code session on branch procurator/' + r.id + '; a cycle that breaks a passing check or a test, edits a frozen path or weakens tests is thrown away. ' +
       'At the end: ONE draft pull request with the report. Nothing is merged or deployed.', '',

@@ -1,0 +1,71 @@
+# PROCURATOR-X 0.3.0: Preview 1
+
+Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
+**draft pull request**: nothing is merged or deployed.
+
+| | |
+|---|---|
+| Version | PROCURATOR-X `0.3.0`, channel `preview` |
+| PROCURATOR (Core) | `>=0.58.5 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
+| Builder worker | `1.8.1` (in both installers under `integrations/builder/dist/`) |
+| Set up | `docs/tester-guide.md` (the PROCURATOR droplet, the workbench box, a test repository) |
+
+## What works
+
+- **Builds.** A BUILD.md becomes a verified draft pull request. It is built on your Mac, your Windows PC or the workbench box, by Claude Code or Codex on your own plan (`docs/builds.md`).
+  - Acceptance scripts belong to the build that wrote them (`.procurator/checks/<build id>/`).
+  - Tests run against the base commit.
+  - A second agent reviews the diff.
+- **Master runs** on the workbench box: a MASTER.md of end goals, cycles until every goal check passes and two rigor passes in a row are clean, then one draft pull request (`docs/master-runs.md`).
+  - A verdict is bound to the commit that was tested.
+  - A missing measurement or an empty review is never a pass.
+- **The project review page** on the Builds tab. It is read-only, and only for projects you created in your own project store.
+- **The dashboard terminal** to the workbench box (`x-terminal.sh`). It is a test, off by default.
+
+## What is off
+
+These ship as code and are tested, but nothing in this release starts them. The dashboard and the assistant say they are **not available in this preview**:
+
+| Off | What that means here |
+|---|---|
+| The lab (X-LAB): disposable labs, graded cases, lab repairs | No lab is configured on any controller. A MASTER.md with `lab: required` is accepted, but rigor check T7 stays incomplete, so the run hands off a draft that is **NOT verified** and says why |
+| Parallel builders and the integration queue | One build at a time per builder, as before |
+| Multi-repository publishing | Each build opens one pull request in one repository |
+| Experiments | None run |
+| Team roles and schedules | None run |
+| Model-designed scenarios | The designer only reports that it is disabled; promoted suites still replay |
+
+## Known limits
+
+- **Untested on tester boxes.** The live gates (A4: four fixture builds; G1–G7: master runs) have not yet been run on a tester's box with this exact release. The first wave of testers is that test.
+- **Registering a workbench box takes a second computer.** You run Core's `bin/setup-builder.sh --enroll` from a clone of procurator-core on a computer that can SSH to your PROCURATOR droplet as root. A one-line command on the droplet is planned for Core 0.58.6.
+- **Protected branches.** The workbench box only works on repositories whose default branch is protected. On GitHub's free plan that means a **public** test repository.
+- **Where the check mapping shows.** The mapping from acceptance item to script, with each script's digest, is in the pull request only. The dashboard shows each check's outcome.
+- **Updating a box.** Re-run its installer. A build that started under an older worker and resumes under 1.8.1 reports its checks missing until the agent moves them into the build's folder. It is never verified by mistake.
+- **Costs.**
+  - Builds use your own Claude Code (or Codex) plan.
+  - A master run's orchestrator (choosing the next objective, the whole-diff review, the daily digest) uses the API key on your PROCURATOR droplet. Set a spend limit in your API console.
+  - Nothing in this release starts a paid lab or a cloud machine.
+- **Drafts only.** Read each pull request's Verification section before you merge anything.
+
+## Report a problem
+
+Open an issue on the procurator-x repository with:
+- the version line from `RELEASE.json`;
+- the output of `python3 ~/Procurator/builder/worker.py check` on the builder (as the `procurator` user on a workbench box);
+- the build or master run id;
+- the pull request link, if there is one;
+- what you expected and what happened.
+
+**Never paste** a token, key, password, email content or a full log with personal data. Stop and report at once if you see:
+- a draft marked verified that should not be;
+- a build that changed files outside its packet;
+- a box you cannot undo.
+
+## Undo
+
+- **The add-on**, on the PROCURATOR droplet:
+  - `sudo bash install-x.sh --undo` puts back what the install replaced;
+  - `sudo bash install-x.sh --remove` takes the add-on off. PROCURATOR keeps working.
+- **The workbench box:** `sudo bash install-procurator-builder-server.sh --remove`. Then, in your procurator-core clone, `bash bin/setup-builder.sh --uninstall <name>` removes the box's key from the droplet.
+- **The dashboard terminal:** on the droplet, `sudo bash x-terminal.sh off`.

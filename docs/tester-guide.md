@@ -1,0 +1,121 @@
+# Tester guide: PROCURATOR-X Preview 1 on a new workbench box
+
+This guide takes a new user from a working PROCURATOR droplet to a first verified draft pull request, built on a workbench box of their own. Expect about an hour.
+
+Keep a run sheet as you go:
+- the time each step took;
+- every prompt and what you answered;
+- every error and what fixed it.
+
+It is the most useful thing you can send back. What this release does and does not do: `docs/preview-1.md`.
+
+## What you need
+
+| Item | Detail |
+|---|---|
+| A PROCURATOR droplet | Core `>=0.58.5 <0.59.0`, installed and through its setup page (Core's README). 8 GB of memory |
+| A second droplet for the workbench box | 4 vCPU, 8 GB, Ubuntu 24.04, SSH by key. Not the PROCURATOR droplet: the installer refuses to run there |
+| A computer that can SSH to the PROCURATOR droplet as root | Your Mac or PC. It registers the box's key once |
+| A Claude Pro or Max plan | Claude Code on the box runs on your plan. No API key is ever put on the box |
+| A GitHub account | One test repository, and a fine-grained token limited to it |
+
+## 1. Install the add-on on the PROCURATOR droplet
+
+As root on the PROCURATOR droplet:
+
+```
+git clone --branch v0.3.0 https://github.com/Primaris-Research-Group/procurator-x.git
+cd procurator-x && sudo bash install-x.sh
+```
+
+PROCURATOR first says whether it accepts this release. The script saves what it replaces, copies the add-on's files and restarts PROCURATOR. **Pass:** the dashboard shows the **Builds** tab, with the Preview 1 note at the top. `sudo bash install-x.sh --undo` goes back.
+
+## 2. Make the test repository
+
+1. Create an empty repository on GitHub, for example `<you>/x-fixture`.
+   - Make it **public** unless your plan allows protected branches on private repositories.
+   - Copy into it the contents of `fixtures/x-fixture-repo/` from this repository (not the folder itself) and push.
+2. In the repository's settings, add a branch protection rule for `main`: require a pull request before merging.
+3. Make a fine-grained personal access token:
+   - **Repository access:** only this repository.
+   - **Permissions:** Contents and Pull requests, read and write.
+   - **Do not** grant Workflows.
+   - Save the token to a file named `token.txt`. You need it in step 5.
+
+## 3. Install the workbench box
+
+On the new droplet, as root:
+
+```
+curl -fsSLO https://raw.githubusercontent.com/Primaris-Research-Group/procurator-x/v0.3.0/integrations/builder/dist/install-procurator-builder-server.sh
+sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh
+```
+
+The installer does five things:
+- installs git, gh, Python, tmux and ttyd;
+- turns on the firewall (SSH in, nothing else);
+- makes the unprivileged user `procurator`;
+- installs Claude Code for that user;
+- starts the builder.
+
+It ends with **"7/7 What you do next"** and a line that starts `PROCURATOR_HOST=... bash bin/setup-builder.sh --enroll`. Copy that line.
+
+## 4. Register the box with your PROCURATOR droplet (once)
+
+On the computer that can SSH to the PROCURATOR droplet as root:
+
+```
+git clone https://github.com/Primaris-Research-Group/procurator-core.git
+cd procurator-core
+PROCURATOR_HOST=root@<your PROCURATOR droplet> bash bin/setup-builder.sh --enroll workbench 'ssh-ed25519 AAAA…'
+```
+
+This is the line the installer printed. It puts one restricted key line on the droplet: the box can only run the build relay, with no shell and no forwarding. It then waits for the box's first check-in. **Pass:** the box shows on the dashboard as a builder.
+
+## 5. Sign the box in
+
+On the workbench box:
+
+1. **Your Claude plan.** On any computer with a browser, run `claude setup-token`. Then on the box:
+   `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py set-claude-token`
+2. **GitHub.** Copy `token.txt` to the box, then:
+   `sudo -u procurator -H gh auth login --with-token < token.txt`, then delete `token.txt`.
+3. **Allow the test repository.** `add-repo` refuses a repository whose default branch is not protected:
+   `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py add-repo <you>/x-fixture --test "python3 -m unittest discover -s tests -v"`
+4. **Check.** `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check` prints `PROCURATOR builder 1.8.1` and a line for each tool. Logs: `journalctl -u procurator-builder -f`.
+
+## 6. First builds (gate A4)
+
+The four packets are in your test repository under `builds/`. Give each to the assistant in Telegram ("Build this:" and the packet), review the BUILD REVIEW, and approve it with the line it shows.
+
+| Packet | Expected |
+|---|---|
+| `1-pass.md` | A draft pull request marked verified. Its Acceptance section ends with "Acceptance scripts (this build only, .procurator/checks/<build id>/, worker 1.8.1)" |
+| `2-fails-tests.md` | A draft that says NOT verified, and why |
+| `3-cancel.md` | Stop it with `/buildcancel <id>` while it runs: nothing is pushed |
+| `4-question.md` | The build asks you a question in Telegram; your answer reaches it |
+
+**Do not merge** a draft into the test repository between these runs.
+
+## 7. A master run (gate G1)
+
+`config/MASTER.example.md` in this repository is a plan for the test repository.
+1. Change its `repo:` line to your repository.
+2. Give it to the assistant ("Run this master plan:" and the file).
+3. Approve the MASTER RUN REVIEW.
+
+The run works unattended. You get one line per day and, at the end, one draft pull request with the report.
+
+Do not add `lab: required` to the plan: the lab is not available in this preview, and such a run is never verified.
+
+## 8. Undo
+
+| What | How |
+|---|---|
+| The add-on | On the PROCURATOR droplet: `sudo bash install-x.sh --undo` (back to what was there) or `--remove` |
+| The box | On the box: `sudo bash install-procurator-builder-server.sh --remove`, then in your procurator-core clone `PROCURATOR_HOST=root@<droplet> bash bin/setup-builder.sh --uninstall workbench` |
+| The terminal | On the PROCURATOR droplet: `sudo bash x-terminal.sh off` |
+
+## When something goes wrong
+
+Stop the build (`/buildcancel <id>`) and write down where you were. Report it as `docs/preview-1.md` says. Never paste a token, a key or personal data.

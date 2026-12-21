@@ -38,6 +38,16 @@ ACTIVE = ('queued', 'claimed', 'preparing', 'running', 'waiting_owner', 'testing
 PAGE = 25
 LABEL = {'cancel_requested': 'stopping', 'waiting_owner': 'needs your answer', 'pending': 'awaiting approval', 'done': 'build complete', 'failed': 'build failed'}
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex'}
+# X 0.3.0, Preview 1 (docs/preview-1.md): on are Builds, Master Runs and the read-only project review page. What is off is said
+# once on the Builds tab and on each project page, never shown as working and never filled with demo rows.
+PREVIEW_OFF = ('the lab (X-LAB: disposable labs, graded cases, lab repairs)', 'parallel builders and the integration queue',
+               'multi-repository publishing', 'experiments', 'team schedules', 'model-designed scenarios')
+
+
+def preview_note():
+    return ('<section class="card" aria-label="Preview 1"><p class="sub" id="x-preview"><b>PROCURATOR-X 0.3.0, Preview 1.</b> Builds and master runs '
+            'work. Not available in this preview: %s. A master run whose plan asks for the lab hands off a draft that is NOT verified.</p></section>'
+            % esc('; '.join(PREVIEW_OFF)))
 
 
 def secs(v):
@@ -296,7 +306,7 @@ class BuildViews(ProjectViews):
         total = self.builds_count()
         new = '<a class="button" href="%s/compose?coding=1">New build</a>' % D().ROOT
         if not total:
-            return self.terminal_html() + self.projects_section() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
+            return preview_note() + self.terminal_html() + self.projects_section() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
                     'save the coding packet, then <b>Review build</b> on the packet. You approve it here with your passkey.</p></section>') % new
         pages = max(1, (total + PAGE - 1) // PAGE)
         page = min(max(1, page), pages)
@@ -313,7 +323,7 @@ class BuildViews(ProjectViews):
             nav = '<p class="sub">%s Page %d of %d %s</p>' % (
                 ('<a href="%s/builds?page=%d">&larr; Newer</a> ·' % (D().ROOT, page - 1)) if page > 1 else '', page, pages,
                 ('· <a href="%s/builds?page=%d">Older &rarr;</a>' % (D().ROOT, page + 1)) if page < pages else '')
-        return self.terminal_html() + self.projects_section() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
+        return preview_note() + self.terminal_html() + self.projects_section() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
 
     def build_review_html(self, b, can_act):
         p = b['plan'] or {}
