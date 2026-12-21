@@ -129,7 +129,10 @@ The BUILD REVIEW shows which machines can run the build and whether they are onl
 
 ## Setup
 
-**Mac** (from the deploy folder):
+`bin/setup-builder.sh` is PROCURATOR Core's: run it from a clone of procurator-core on a computer that can SSH to your
+PROCURATOR droplet as root, with `PROCURATOR_HOST=root@<your droplet>` set (or in that clone's `config/local.env`).
+
+**Mac** (in your procurator-core clone):
 ```
 bash bin/setup-builder.sh
 python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test "npm test"
@@ -139,13 +142,13 @@ python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test "npm test"
 1. If WSL isn't installed yet, open PowerShell as Administrator and run `wsl --install -d Ubuntu`, restart the PC, then open Ubuntu and create your Linux user.
 2. Inside Ubuntu, install Claude Code and/or Codex and sign in. Also run `gh auth login` and set `git config --global user.name` and `user.email`.
 3. Inside Ubuntu, run `bash /mnt/c/Users/<you>/Downloads/install-procurator-builder-wsl.sh`. It prints a command.
-4. On the Mac, run the printed command: `bash bin/setup-builder.sh --enroll windows 'ssh-ed25519 …'`. It waits for the PC's first check-in.
+4. In your procurator-core clone, run the printed command: `PROCURATOR_HOST=root@<droplet> bash bin/setup-builder.sh --enroll windows 'ssh-ed25519 …'`. It waits for the PC's first check-in.
 5. Inside Ubuntu, allow repos: `python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test "npm test"`.
 
-**Gateway side** (once): `PROCURATOR_SKIP_CALL_CHECK=1 bash bin/deploy-procurator-web.sh 2>&1 | tee deploy-web.txt`
+**Droplet side** (once): on the PROCURATOR droplet, `sudo bash install-x.sh` from a checkout of this repository (see the README).
 
 **Remove:**
-- Windows: inside Ubuntu, `bash install-procurator-builder-wsl.sh --remove`; then on the Mac, `bash bin/setup-builder.sh --uninstall windows`.
+- Windows: inside Ubuntu, `bash install-procurator-builder-wsl.sh --remove`; then in your procurator-core clone, `bash bin/setup-builder.sh --uninstall windows`.
 - Mac: `bash bin/setup-builder.sh --uninstall`.
 
 ## Tests

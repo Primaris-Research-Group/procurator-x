@@ -555,7 +555,7 @@ def broker_lab(a, context_factory=None):
     counts as an incomplete T7 (never a pass)."""
     path = os.environ.get('PROCURATOR_LAB_CONFIG')
     if context_factory is None and (not path or not os.path.isfile(path)):
-        return {'error': 'no lab is configured on this controller'}
+        return {'error': 'the lab is not available in this preview: no lab is configured on this controller'}
     ctx = (context_factory or _context_from_config)(path)
     if ctx is None:
         return {'error': 'the lab configuration is incomplete'}

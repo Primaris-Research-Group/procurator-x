@@ -27,7 +27,8 @@ cannot run, the box reviews with Claude Code on a different model (Opus, or Sonn
 1. Create the droplet (4 vCPU, 8 GB, Ubuntu 24.04, same region as PROCURATOR, SSH by key). On it, as root:
    `PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh`
    (from `integrations/builder/dist/`). It refuses to run on the PROCURATOR droplet itself.
-2. Register the key it prints: on your Mac, `bash bin/setup-builder.sh --enroll workbench '<key>'`.
+2. Register the key it prints: in a clone of procurator-core on a computer that can SSH to your PROCURATOR droplet as root,
+   `PROCURATOR_HOST=root@<droplet> bash bin/setup-builder.sh --enroll workbench '<key>'` (step by step: `docs/tester-guide.md`).
 3. Your plan, for unattended runs: `claude setup-token` on a computer with a browser, then on the box
    `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py set-claude-token`.
 4. GitHub: a fine-grained token limited to the repositories this box may work on (Contents and Pull requests: read and

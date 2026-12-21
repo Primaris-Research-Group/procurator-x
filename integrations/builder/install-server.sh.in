@@ -44,7 +44,7 @@ if [[ "${1:-}" == "--remove" ]]; then
   systemctl disable --now procurator-builder procurator-terminal procurator-terminal-tunnel 2>/dev/null || true
   rm -f /etc/systemd/system/procurator-builder.service /etc/systemd/system/procurator-terminal.service /etc/systemd/system/procurator-terminal-tunnel.service
   systemctl daemon-reload
-  say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). On your Mac: bash bin/setup-builder.sh --uninstall $NAME"
+  say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). In your procurator-core clone: PROCURATOR_HOST=${HOST:-root@<droplet>} bash bin/setup-builder.sh --uninstall $NAME"
   exit 0
 fi
 
@@ -195,8 +195,9 @@ systemctl is-active --quiet procurator-builder && echo "  running (it connects o
 say "7/7 What you do next"
 cat <<NEXT
 
-  1. Register this box's key. On your Mac, in your PROCURATOR deploy folder:
-       bash bin/setup-builder.sh --enroll $NAME '$PUB'
+  1. Register this box's key with your PROCURATOR droplet. On a computer that can SSH to the droplet as root, in a clone
+     of procurator-core (git clone https://github.com/<owner>/procurator-core; see docs/tester-guide.md):
+       PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --enroll $NAME '$PUB'
   2. Your Claude plan, for unattended runs. On a computer with a browser:  claude setup-token
      Then here:  sudo -u $U -H python3 $BASE/worker.py set-claude-token
   3. GitHub. Make a fine-grained token limited to the repositories this box may work on (Contents and Pull requests:

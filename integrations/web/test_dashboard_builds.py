@@ -373,6 +373,11 @@ class X020(unittest.TestCase):
         self.assertEqual(st, 404, 'off by default')
         _, page = self.req('/builds')
         self.assertNotIn('Workbench terminal', page)
+        # X 0.3.0 Preview 1: what is off is said once, at the top of the Builds tab
+        self.assertIn('id="x-preview"', page)
+        self.assertEqual(page.count('Not available in this preview'), 1)
+        for words in ('the lab (X-LAB', 'parallel builders', 'multi-repository publishing', 'experiments', 'team schedules', 'model-designed scenarios'):
+            self.assertIn(words, page)
         flag.write_text(json.dumps({'on': True, 'until': 0}))
         st, _ = self.req('/api/x/terminal-auth')
         self.assertEqual(st, 404, 'a Telegram session never opens the terminal')

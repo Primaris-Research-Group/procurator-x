@@ -332,7 +332,9 @@ class ProjectViews:
         hd = v['header']
         tone = {'verified': 'ok', 'running': '', 'idle': '', 'archived': 'warn'}.get(hd['state'], 'warn')
         prs = ''.join('<li><a href="#pr-%s">%s</a>: <span data-pr-line="%s">%s</span></li>' % (esc(digest(p['pr'])[:8]), esc(p['pr']), esc(p['pr']), esc(p['line'])) for p in hd['prs'])
-        head = ('<section class="card wide" aria-labelledby="px-h"><div class="row"><h2 id="px-h" class="inline">%s</h2> %s</div>'
+        head = ('<p class="sub" id="px-preview">Preview 1: lab runs, lab repairs, parallel builders, multi-repository publishing, experiments and schedules are '
+                'not available in this preview. What this page shows comes only from your own project store.</p>'
+                '<section class="card wide" aria-labelledby="px-h"><div class="row"><h2 id="px-h" class="inline">%s</h2> %s</div>'
                 '<p id="px-state" data-state="%s">%s</p>%s<div class="kv"><b>Project</b><span><code>%s</code> · revision %d</span><b>Elapsed</b><span>%s</span>'
                 '<b>Repositories</b><span>%s</span></div><div class="actions">%s</div>%s</section>') % (
             esc(v['title'] or pid), A.chip(hd['state'].replace('_', ' '), tone), esc(hd['state']), esc(hd['text']),

@@ -10,21 +10,24 @@ PROCURATOR-X adds code builds to [PROCURATOR](https://github.com/Primaris-Resear
 Composer's interview) becomes a verified draft pull request, built on your own Mac or Windows PC by Claude Code or Codex.
 You approve each build, follow it live, steer it, and answer its questions; nothing is merged or deployed by it.
 
-**0.2.0 adds the workbench box and master runs** (see `docs/master-runs.md`): a server of its own where Claude Code runs
-on your Claude plan, and a MASTER.md of end goals that the box keeps building, testing and tightening until every goal
-check passes and two rigor passes find nothing, with one approval at the start and one draft pull request at the end.
-A web terminal on the box can be opened from the dashboard (a test, off by default). Not yet proven on a live box.
+**0.3.0 is Preview 1, for testers** (`docs/preview-1.md`). Builds and master runs work: the workbench box (a server of its
+own where Claude Code runs on your Claude plan) and a MASTER.md of end goals that the box keeps building, testing and
+tightening until every goal check passes and two rigor passes find nothing, with one approval at the start and one draft
+pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
+experiments, team schedules and model-designed scenarios ship as code but are **not available in this preview**.
+Standing up a box step by step: `docs/tester-guide.md`.
 
-It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.56.1 <0.60.0`, layer interface 1), and it only adds files:
+It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.58.5 <0.59.0`, layer interface 1), and it only adds files:
 the builds connector, the Builds tab, the build-action channel, the master-run orchestrator and the builder worker.
 
 ## Install
 
 1. Install PROCURATOR and finish its setup page (see its README).
-2. On the box, check out this repository, then:
+2. On the PROCURATOR droplet, as root, check out this release, then install it:
 
    ```
-   sudo bash install-x.sh
+   git clone --branch v0.3.0 https://github.com/Primaris-Research-Group/procurator-x.git
+   cd procurator-x && sudo bash install-x.sh
    ```
 
    PROCURATOR first says whether it takes this release; the script then saves what it replaces, copies the add-on's files and

@@ -246,7 +246,7 @@ class Box(Base):
             MO.broker_action('master_orchestrate', {'kind': 'lab'}, False)
         os.environ.pop('PROCURATOR_LAB_CONFIG', None)
         self.assertEqual(MO.broker_action('master_orchestrate', {'kind': 'lab', 'candidate': 'c' * 40, 'base': 'b' * 40}, True),
-                         {'error': 'no lab is configured on this controller'})
+                         {'error': 'the lab is not available in this preview: no lab is configured on this controller'})
         boom = I.broker_lab({'candidate': self.broken[0], 'base': self.base}, context_factory=lambda p: I.Context(None, None, None, None, None, None, None))
         self.assertTrue(boom['error'].startswith('the lab round failed'))
 
@@ -532,7 +532,7 @@ class FinalReceipts(Base):
         with unittest.mock.patch.dict(os.environ, {'PROCURATOR_LAB_CONFIG': cfg}):
             self.assertEqual(I.broker_lab({'candidate': self.good, 'base': self.base}), {'error': 'the lab configuration is incomplete'})
         with unittest.mock.patch.dict(os.environ, {'PROCURATOR_LAB_CONFIG': os.path.join(self.root, 'absent.json')}):
-            self.assertEqual(I.broker_lab({'candidate': self.good, 'base': self.base}), {'error': 'no lab is configured on this controller'})
+            self.assertEqual(I.broker_lab({'candidate': self.good, 'base': self.base}), {'error': 'the lab is not available in this preview: no lab is configured on this controller'})
 
 
 class Manifest(unittest.TestCase):

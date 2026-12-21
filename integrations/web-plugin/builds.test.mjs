@@ -520,7 +520,8 @@ test('X-LAB packet 09: an enrolled run\'s lab requests reach the controller with
     const md = enrolled ? MD + '\n## Rigor\n- lab: required\n' : MD;
     const out = await builds.prepare({master_markdown: md, request_id: enrolled ? 'master-lab01' : 'master-lab02'});
     assert.equal(builds.find(builds.read(), out.id).plan.master.rigor.lab, enrolled ? 'required' : 'off');
-    assert.equal(sent.some(m => m.message.includes('the lab on this droplet')), enrolled, 'the plan the owner approves says whether the lab is required');
+    assert.equal(sent.some(m => m.message.includes('The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified')), enrolled,
+                 'the plan the owner approves says the lab is not in this preview (X 0.3.0)');
     builds.approve(out.id, builds.find(builds.read(), out.id).hash);
     const asked = [];
     // S02: the positive mock is a protocol-2 answer whose final block the controller resolved for this run, project, base and head.

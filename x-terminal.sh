@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PROCURATOR-X 0.2.0: the workbench terminal in the dashboard (a test; off by default). Run as root ON THE PROCURATOR
+# PROCURATOR-X 0.2.0 (0.3.0: the default folder): the workbench terminal in the dashboard (a test; off by default). Run as root ON THE PROCURATOR
 # DROPLET (the control droplet), after turning the terminal on at the workbench box:
 #   sudo bash x-terminal.sh on '<the box's terminal key, as its installer printed it>' [--hours 8]
 #   sudo bash x-terminal.sh off
@@ -20,7 +20,8 @@ fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
 INST=/etc/procurator/instance.env
 [[ -f $INST ]] || fail "PROCURATOR is not installed on this server ($INST is missing). Run this on the PROCURATOR droplet."
-DIR=$(grep '^INSTALL_DIR=' $INST | cut -d= -f2-); DIR=${DIR:-/opt/personal-admin-assistant}
+DIR=$(grep '^INSTALL_DIR=' $INST | cut -d= -f2-)
+[[ -n $DIR ]] || { [[ -d /opt/procurator ]] && DIR=/opt/procurator || DIR=/opt/personal-admin-assistant; }   # 0.3.0: new installs live in /opt/procurator
 DOMAIN=$(grep '^DOMAIN=' $INST | cut -d= -f2-)
 STATE=$DIR/state/procurator-build
 FLAG=$STATE/terminal.json
@@ -30,7 +31,7 @@ THOME=/var/lib/$TUSER
 PORT=7681
 BEGIN='# BEGIN procurator-x terminal'
 END='# END procurator-x terminal'
-[[ -d $STATE ]] || fail "No build folder ($STATE). Register a builder first (bin/setup-builder.sh on your Mac)."
+[[ -d $STATE ]] || fail "No build folder ($STATE). Register a builder first (bin/setup-builder.sh --enroll, see docs/tester-guide.md)."
 
 caddy_owned() { [[ -f $CADDY ]] && head -1 $CADDY | grep -q 'Written by bin/install.sh'; }
 

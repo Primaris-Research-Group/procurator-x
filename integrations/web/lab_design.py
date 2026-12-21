@@ -254,7 +254,7 @@ def readiness(config, state, key_present):
     """{'provider', 'ready', 'why'}. The stub is always ready. Carbon needs the configuration, a key on the server and an
     owner opt-in receipt (approval subject 'lab-designer:carbon') for exactly this configuration."""
     if not config or config.get('provider') in (None, '', 'off', 'disabled'):
-        return {'provider': 'disabled', 'ready': False, 'why': 'no lab designer is configured; promoted suites still replay'}
+        return {'provider': 'disabled', 'ready': False, 'why': 'model-designed scenarios are not available in this preview: no lab designer is configured; promoted suites still replay'}
     if config['provider'] == 'stub':
         return {'provider': 'stub', 'ready': True, 'why': 'offline stub'}
     if config['provider'] != 'carbon':
