@@ -91,6 +91,8 @@
     "integrations/web/lab_incidents.py",
     "integrations/web/test_lab_incidents.py",
     "integrations/web/lab_fixtures/cart/overfit.py",
+    "integrations/web/coordinator.py",
+    "integrations/web/test_coordinator.py",
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",
