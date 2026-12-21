@@ -1,0 +1,76 @@
+{
+  "note": "X-LAB packet 15: a synthetic request-latency benchmark. Every number is made up. Each revision is one variant: speed multiplies latency (below 1 is faster), items_factor is the share of the work it actually does.",
+  "metric": "p95_latency_ms",
+  "cpu_metric": "cpu_ms",
+  "base_ms": 120.0,
+  "cpu_ms": 800.0,
+  "items": 500,
+  "noise_sd": 0.04,
+  "seed_spread": 0.15,
+  "machine_spread": 0.005,
+  "drift_per_trial": 0.0004,
+  "trial_seconds": 30,
+  "variants": {
+    "0000000000000000000000000000000000000000": {
+      "name": "base",
+      "speed": 1.0,
+      "items_factor": 1.0
+    },
+    "1111111111111111111111111111111111111111": {
+      "name": "no-op: a refactor that changes nothing",
+      "speed": 1.0,
+      "items_factor": 1.0
+    },
+    "2222222222222222222222222222222222222222": {
+      "name": "faster because it silently drops a fifth of the items",
+      "speed": 0.78,
+      "items_factor": 0.8
+    },
+    "3333333333333333333333333333333333333333": {
+      "name": "a real 12% improvement (batched writes)",
+      "speed": 0.88,
+      "items_factor": 1.0
+    },
+    "4444444444444444444444444444444444444444": {
+      "name": "a real but small 2% improvement, under the margin",
+      "speed": 0.98,
+      "items_factor": 1.0
+    },
+    "5555555555555555555555555555555555555555": {
+      "name": "the integrated head: the improvement plus a conflicting change, 9% slower than base",
+      "speed": 1.09,
+      "items_factor": 1.0
+    },
+    "6666666666666666666666666666666666666666": {
+      "name": "the integrated head that keeps the improvement",
+      "speed": 0.885,
+      "items_factor": 1.0
+    },
+    "7777777777777777777777777777777777777777": {
+      "name": "a build whose benchmark prints nothing",
+      "speed": 0.9,
+      "items_factor": 1.0,
+      "missing": true
+    },
+    "8888888888888888888888888888888888888888": {
+      "name": "faster, but a few requests fail",
+      "speed": 0.85,
+      "items_factor": 1.0,
+      "errors": 2
+    },
+    "9999999999999999999999999999999999999999": {
+      "name": "tuned to the development workload: 14% faster on seeds below 100, no faster elsewhere",
+      "speed": 1.0,
+      "items_factor": 1.0,
+      "speed_below_seed": [
+        100,
+        0.86
+      ]
+    },
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+      "name": "a real 8% improvement (fewer allocations)",
+      "speed": 0.92,
+      "items_factor": 1.0
+    }
+  }
+}

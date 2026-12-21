@@ -1,0 +1,18 @@
+{
+  "note": "X-LAB packet 15: a synthetic CPU-bound batch job (higher throughput is better). Every number is made up.",
+  "metric": "items_per_cpu_s",
+  "direction": "higher",
+  "base_ms": 640.0,
+  "cpu_ms": 4000.0,
+  "items": 2000,
+  "noise_sd": 0.05,
+  "seed_spread": 0.2,
+  "machine_spread": 0.005,
+  "drift_per_trial": 0.0006,
+  "trial_seconds": 45,
+  "variants": {
+    "0000000000000000000000000000000000000000": {"name": "base", "speed": 1.0, "items_factor": 1.0},
+    "1111111111111111111111111111111111111111": {"name": "no-op", "speed": 1.0, "items_factor": 1.0},
+    "3333333333333333333333333333333333333333": {"name": "vectorized inner loop, 15% less CPU", "speed": 0.85, "items_factor": 1.0}
+  }
+}
