@@ -73,6 +73,11 @@ jobs:
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
+      - name: cryptography for Core's release-signing tests (S00-A)
+        # Core's tests/test_release_files_0574.py skips its four tests without it, and a skip is not a pass.
+        run: |
+          python3 -m pip install "cryptography==50.0.0"
+          python3 -c "import cryptography; print(cryptography.__version__)"
       - name: install-x.sh against a clean Core (install, undo, remove, refusal)
         run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 2 test_install_x
       - name: lay X over Core
@@ -94,7 +99,7 @@ jobs:
           python3 integrations/web/addons.py check
       - name: Core's repo-level tests
         working-directory: core
-        run: python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --min 20
+        run: python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --no-skips --min 123
       - name: builder (talks to Core's build relay)
         working-directory: core
         run: python3 ../x/.github/ci/suites.py run --name builder --dir integrations/builder --discover . --min 55
