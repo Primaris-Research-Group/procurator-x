@@ -1,6 +1,6 @@
 """End-to-end tests: droplet relay + builder worker (Mac or WSL) with a fake gh and fake coding agents and a local git remote.
 Run: python3 -m unittest -q  (from integrations/builder). No network, no real Claude/Codex/GitHub."""
-import json, os, subprocess, sys, tempfile, textwrap, time, unittest
+import json, os, subprocess, sys, tempfile, textwrap, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELAY = os.path.join(HERE, 'build-relay.py')
@@ -1025,7 +1025,7 @@ class MasterRunTests(BuilderTest):
         for ans, outcome, why in ((None, 'incomplete', 'no receipt'), ({'error': 'no lab is configured on this controller'}, 'incomplete', 'no lab'),
                                   ({'lab': {'candidate': 'd' * 40, 'verdict': 'VERIFIED'}}, 'incomplete', 'not the candidate'),
                                   ({'lab': {'candidate': c, 'verdict': 'BLOCKED'}, 'incidents': [], 'other': [{'id': 'inc-' + '1' * 16, 'kind': 'infrastructure'}]}, 'incomplete', 'infrastructure'),
-                                  ({'lab': {'candidate': c, 'verdict': 'VERIFIED', 'final': 'f' * 16}, 'incidents': []}, 'passed', '')):
+                                  ({'lab': {'candidate': c, 'verdict': 'VERIFIED', 'final': self.final_block(M, c)}, 'incidents': []}, 'passed', '')):
             chk, found, parks = M.lab_outcome(ans, c, [])
             self.assertEqual((chk['outcome'], found, parks), (outcome, [], []), ans)
             self.assertIn(why, chk['reason'])
@@ -1043,6 +1043,147 @@ class MasterRunTests(BuilderTest):
         self.assertEqual((chk['outcome'], parks), ('failed', [inc['id']]), 'a parked incident fails T7 even when the lab is also in trouble')
         self.assertEqual(M.outside_allowed(['src/a.py', 'docs/x.md', '.procurator/master/journal.md'], ['src/']), ['docs/x.md'])
         self.assertEqual(M.outside_allowed(['anything.py'], []), [], 'no incident: the plan\'s scope rules as before')
+
+    # ---------------------------------------------------------------- S02: a pass needs a final lab receipt the controller resolved
+    @staticmethod
+    def final_block(M, head, base='b' * 40, run='d' * 16, project='example-user/demo', **kw):
+        """The final block a protocol-2 controller sends after resolving its own record (lab_incidents.resolve_final)."""
+        return dict({'protocol': M.LAB_PROTOCOL, 'kind': 'final', 'ref': 'f' * 16, 'verdict': 'VERIFIED', 'run': run, 'project': project,
+                     'base': base, 'head': head, 'plan': '1' * 16, 'config': '2' * 16}, **kw)
+
+    def test_s02_a_pass_needs_a_resolved_final_receipt_for_this_run(self):
+        sys.path.insert(0, HERE)
+        import master as M
+        c, b, run, repo = 'c' * 40, 'b' * 40, 'd' * 16, 'example-user/demo'
+        fin = self.final_block(M, c)
+        ok = lambda **kw: {'lab': dict({'candidate': c, 'verdict': 'VERIFIED', 'receipt': 'e' * 16, 'final': fin}, **kw), 'incidents': [], 'other': []}
+        out = lambda ans: M.lab_outcome(ans, c, [], run=run, base=b, project=repo)
+        self.assertEqual(out(ok())[0]['outcome'], 'passed', 'control: a resolved final for this run, base, project and head')
+        bad = {
+            'no final': (ok(final=None), 'no final receipt'),
+            'an empty reference': (ok(final=''), 'no final receipt'),
+            'an empty block': (ok(final={}), 'no final receipt'),
+            'a bare reference (protocol 1)': (ok(final='f' * 16), 'not resolved'),
+            'the round reference as the final': (ok(final=dict(fin, ref='e' * 16)), 'round'),
+            'a malformed reference': (ok(final=dict(fin, ref='zz')), 'reference'),
+            'an older protocol': (ok(final=dict(fin, protocol='procurator-x/lab@1')), 'protocol'),
+            'not a final': (ok(final=dict(fin, kind='round')), 'not a final'),
+            'another head': (ok(final=dict(fin, head='a' * 40)), 'another head'),
+            'another base': (ok(final=dict(fin, base='a' * 40)), 'another base'),
+            'another run': (ok(final=dict(fin, run='e' * 16)), 'another run'),
+            'another project': (ok(final=dict(fin, project='someone/else')), 'another project'),
+            'a final that is not VERIFIED beside a VERIFIED round': (ok(final=dict(fin, verdict='NEEDS_CHANGES')), 'says NEEDS_CHANGES'),
+        }
+        for name, (ans, why) in bad.items():
+            with self.subTest(name):
+                chk, found, parks = out(ans)
+                self.assertEqual((chk['outcome'], found, parks), ('incomplete', [], []), chk)
+                self.assertIn(why, chk['reason'])
+        # a held-out failure on the head: the controller's final says NEEDS_CHANGES, and so does the lab
+        chk, found, parks = out({'lab': {'candidate': c, 'verdict': 'NEEDS_CHANGES', 'final': dict(fin, verdict='NEEDS_CHANGES')}, 'incidents': []})
+        self.assertEqual(chk['outcome'], 'failed')
+        # an unresolved product incident blocks a pass even beside a valid final
+        inc = {'id': 'inc-' + 'a' * 16, 'status': 'open', 'title': 'Repair lab incident', 'paths': ['src/'], 'detail': 'Public case lost-ack'}
+        chk, found, parks = out(dict(ok(), incidents=[inc]))
+        self.assertEqual((chk['outcome'], len(found)), ('failed', 1))
+        # the controller withheld its final (unknown or stale record): incomplete, with its reason
+        chk, _, _ = out({'lab': {'candidate': c, 'verdict': 'BLOCKED', 'why': 'stale final reference: recorded for another head'}, 'incidents': [], 'other': []})
+        self.assertEqual(chk['outcome'], 'incomplete'); self.assertIn('stale final reference', chk['reason'])
+        # missing controller configuration stays incomplete
+        chk, _, _ = out({'error': 'the lab configuration is incomplete'})
+        self.assertEqual(chk['outcome'], 'incomplete'); self.assertIn('configuration is incomplete', chk['reason'])
+        # without the run's own expectations (an older caller) the head still binds
+        self.assertEqual(M.lab_outcome(ok(), c, [])[0]['outcome'], 'passed')
+        self.assertEqual(M.lab_outcome(ok(final=dict(fin, head='a' * 40)), c, [])[0]['outcome'], 'incomplete')
+
+    def lab_controller(self, i, answer):
+        """A stand-in for the controller (master.mjs and the lab broker): each T7 request of run i is answered as an ORCH note."""
+        stop, seen, asked = threading.Event(), set(), []
+        prog = self.t('state', 'procurator-build', 'progress', i + '.jsonl')
+        notes = self.t('state', 'procurator-build', 'notes', i)
+
+        def loop():
+            while not stop.is_set():
+                try:
+                    with open(prog) as f:
+                        lines = [json.loads(l) for l in f if l.strip()]
+                except (OSError, ValueError):
+                    lines = []
+                for e in lines:
+                    if e.get('name') != 'master:need':
+                        continue
+                    req = json.loads(e['text'])
+                    if req.get('k') != 'lab' or req['r'] in seen:
+                        continue
+                    parts = sorted((p['text'].split(':', 2) for p in lines if p.get('name') == 'master:data' and p['text'].startswith(req['r'] + ':')),
+                                   key=lambda x: int(x[1].split('/')[0]))
+                    if not parts or len(parts) != int(parts[0][1].split('/')[1]):
+                        continue
+                    data = json.loads(''.join(x[2] for x in parts))
+                    seen.add(req['r'])
+                    asked.append(data)
+                    os.makedirs(notes, exist_ok=True)
+                    text_ = 'ORCH %s %s' % (req['r'], json.dumps(answer(data, i), separators=(',', ':')))
+                    with open(os.path.join(notes, '%d-%s.json' % (int(time.time() * 1000), req['r'])), 'w') as f:
+                        json.dump({'text': text_, 'at': 1}, f)
+                stop.wait(0.2)
+        th = threading.Thread(target=loop, daemon=True)
+        th.start()
+        self.addCleanup(lambda: (stop.set(), th.join(5)))
+        return asked
+
+    def enroll_with_lab_wait(self):
+        cfg = json.load(open(self.t('builder', 'config.json')))
+        cfg['master']['lab_wait_s'] = 40
+        json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+        m = json.loads(json.dumps(ONE_GOAL))
+        m.setdefault('rigor', {})['lab'] = 'required'
+        return m
+
+    def test_s02_an_enrolled_run_with_a_resolved_final_is_verified(self):
+        """The positive mock: a protocol-2 controller that resolved its final for this run, project, base and head."""
+        sys.path.insert(0, HERE)
+        import master as M
+        i = self.queue_master(master=self.enroll_with_lab_wait())
+        asked = self.lab_controller(i, lambda d, run: {'lab': {'candidate': d['candidate'], 'verdict': 'VERIFIED', 'receipt': 'e' * 16,
+                                                             'final': self.final_block(M, d['candidate'], base=d['base'], run=run)},
+                                                      'incidents': [], 'other': [], 'repairs': {}})
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertTrue(r['verification']['passed'], r['verification'])
+        self.assertEqual(len(asked), 2, 'one lab request per rigor pass')
+        self.assertEqual({a['candidate'] for a in asked}, {r['tests']['commit']})
+        self.assertIn('| T7 the lab | passed | yes |', self.box_report(i))
+
+    def test_s02_a_lab_answer_without_a_resolved_final_is_not_verified_everywhere(self):
+        """The controller says VERIFIED, but its final block was made for another run. The box checks the binding against its
+        own run, so the report, the PR, the summary and the message all say NOT VERIFIED, for the same reason, and name the same
+        tested commit. (The bare protocol-1 reference and the other bad finals are the unit test's cases.)"""
+        sys.path.insert(0, HERE)
+        import master as M
+        i = self.queue_master(master=self.enroll_with_lab_wait())
+        asked = self.lab_controller(i, lambda d, run: {'lab': {'candidate': d['candidate'], 'verdict': 'VERIFIED', 'receipt': 'e' * 16,
+                                                             'final': self.final_block(M, d['candidate'], base=d['base'], run='e' * 16)},
+                                                      'incidents': [], 'other': [], 'repairs': {}})
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, report = self.not_verified(i)
+        t7 = [g for g in v['gaps'] if g.startswith('T7 the lab: ')]
+        self.assertEqual(len(t7), 1, v['gaps'])
+        self.assertIn('the final receipt is for another run (eeeeeeeeeeeeeeee, not %s)' % i, t7[0])
+        tested = r['tests']['commit']
+        self.assertEqual(tested, self.branch_head(i))
+        self.assertEqual({a['candidate'] for a in asked}, {tested}, 'the lab was asked about the tested commit only')
+        for where, text_ in (('report', report), ('PR body', self.pr_body()), ('summary', r['summary'])):
+            with self.subTest(where):
+                self.assertIn(t7[0], text_)
+        self.assertIn('Tested commit: `%s`' % tested, self.pr_body())
+        self.assertIn('| T7 the lab | incomplete | yes |', report)
+        out_path = os.environ.get('PROCURATOR_S02_REPORT_OUT')
+        if out_path:                                       # the S02 check hands this report to the plugin's messenger and dashboard
+            with open(out_path, 'w') as f:
+                json.dump(r, f)
 
     def test_a_review_asking_for_changes_without_issues_never_verifies(self):
         """X-LAB packet 01 probe 2: request_changes with [] issues. Bounded: tried again once, then a draft that says so."""

@@ -407,11 +407,43 @@ def review_outcome(review):
 SHA40 = re.compile(r'^[0-9a-f]{40}$')
 
 
-def lab_outcome(answer, candidate, objectives):
+# S02: the compact T7 answer, protocol 2 (docs/lab-incidents.md). A pass needs the controller's final assessment of the head,
+# resolved by the controller from its own record and bound to the run, the project, the plan, the base, the head and the lab's
+# actual configuration. A bare reference (protocol 1), a round reference or a final for anything else is never a pass.
+LAB_PROTOCOL = 'procurator-x/lab@2'
+HEX16 = re.compile(r'^[0-9a-f]{16}$')
+
+
+def lab_final_problem(lab, candidate, run=None, base=None, project=None):
+    """Why the answer's final block cannot earn a pass ('' when it can). Pure. `run`, `base` and `project` are the run's own
+    values when the box knows them; the head is always bound to the candidate."""
+    f = lab.get('final')
+    if not f:
+        return 'the lab gave no final receipt for the head'
+    if not isinstance(f, dict):
+        return 'the lab sent a bare final reference that the controller has not resolved (an older lab protocol)'
+    if f.get('protocol') != LAB_PROTOCOL:
+        return 'the final receipt uses lab protocol %s, not %s' % (str(f.get('protocol'))[:40], LAB_PROTOCOL)
+    if f.get('kind') != 'final':
+        return 'the final block is not a final receipt (%s)' % str(f.get('kind'))[:20]
+    ref = str(f.get('ref') or '')
+    if not HEX16.match(ref):
+        return 'the final receipt has no valid reference'
+    if ref == str(lab.get('receipt') or '')[:16]:
+        return 'the final reference is the round\'s receipt, not a final receipt'
+    for key, want in (('head', candidate), ('run', run), ('base', base), ('project', project)):
+        if want is not None and f.get(key) != want:
+            return 'the final receipt is for another %s (%s, not %s)' % (key, str(f.get(key))[:16], str(want)[:16])
+    if f.get('verdict') != lab.get('verdict'):
+        return 'the final receipt says %s, the round says %s' % (str(f.get('verdict'))[:16], str(lab.get('verdict'))[:16])
+    return ''
+
+
+def lab_outcome(answer, candidate, objectives, run=None, base=None, project=None):
     """Packet 09: the lab phase (T7) of an enrolled run, from the controller's answer. Returns (check, findings, parks).
     A receipt counts only for the exact candidate. Product incidents become repair objectives (once each: a repeated report
     reopens the objective it already has); a parked incident parks its objective; lab trouble, flakiness and baseline failures
-    never become code edits."""
+    never become code edits. S02: a pass needs a resolved final receipt for this head (and run, base and project when given)."""
     a = answer if isinstance(answer, dict) else None
     if a is None or a.get('error') or not isinstance(a.get('lab'), dict):
         why = (a or {}).get('error') if a else 'no answer'
@@ -440,11 +472,15 @@ def lab_outcome(answer, candidate, objectives):
                              i['id'], str(i.get('detail') or '')[:400], (' Allowed files: %s.' % ', '.join(paths)) if paths else ''))[:1000]})
     verdict = lab.get('verdict')
     if verdict == 'VERIFIED' and not findings and not parks:
+        why = lab_final_problem(lab, candidate, run, base, project)
+        if why:
+            return rigor_check('incomplete', reason=why, retry=True), [], []
         return rigor_check('passed'), [], []
     if parks and not findings:
         return rigor_check('failed', reason='lab incident(s) %s parked after their repair attempts' % ', '.join(parks)), [], parks
     if verdict in ('BLOCKED', 'STALE') and not findings:
-        return rigor_check('incomplete', reason='the lab could not decide (%s): %s' % (verdict, '; '.join(o.get('kind', '?') for o in a.get('other') or [])[:120]), retry=True), [], parks
+        said = '; '.join(([str(lab.get('why'))[:160]] if lab.get('why') else []) + [str(o.get('kind', '?')) for o in a.get('other') or []])
+        return rigor_check('incomplete', reason='the lab could not decide (%s): %s' % (verdict, said[:200]), retry=True), [], parks
     return rigor_check('failed', reason='the lab says %s%s' % (verdict, (': %d repair objective(s)' % len(findings)) if findings else '')), findings, parks
 
 
@@ -1534,7 +1570,7 @@ class MasterRun:
             repaired = [o['incident'] for o in st['objectives'] if o.get('incident') and o['status'] == 'done']
             ans = self.orch('lab', json.dumps({'candidate': cand, 'base': st['base'], 'round': rnd, 'repaired': repaired}),
                             wait_s=self.mcfg.get('lab_wait_s', self.mcfg.get('orch_wait_s', 60)))
-            checks['t7'], lab_findings, parks = lab_outcome(ans, cand, st['objectives'])
+            checks['t7'], lab_findings, parks = lab_outcome(ans, cand, st['objectives'], run=self.id, base=st['base'], project=self.jobd['repo'])
             rec['t7'] = ((ans or {}).get('lab') or {}).get('verdict') if isinstance(ans, dict) else None
             for o in st['objectives']:
                 if o.get('incident') in parks and o['status'] != 'parked':

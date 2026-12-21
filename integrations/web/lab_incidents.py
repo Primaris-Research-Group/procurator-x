@@ -10,6 +10,10 @@ revisions and what the failures are:
   infrastructure  the lab produced no result, or a result lost its retained proof: for the operator; no code edit
   flaky        the same inputs passed and failed (on either revision): investigated; no code edit
 
+S02: the answer to the box is protocol 2 (docs/lab-incidents.md). A final receipt is made only when no product incident of
+the lineage is still open, is bound to the run, project, plan, base, head and lab configuration, is kept in the incident store
+(`finals`), and reaches the box only as a block `resolve_final` read back from that record; anything else is withheld.
+
 S01: every round checks each graded result against the bytes the controller kept (lab_grade.proof_problems), and a case the plan
 says must pass on the base counts only with a passing baseline. A final receipt is issued only after its round's proof is checked
 again and every declared held-out variant gave a result; lab trouble there is BLOCKED, never a product failure.
@@ -27,6 +31,7 @@ project store is given. The last unsuccessful one parks the incident with its ev
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -37,6 +42,11 @@ import lab_plan as L
 
 MAX_ATTEMPTS = 2
 REPRODUCE = 2                  # a case runs this many times per round; a failure counts only when it reproduces
+PROTOCOL = 'procurator-x/lab@2'   # S02: the compact T7 answer (docs/lab-incidents.md); a pass needs its resolved final block
+NOTE_LIMIT = 2000                 # the relay's note: "ORCH <r> <json>"
+BINDING = ('run', 'project', 'plan', 'base', 'head', 'config')
+RUN_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+REPO = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$')
 
 
 def canon(v):
@@ -69,6 +79,8 @@ class IncidentStore:
         created REAL, updated REAL, outcome TEXT);
     CREATE TABLE IF NOT EXISTS events (n INTEGER PRIMARY KEY AUTOINCREMENT, incident TEXT, at REAL, kind TEXT, data TEXT);
     CREATE TABLE IF NOT EXISTS regressions (version INTEGER PRIMARY KEY, body TEXT NOT NULL, digest TEXT NOT NULL, at REAL);
+    CREATE TABLE IF NOT EXISTS finals (ref TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, run TEXT, project TEXT, plan TEXT NOT NULL,
+        base TEXT NOT NULL, head TEXT NOT NULL, config TEXT NOT NULL, verdict TEXT NOT NULL, body TEXT NOT NULL, at REAL);
     '''
 
     def __init__(self, path, now=time.time):
@@ -146,6 +158,33 @@ class IncidentStore:
             db.execute('UPDATE incidents SET %s WHERE id=?' % ', '.join('%s=?' % k for k in sets), list(sets.values()) + [iid])
             if event:
                 db.execute('INSERT INTO events (incident, at, kind, data) VALUES (?,?,?,?)', (iid, self.now(), event[0], canon(event[1])))
+
+    # --- final receipts (S02): the controller's own record, one row per final, never changed -------------------------------
+    def record_final(self, fin):
+        """Keep a final receipt (final_receipt's result, bound to its request). Recording the same receipt again is a no-op."""
+        body = {k: v for k, v in fin.items() if k != 'digest'}
+        d = digest(body)
+        if d != fin.get('digest') or any(k not in body for k in BINDING):
+            raise IncidentError('A final receipt must carry its binding and its own digest.')
+        with self._db() as db:
+            r = db.execute('SELECT digest FROM finals WHERE ref=?', (d[:16],)).fetchone()
+            if r is not None:
+                if r['digest'] != d:
+                    raise IncidentError('Final reference %s is already taken.' % d[:16])
+                return d[:16]
+            db.execute('INSERT INTO finals (ref, digest, run, project, plan, base, head, config, verdict, body, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                       (d[:16], d, body['run'], body['project'], body['plan'], body['base'], body['head'], body['config'], body['verdict'],
+                        canon(body), self.now()))
+        return d[:16]
+
+    def final(self, ref):
+        with self._db() as db:
+            r = db.execute('SELECT * FROM finals WHERE ref=?', (ref,)).fetchone()
+        return dict(r) if r else None
+
+    def open_product(self, lineage):
+        """Product incidents of this lineage that are not verified or parked: their repairs are not proven yet."""
+        return [i for i in self.all('product') if i['record'].get('lineage') == lineage and i['status'] in ('open', 'repairing')]
 
     # --- regression cases: an append-only list, one immutable version per addition -----------------------------------------
     def regressions(self):
@@ -341,7 +380,7 @@ class _Scratch:
         return {'id': 'scratch-' + key[:8], 'status': 'open', 'reports': 1}, True
 
 
-def final_receipt(svc, plan, plan_digest, catalog, base, head, archives, graders, incidents, private_dir=None, attempt0=500):
+def final_receipt(svc, plan, plan_digest, catalog, base, head, archives, graders, incidents, private_dir=None, attempt0=500, binding=None):
     """A fresh receipt for the final integrated head: every case, the kept regression cases and the held-out variants.
     S01: the verdict is the most severe of the round's, the held-out variants' and a second proof check made just before the
     receipt is issued. A declared held-out suite that is missing, unapproved, empty, or whose variants gave no result is BLOCKED;
@@ -373,7 +412,57 @@ def final_receipt(svc, plan, plan_digest, catalog, base, head, archives, graders
     body = {'kind': 'final', 'head': head, 'base': base, 'plan': plan_digest, 'round': rnd['receipt']['digest'], 'verdict': verdict,
             'held_out': {k: v.get('candidate', {}).get('status') for k, v in hold.items() if k != '(suite)'},
             'reasons': reasons, 'regressions': incidents.regressions()['version']}
+    if binding:                                      # S02: the request it answers and the lab that made it
+        body.update({k: binding[k] for k in ('run', 'project', 'config')})
     return dict(body, digest=digest(body))
+
+
+def config_digest(ctx):
+    """S02: the lab configuration a final was made with: the plan, catalog, graders, held-out suite, image and provider."""
+    return digest({'plan': ctx.plan_digest, 'catalog': digest(ctx.catalog), 'graders': digest(ctx.graders), 'holdout': ctx.plan.get('holdout_suite'),
+                   'image': ctx.plan['template']['image'], 'provider': getattr(getattr(ctx.svc, 'provider', None), 'name', None)})
+
+
+def resolve_final(incidents, ref, expect):
+    """S02: the compact final block for `ref`, read back from the controller's own record, only when that record is intact and
+    bound to exactly `expect` (run, project, plan, base, head and lab configuration). Returns (block, '') or (None, why)."""
+    if not isinstance(ref, str) or not re.match(r'^[0-9a-f]{16}$', ref):
+        return None, 'empty or malformed final reference'
+    row = incidents.final(ref)
+    if row is None:
+        return None, 'unknown final reference %s' % ref
+    try:
+        body = json.loads(row['body'])
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or digest(body) != row['digest'] or row['digest'][:16] != ref:
+        return None, 'the final record %s does not match its digest' % ref
+    for k in BINDING:
+        if body.get(k) != row[k] or body.get(k) != expect.get(k):
+            return None, 'stale final reference: %s was recorded for another %s' % (ref, k)
+    return {'protocol': PROTOCOL, 'kind': 'final', 'ref': ref, 'verdict': body['verdict'], 'run': body['run'], 'project': body['project'],
+            'base': body['base'], 'head': body['head'], 'plan': body['plan'][:16], 'config': body['config'][:16]}, ''
+
+
+def fit_answer(ans, limit=NOTE_LIMIT, req='00000000'):
+    """S02: keep the box's answer within the relay note. Shortens repair details, then repair paths, then the repairs map and the
+    other incidents; never the lab block (verdict, receipt and final) or which objectives exist."""
+    size = lambda a: len('ORCH %s %s' % (req, json.dumps(a, separators=(',', ':'))))
+    if size(ans) <= limit:
+        return ans
+    a = json.loads(json.dumps(ans))
+    steps = [lambda: [i.update(detail=i['detail'][:120]) for i in a.get('incidents') or [] if isinstance(i.get('detail'), str)],
+             lambda: [i.update(paths=i['paths'][:3]) for i in a.get('incidents') or [] if isinstance(i.get('paths'), list)],
+             lambda: [i.update(title=i['title'][:60]) for i in a.get('incidents') or [] if isinstance(i.get('title'), str)],
+             lambda: a.update(repairs={k: v[:20] for k, v in (a.get('repairs') or {}).items()}),
+             lambda: a.update(other=(a.get('other') or [])[:2]),
+             lambda: [i.update(detail='') for i in a.get('incidents') or []],
+             lambda: [i.update(paths=i['paths'][:1]) for i in a.get('incidents') or [] if isinstance(i.get('paths'), list)]]
+    for step in steps:
+        step()
+        if size(a) <= limit:
+            return a
+    return {'error': 'the lab answer does not fit the relay note'}
 
 
 # ------------------------------------------------------------------------------------------------------------- for the box
@@ -413,6 +502,9 @@ def box_round(a, ctx):
     cand, base = a.get('candidate'), a.get('base')
     if not (isinstance(cand, str) and len(cand) == 40 and isinstance(base, str) and len(base) == 40):
         return {'error': 'the lab needs the base and candidate commits'}
+    run, project = a.get('run'), a.get('repo')
+    if (run is not None and not (isinstance(run, str) and RUN_ID.match(run))) or (project is not None and not (isinstance(project, str) and REPO.match(project))):
+        return {'error': 'the lab request names a malformed run or repository'}
     archives = {'base': ctx.fetch(a.get('repo'), base), 'candidate': ctx.fetch(a.get('repo'), cand)}
     repairs = {}
     for iid in (a.get('repaired') or [])[:10]:
@@ -432,11 +524,30 @@ def box_round(a, ctx):
                    ctx.allowed, attempt0=10 + 100 * int(a.get('round') or 0))
     ans = answer_for_box(rnd, ctx.incidents, cand)
     ans['repairs'] = repairs
+    ans['protocol'] = PROTOCOL
     if rnd['receipt']['verdict'] == 'VERIFIED' and not ans['incidents']:
+        pending = [i['id'] for i in ctx.incidents.open_product(base)]
+        if pending:                                  # S02: an earlier product incident whose repair is not proven blocks the final
+            ans['incidents'] = answer_for_box({'incidents': [{'id': i, 'kind': 'product'} for i in pending], 'receipt': rnd['receipt']},
+                                              ctx.incidents, cand)['incidents']
+            ans['lab'].update(verdict='NEEDS_CHANGES', why='%d product incident(s) of this lineage are not verified yet' % len(pending))
+            return fit_answer(ans)
+        binding = {'run': run, 'project': project, 'config': config_digest(ctx)}
         fin = final_receipt(ctx.svc, ctx.plan, ctx.plan_digest, ctx.catalog, base, cand, archives, ctx.graders, ctx.incidents,
-                            ctx.private_dir, attempt0=5000 + 100 * int(a.get('round') or 0))
-        ans['lab'].update(verdict=fin['verdict'], final=fin['digest'][:16])
-    return ans
+                            ctx.private_dir, attempt0=5000 + 100 * int(a.get('round') or 0), binding=binding)
+        try:
+            ref = ctx.incidents.record_final(fin)
+        except IncidentError as e:
+            ref = None
+            ans['lab'].update(verdict='BLOCKED', why=str(e)[:160])
+        if ref:
+            expect = dict(binding, plan=ctx.plan_digest, base=base, head=cand)
+            block, why = resolve_final(ctx.incidents, ref, expect)
+            if block is None:
+                ans['lab'].update(verdict='BLOCKED', why=why[:160])
+            else:
+                ans['lab'].update(verdict=block['verdict'], final=block)
+    return fit_answer(ans)
 
 
 def broker_lab(a, context_factory=None):

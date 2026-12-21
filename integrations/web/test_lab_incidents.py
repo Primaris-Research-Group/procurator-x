@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -393,6 +394,145 @@ class RequiredBaseline(Base):
         self.assertFalse(shows_seed(fin))
         for hidden in ('"expect"', 'holdout', '"script"', 'cart-private'):
             self.assertNotIn(hidden, json.dumps(fin))
+
+
+class FinalReceipts(Base):
+    """S02: a final receipt is recorded on the controller, bound to the run, project, plan, base, head and lab configuration, and
+    reaches the box only as a block resolved from that record."""
+    RUN, REPO = '0123456789abcdef', 'example-org/shop'
+
+    def ctx(self):
+        return I.Context(self.svc, self.plan, self.digest, self.cat, GRADERS, self.inc, lambda repo, sha: self.tar[sha], self.private,
+                         'owner@example.com', ['cart/'])
+
+    def ask(self, cand, rnd=1, repaired=(), run=None):
+        return I.box_round({'kind': 'lab', 'run': run or self.RUN, 'repo': self.REPO, 'base': self.base, 'candidate': cand, 'round': rnd,
+                            'repaired': list(repaired)}, self.ctx())
+
+    def expect(self, **kw):
+        c = self.ctx()
+        return dict({'run': self.RUN, 'project': self.REPO, 'plan': self.digest, 'base': self.base, 'head': self.good,
+                     'config': I.config_digest(c)}, **kw)
+
+    def round_trip(self):
+        iid = self.ask(self.broken[0])['incidents'][0]['id']
+        ans = self.ask(self.good, rnd=2, repaired=[iid])
+        self.assertEqual((ans['repairs'], ans['lab']['verdict']), ({iid: 'verified'}, 'VERIFIED'), ans)
+        return ans
+
+    def test_s02_the_round_trip_returns_a_final_resolved_from_the_controller_record(self):
+        ans = self.round_trip()
+        fin = ans['lab']['final']
+        self.assertEqual({k: fin[k] for k in ('protocol', 'kind', 'verdict', 'run', 'project', 'base', 'head', 'plan', 'config')},
+                         {'protocol': I.PROTOCOL, 'kind': 'final', 'verdict': 'VERIFIED', 'run': self.RUN, 'project': self.REPO, 'base': self.base,
+                          'head': self.good, 'plan': self.digest[:16], 'config': I.config_digest(self.ctx())[:16]})
+        self.assertRegex(fin['ref'], r'^[0-9a-f]{16}$')
+        self.assertNotEqual(fin['ref'], ans['lab']['receipt'], 'the final is not the round')
+        self.assertEqual(I.resolve_final(self.inc, fin['ref'], self.expect()), (fin, ''))
+        note = 'ORCH abcd0123 ' + json.dumps(ans, separators=(',', ':'))
+        self.assertLessEqual(len(note), 2000)
+        self.assertEqual(json.loads(note[len('ORCH abcd0123 '):]), ans, 'survives serialization as it is')
+        shown = json.dumps(ans)
+        for hidden in ('"expect"', 'holdout', '"script"', 'cart-private', '"held_out"'):
+            self.assertNotIn(hidden, shown)
+        self.assertFalse(shows_seed(ans))
+
+    def test_s02_empty_unknown_stale_swapped_or_altered_finals_never_resolve(self):
+        ans = self.round_trip()
+        ref = ans['lab']['final']['ref']
+        cases = {
+            'empty': ('', self.expect(), 'empty'),
+            'malformed': ('not-a-ref', self.expect(), 'empty or malformed'),
+            'unknown': ('0' * 16, self.expect(), 'unknown'),
+            'another head': (ref, self.expect(head=self.broken[0]), 'another head'),
+            'another plan': (ref, self.expect(plan='a' * 64), 'another plan'),
+            'another lab configuration': (ref, self.expect(config='b' * 64), 'another config'),
+            'another run': (ref, self.expect(run='f' * 16), 'another run'),
+            'another project': (ref, self.expect(project='example-org/other'), 'another project'),
+            'another base': (ref, self.expect(base=self.broken[0]), 'another base'),
+        }
+        for name, (r, exp, why) in cases.items():
+            with self.subTest(name):
+                block, said = I.resolve_final(self.inc, r, exp)
+                self.assertIsNone(block)
+                self.assertIn(why, said)
+        db = sqlite3.connect(self.inc.path)
+        db.execute("UPDATE finals SET body=replace(body, '\"verdict\":\"VERIFIED\"', '\"verdict\":\"VERIFIEd\"')")
+        db.commit()
+        db.close()
+        block, said = I.resolve_final(self.inc, ref, self.expect())
+        self.assertIsNone(block)
+        self.assertIn('does not match its digest', said)
+
+    def test_s02_a_prior_final_swapped_onto_a_new_plan_or_head_is_withheld(self):
+        """The controller resolves only what it recorded for this request. A final from an earlier plan or head never rides along."""
+        self.round_trip()
+        self.plan, self.digest, self.cat, self.private = plan_for(self.root, expect='pass')   # the owner approved another plan
+        real = I.final_receipt
+
+        def stale(*a, **kw):                                  # a controller fault: it hands back the earlier head's final
+            fin = real(*a, **kw)
+            prior = json.loads(sqlite3.connect(self.inc.path).execute('SELECT body FROM finals ORDER BY at LIMIT 1').fetchone()[0])
+            return dict(prior, digest=I.digest(prior))
+        with unittest.mock.patch.object(I, 'final_receipt', stale):
+            ans = self.ask(self.good, rnd=3)
+        self.assertEqual(ans['lab']['verdict'], 'BLOCKED', ans)
+        self.assertNotIn('final', ans['lab'])
+        self.assertIn('another plan', ans['lab']['why'])
+
+    def test_s02_an_unresolved_product_incident_withholds_the_final(self):
+        iid = self.ask(self.broken[0])['incidents'][0]['id']
+        ans = self.ask(self.good, rnd=2)                       # the box did not say it repaired anything: no repair was checked
+        self.assertEqual(ans['lab']['verdict'], 'NEEDS_CHANGES', ans)
+        self.assertNotIn('final', ans['lab'])
+        self.assertEqual([i['id'] for i in ans['incidents']], [iid], 'the open incident stays a repair objective')
+        self.assertIn('not verified', ans['lab']['why'])
+
+    def test_s02_a_failed_held_out_variant_is_the_final_verdict(self):
+        ans = self.ask(self.overfit1)                          # passes the public cases, fails the held-out variant
+        self.assertEqual((ans['lab']['verdict'], ans['lab']['final']['verdict'], ans['incidents']), ('NEEDS_CHANGES', 'NEEDS_CHANGES', []), ans)
+        self.assertFalse(shows_seed(ans))
+
+    def test_s02_the_answer_fits_the_relay_note_at_its_largest(self):
+        long = {'id': 'inc-' + 'a' * 16, 'status': 'open', 'title': 'T' * 120, 'paths': ['p/' + 'x' * 120 + '/%d' % n for n in range(10)], 'detail': 'D' * 300}
+        ans = {'lab': {'candidate': 'c' * 40, 'verdict': 'NEEDS_CHANGES', 'receipt': 'e' * 16, 'why': 'W' * 200},
+               'incidents': [dict(long, id='inc-%016x' % n) for n in range(3)], 'other': [{'id': 'inc-%016x' % (9 + n), 'kind': 'infrastructure'} for n in range(5)],
+               'repairs': {'inc-%016x' % n: 'not checked: ' + 'r' * 80 for n in range(10)}, 'protocol': I.PROTOCOL}
+        fit = I.fit_answer(ans)
+        self.assertLessEqual(len('ORCH abcd0123 ' + json.dumps(fit, separators=(',', ':'))), 2000)
+        self.assertEqual((fit['lab'], [i['id'] for i in fit['incidents']]), (ans['lab'], [i['id'] for i in ans['incidents']]), 'the verdict and every objective survive')
+        ok = self.round_trip()
+        self.assertEqual(I.fit_answer(ok), ok, 'a final answer is never trimmed')
+
+    def test_s02_the_configuration_digest_follows_the_actual_lab(self):
+        c = self.ctx()
+        base = I.config_digest(c)
+        changed = {
+            'catalog': dict(c.__dict__, catalog=dict(c.catalog, extra=1)),
+            'graders': dict(c.__dict__, graders=dict(c.graders, extra=1)),
+            'plan': dict(c.__dict__, plan_digest='a' * 64),
+            'held-out suite': dict(c.__dict__, plan=dict(c.plan, holdout_suite={'id': 'other', 'digest': 'sha256:' + '0' * 64})),
+            'image': dict(c.__dict__, plan=dict(c.plan, template=dict(c.plan['template'], image='sha256:' + '1' * 64))),
+            'provider': dict(c.__dict__, svc=type('S', (), {'provider': type('P', (), {'name': 'pool:other'})()})()),
+        }
+        for name, d in changed.items():
+            with self.subTest(name):
+                self.assertNotEqual(I.config_digest(type('C', (), d)()), base)
+        self.assertEqual(I.config_digest(self.ctx()), base, 'the same lab gives the same digest')
+
+    def test_s02_a_malformed_run_or_repository_is_refused(self):
+        for bad in ({'run': '../../etc'}, {'run': 7}, {'repo': 'not a repo'}, {'repo': '../x/y'}):
+            with self.subTest(bad):
+                a = dict({'kind': 'lab', 'run': self.RUN, 'repo': self.REPO, 'base': self.base, 'candidate': self.good, 'round': 1, 'repaired': []}, **bad)
+                self.assertEqual(I.box_round(a, self.ctx()), {'error': 'the lab request names a malformed run or repository'})
+
+    def test_s02_missing_controller_configuration_stays_incomplete(self):
+        cfg = os.path.join(self.root, 'lab.json')
+        Path(cfg).write_text(json.dumps({'ledger': os.path.join(self.root, 'l.sqlite3'), 'plan': 'x'}))
+        with unittest.mock.patch.dict(os.environ, {'PROCURATOR_LAB_CONFIG': cfg}):
+            self.assertEqual(I.broker_lab({'candidate': self.good, 'base': self.base}), {'error': 'the lab configuration is incomplete'})
+        with unittest.mock.patch.dict(os.environ, {'PROCURATOR_LAB_CONFIG': os.path.join(self.root, 'absent.json')}):
+            self.assertEqual(I.broker_lab({'candidate': self.good, 'base': self.base}), {'error': 'no lab is configured on this controller'})
 
 
 class Manifest(unittest.TestCase):
