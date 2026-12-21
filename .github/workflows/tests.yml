@@ -17,6 +17,11 @@ env:
   CORE_SHA: 0cb3c8c68a323bb103713e50277c917ab57747ed
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
+  # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
+  # PDFs with (Core's installers put pdfjs-dist@4 next to playwright-core). The 49 reviewed test files are pinned by hash.
+  PLAYWRIGHT_NODE_VERSION: '1.64.1'
+  PDFJS_VERSION: '4.10.38'
+  COMMONJS_INVENTORY_SHA256: 6873c0cbbdbe4fc405dbafb068617e4321cbbde4265db0b9da8aa907c95f5d32
 jobs:
   standalone:
     name: X without Core
@@ -38,7 +43,7 @@ jobs:
       - name: no Python bytecode in the repository
         run: test -z "$(git ls-files -- '*__pycache__*' '*.py[cod]')"
       - name: the CI helper's own tests
-        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 8 test_suites
+        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 9 test_suites
       - name: the fixture repository's own tests
         run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
       - name: X's suites that need no Core
@@ -159,6 +164,74 @@ jobs:
         if: always()
         with: {name: results-browser, path: '${{ runner.temp }}/ci-results/', if-no-files-found: ignore}
 
+  plugin-cjs:
+    name: CommonJS plugin tests (Playwright 1.64.1 and its Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: x, persist-credentials: false}
+      - name: Core at the pinned commit (public; no secret is used, so fork pull requests run this too)
+        uses: actions/checkout@v4
+        with: {repository: '${{ github.repository_owner }}/procurator-core', ref: '${{ env.CORE_SHA }}', path: core, persist-credentials: false}
+      - name: the tested pair
+        env: {PR_HEAD: '${{ github.event.pull_request.head.sha }}'}
+        run: |
+          x_sha=$(git -C x rev-parse HEAD); core_sha=$(git -C core rev-parse HEAD)
+          test "$core_sha" = "$CORE_SHA"
+          echo "X $x_sha (PR head ${PR_HEAD:-n/a}), Core $core_sha"
+          { echo "### Tested pair"; echo "- X: \`$x_sha\`"; echo "- PR head: \`${PR_HEAD:-n/a}\`"; echo "- Core (pinned): \`$core_sha\`"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: pinned driver, its Chromium and pdf.js (this job only)
+        run: |
+          npm i -g "playwright-core@$PLAYWRIGHT_NODE_VERSION" "playwright@$PLAYWRIGHT_NODE_VERSION" "pdfjs-dist@$PDFJS_VERSION"
+          npx -y "playwright@$PLAYWRIGHT_NODE_VERSION" install --with-deps chromium
+          root="$(npm root -g)"; driver="$root/playwright-core"
+          test "$(node -p "require('$driver/package.json').version")" = "$PLAYWRIGHT_NODE_VERSION"
+          test -f "$root/pdfjs-dist/legacy/build/pdf.mjs"   # the runner looks for pdf.js beside the driver
+          exe="$(node -p "require('$driver').chromium.executablePath()")"
+          test -x "$exe"
+          echo "PROCURATOR_PLAYWRIGHT_PATH=$driver" >> "$GITHUB_ENV"
+          echo "PROCURATOR_TEST_CHROME=$exe" >> "$GITHUB_ENV"
+          { echo "### CommonJS lane"; echo "- playwright-core $PLAYWRIGHT_NODE_VERSION, pdfjs-dist $PDFJS_VERSION"; echo "- $("$exe" --version)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: lay X over Core
+        run: |
+          python3 - <<'PY2'
+          import json, os, shutil
+          m = json.load(open('x/integrations/web/addons/x.json'))
+          for f in m['files'] + ['config/MASTER.example.md']:
+              os.makedirs(os.path.dirname(os.path.join('core', f)), exist_ok=True)
+              shutil.copy2(os.path.join('x', f), os.path.join('core', f))
+          PY2
+      - name: add-on validation and generated policies
+        working-directory: core
+        run: |
+          python3 integrations/web/addons.py accepts integrations/web/addons/x.json
+          python3 integrations/web/addons.py generate
+          for p in web-plugin mail-plugin voice-plugin; do python3 integrations/web/connectors.py policy integrations/$p/connector-policy.json; done
+          python3 integrations/web/addons.py check
+      - name: the 49 reviewed CommonJS test files, no more and no fewer
+        working-directory: core/integrations/web-plugin
+        run: |
+          inv="$GITHUB_WORKSPACE/x/.github/ci/commonjs-files.txt"
+          echo "$COMMONJS_INVENTORY_SHA256  $inv" | sha256sum -c -
+          diff <(ls -1 *.test.cjs | LC_ALL=C sort) "$inv"
+      - name: CommonJS plugin tests (no failure, cancellation, skip or unnamed TODO)
+        working-directory: core/integrations/web-plugin
+        run: |
+          test -d "$PROCURATOR_PLAYWRIGHT_PATH" && test -x "$PROCURATOR_TEST_CHROME"
+          node --test --test-concurrency=2 --test-reporter=tap *.test.cjs | python3 ../../../x/.github/ci/suites.py tap --name web-plugin-cjs --min 49 \
+            --allow-todo 'mobile mode narrows the viewport only, and desktop restores it=Core marks it TODO since 0.30.0 (expectation predates the later snapshot/readiness changes; re-baseline). Allowed by the owner on Dec 21; re-baselining is a tracked follow-up' \
+            --allow-todo 'a dispatched field interaction keeps its receipt when its follow-up snapshot fails=Core marks it TODO since 0.30.0 (expectation predates the later snapshot/readiness changes; re-baseline). Allowed by the owner on Dec 21; re-baselining is a tracked follow-up' \
+            --allow-todo '0.20.7: routine steps use the same-page check, final steps the exact page; find lists matching controls first=Core marks it TODO since 0.30.0 (expectation predates the later snapshot/readiness changes; re-baseline). Allowed by the owner on Dec 21; re-baselining is a tracked follow-up' \
+            --allow-todo 'read-only browser inspection takes one fresh snapshot and dispatches no action=Core marks it TODO since 0.30.0 (expectation predates the later snapshot/readiness changes; re-baseline). Allowed by the owner on Dec 21; re-baselining is a tracked follow-up'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-plugin-cjs, path: '${{ runner.temp }}/ci-results/', if-no-files-found: ignore}
+
   secrets:
     runs-on: ubuntu-24.04
     steps:
@@ -172,7 +245,7 @@ jobs:
     # passing summary with real tests in it, so a skipped job, a missing lane or an empty run cannot look green.
     name: required
     if: always()
-    needs: [standalone, with-core, browser, secrets]
+    needs: [standalone, with-core, browser, secrets, plugin-cjs]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -182,4 +255,4 @@ jobs:
         with: {pattern: 'results-*', path: '${{ runner.temp }}/results', merge-multiple: true}
       - name: every lane ran, with real counts and no unexplained skips
         env: {NEEDS: '${{ toJSON(needs) }}'}
-        run: python3 .github/ci/suites.py aggregate --dir "$RUNNER_TEMP/results" --needs-json "$NEEDS" --expect ci-helper,fixture-repo,x-tests,x-web-standalone,install-x,core-tests,builder,web,web-plugin,browser
+        run: python3 .github/ci/suites.py aggregate --dir "$RUNNER_TEMP/results" --needs-json "$NEEDS" --expect ci-helper,fixture-repo,x-tests,x-web-standalone,install-x,core-tests,builder,web,web-plugin,browser,web-plugin-cjs

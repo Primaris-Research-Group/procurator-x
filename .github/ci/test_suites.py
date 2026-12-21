@@ -123,6 +123,19 @@ class Helper(unittest.TestCase):
         self.assertEqual(self.call('tap', '--name', 'n', stdin=tap.replace('# fail 0', '# fail 1')).returncode, 1)
         self.assertEqual(self.call('tap', '--name', 'n', stdin='ok 1 - started\n').returncode, 1)  # never finished
 
+    def test_a_todo_test_fails_unless_it_is_allowed_by_name(self):
+        tap = ('TAP version 13\nok 1 - adds\nnot ok 2 - mobile mode narrows the viewport # TODO re-baseline\n1..2\n'
+               '# tests 2\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 1\n')
+        r = self.call('tap', '--name', 'n', stdin=tap)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('TODO test(s) not allowed', ' '.join(self.summary('n')['problems']))
+        r = self.call('tap', '--name', 'n', '--allow-todo', 'mobile mode narrows the viewport=known Core TODO', stdin=tap)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.summary('n')['todo'][0]['allowed_because'], 'known Core TODO')
+        self.assertEqual(self.call('tap', '--name', 'n', '--allow-todo', 'some other test=x', stdin=tap).returncode, 1)
+        self.assertEqual(self.call('tap', '--name', 'n', '--allow-todo', 'mobile mode narrows the viewport=x',
+                                   stdin=tap.replace('# todo 1', '# todo 2')).returncode, 1)   # a TODO it could not name
+
     def test_the_aggregate_needs_every_job_and_every_suite(self):
         self.module('test_a', 'import unittest\nclass T(unittest.TestCase):\n    def test_one(self): pass\n')
         self.run_suite()

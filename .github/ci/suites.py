@@ -10,8 +10,9 @@ helper runs each suite in-process and writes one JSON summary per suite; the `re
       fewer than N tests, or a skip that is not allowed by name with a reason (--no-skips allows none).
   suites.py manifest --manifest x.json --dir integrations/web [BASE_MODULE ...]
       Print BASE_MODULE plus every integrations/web/test_*.py the add-on manifest ships. Fails if one is missing.
-  suites.py tap --name NAME [--min N] [--allow-skip 'test name=reason' ...] < node-tap-output
-      Read `node --test --test-reporter=tap` output, echo it, and summarise it the same way.
+  suites.py tap --name NAME [--min N] [--allow-skip 'test name=reason' ...] [--allow-todo 'test name=reason' ...]
+      Read `node --test --test-reporter=tap` output, echo it, and summarise it the same way. A TODO test counts like a
+      skip: it fails the suite unless it is allowed by name with a reason.
   suites.py aggregate --dir RESULTS --needs-json JSON --expect a,b,c
       Fail unless every job succeeded and every expected suite left a passing summary with tests in it.
 
@@ -55,9 +56,12 @@ def finish(summary, problems):
     summary['ok'] = not problems
     out = results_dir() / ('%s.json' % summary['name'])
     out.write_text(json.dumps(summary, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-    line = '%s: %d tests, %d failures, %d errors, %d skipped (%d allowed)%s' % (
+    todo = summary.get('todo') or []
+    line = '%s: %d tests, %d failures, %d errors, %d skipped (%d allowed)%s%s' % (
         summary['name'], summary['tests'], summary['failures'], summary['errors'], len(summary['skipped']),
-        sum(1 for s in summary['skipped'] if s['allowed']), '' if not problems else ' -- FAIL: ' + '; '.join(problems))
+        sum(1 for s in summary['skipped'] if s['allowed']),
+        ', %d TODO (%d allowed)' % (len(todo), sum(1 for s in todo if s['allowed'])) if todo else '',
+        '' if not problems else ' -- FAIL: ' + '; '.join(problems))
     print(line, file=sys.stderr)
     step = os.environ.get('GITHUB_STEP_SUMMARY')
     if step:
@@ -65,6 +69,8 @@ def finish(summary, problems):
             fh.write('- %s %s\n' % ('✅' if not problems else '❌', line))
             for s in summary['skipped']:
                 fh.write('  - skipped `%s`: %s%s\n' % (s['id'], s['reason'], '' if s['allowed'] else ' (NOT ALLOWED)'))
+            for s in summary.get('todo') or []:
+                fh.write('  - TODO `%s`: %s%s\n' % (s['id'], s['reason'], '' if s['allowed'] else ' (NOT ALLOWED)'))
     return 0 if not problems else 1
 
 
@@ -130,11 +136,13 @@ def cmd_manifest(a):
 
 TAP_COUNT = re.compile(r'^# (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)\s*$')
 TAP_SKIP = re.compile(r'^\s*ok \d+ - (.*?) # SKIP\b(.*)$')
+TAP_TODO = re.compile(r'^\s*(?:not )?ok \d+ - (.*?) # TODO\b(.*)$')
 
 
 def cmd_tap(a):
-    counts, skipped = {}, []
+    counts, skipped, todo = {}, [], []
     allow = parse_allow(a.allow_skip)
+    allow_todo = parse_allow(a.allow_todo)
     for line in sys.stdin:
         sys.stdout.write(line)
         m = TAP_COUNT.match(line)
@@ -145,9 +153,14 @@ def cmd_tap(a):
             name, why = s.group(1).strip(), s.group(2).strip()
             ok = allowed(name, allow)
             skipped.append({'id': name, 'reason': why or 'no reason given', 'allowed': ok is not None, 'allowed_because': ok})
+        t = TAP_TODO.match(line)
+        if t:
+            name, why = t.group(1).strip(), t.group(2).strip()
+            ok = allowed(name, allow_todo)
+            todo.append({'id': name, 'reason': why or 'no reason given', 'allowed': ok is not None, 'allowed_because': ok})
     summary = {'name': a.name, 'kind': 'node-tap', 'tests': counts.get('tests', 0),
                'failures': counts.get('fail', 0) + counts.get('cancelled', 0), 'errors': 0, 'skipped': skipped,
-               'todo': counts.get('todo', 0)}
+               'todo': todo}
     problems = []
     if 'tests' not in counts:
         problems.append('no TAP summary: the test run did not finish')
@@ -160,6 +173,11 @@ def cmd_tap(a):
     bad = [s['id'] for s in skipped if not s['allowed']]
     if bad:
         problems.append('%d skip(s) not allowed: %s' % (len(bad), ', '.join(bad[:5])))
+    if counts.get('todo', 0) != len(todo):
+        problems.append('TAP reports %d TODO test(s) but %d were named' % (counts.get('todo', 0), len(todo)))
+    bad = [s['id'] for s in todo if not s['allowed']]
+    if bad:
+        problems.append('%d TODO test(s) not allowed: %s' % (len(bad), ', '.join(bad[:5])))
     return finish(summary, problems)
 
 
@@ -222,6 +240,7 @@ def main(argv=None):
     t.add_argument('--name', required=True)
     t.add_argument('--min', type=int, default=1)
     t.add_argument('--allow-skip', action='append', default=[])
+    t.add_argument('--allow-todo', action='append', default=[])
     g = sub.add_parser('aggregate')
     g.add_argument('--dir', required=True)
     g.add_argument('--needs-json', default='{}')
