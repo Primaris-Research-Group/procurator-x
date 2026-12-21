@@ -23,6 +23,23 @@ SCRIPTS = {
 }
 OPS = ('add', 'set_qty', 'remove', 'view', 'restart')
 FIELDS = {'op', 'sku', 'qty', 'lose_response', 'restart_before_retry'}
+# What the cart lab image can do, and which step needs which (packet 08: a designed scenario may use only these).
+CAPABILITIES = {'cart-api': 'add, set quantity, remove and view through the cart API',
+                'lossy-network': 'lose a response after the server committed (lose_response)',
+                'app-restart': 'restart the app between requests, keeping the store (restart, restart_before_retry)',
+                'synthetic-clock': 'a clock that moves only with requests'}
+
+
+def needs(script):
+    """The capabilities a script uses."""
+    out = {'cart-api', 'synthetic-clock'}
+    for s in script.get('steps') or []:
+        if isinstance(s, dict):
+            if s.get('lose_response'):
+                out.add('lossy-network')
+            if s.get('op') == 'restart' or s.get('restart_before_retry'):
+                out.add('app-restart')
+    return out
 
 
 def canon(v):

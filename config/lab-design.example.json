@@ -1,0 +1,15 @@
+{
+  "provider": "off",
+  "store": "/var/lib/procurator-web/projects.sqlite3",
+  "project": "cart",
+  "sessions": "/var/lib/procurator-web/lab-design/sessions",
+  "suites": "/var/lib/procurator-web/lab-design/suites",
+  "catalog": "/opt/procurator/integrations/web/lab_cart/catalog.json",
+  "graders": "/opt/procurator/integrations/web/lab_cart/graders.json",
+  "key_file": "/etc/procurator/gemini.key",
+  "model": "gemini-4-carbon",
+  "max_input_tokens": 16000,
+  "max_output_tokens": 4096,
+  "usd_per_mtok_in": 0,
+  "usd_per_mtok_out": 0
+}

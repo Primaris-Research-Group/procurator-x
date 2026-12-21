@@ -11,7 +11,7 @@
  ],
  "executables": {
   "cart-client.v1": {
-   "digest": "sha256:5e08bada5356ddab5a11a67b2eed86be0b644a83fb66b1a778d15cd300a5de1b"
+   "digest": "sha256:4119dc4d3474f3ae4d6d3836ef44c3a83a0ec26d8e5d88a31e75da648b118846"
   }
  },
  "graders": {
@@ -134,6 +134,12 @@
  },
  "templates": {
   "cart-lab-v1": {
+   "capabilities": [
+    "app-restart",
+    "cart-api",
+    "lossy-network",
+    "synthetic-clock"
+   ],
    "image": "sha256:4a05864448269858bb318f407c20f8a2d060c0cdf3cfce691c5edbed26d74c80",
    "providers": [
     "disposable-linux"

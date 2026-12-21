@@ -9,7 +9,8 @@
     "actions": {
       "build_actions_wait": "build_actions:broker_action",
       "build_action_done": "build_actions:broker_action",
-      "master_orchestrate": "master_orchestrator:broker_action"
+      "master_orchestrate": "master_orchestrator:broker_action",
+      "lab_design": "lab_design:broker_action"
     }
   },
   "dashboard": {
@@ -84,6 +85,9 @@
     "integrations/web/lab_fixtures/cart/fixed.py",
     "integrations/web/lab_fixtures/cart/flaky.py",
     "integrations/web/lab_fixtures/cart/orphans.py",
+    "integrations/web/lab_cart/calibration.json",
+    "integrations/web/lab_design.py",
+    "integrations/web/test_lab_design.py",
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",

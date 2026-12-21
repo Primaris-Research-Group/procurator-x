@@ -1,0 +1,7 @@
+{
+ "note": "The owner's calibration set for the cart lab (packet 08): for each approved grader, a known-good and a known-bad version of the cart app from lab_fixtures/cart. A designed scenario is promoted only if, graded by that grader, it passes on the good version and fails on the bad one. The designer never chooses or sees this file.",
+ "graders": {
+  "persisted-once.v1": {"good": "fixed.py", "bad": "faulty.py"},
+  "cart-empty.v1": {"good": "fixed.py", "bad": "orphans.py"}
+ }
+}

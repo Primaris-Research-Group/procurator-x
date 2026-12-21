@@ -42,7 +42,8 @@ def build():
                 'guest files. The image is not built yet: its digest is a placeholder. Held-out suites are added on the controller '
                 'from its private directory, never here.',
         'templates': {'cart-lab-v1': {'image': 'sha256:' + hashlib.sha256(b'cart-lab-v1 image: not built yet').hexdigest(),
-                                      'providers': ['disposable-linux'], 'scenarios': sorted(scenarios.SCRIPTS)}},
+                                      'providers': ['disposable-linux'], 'scenarios': sorted(scenarios.SCRIPTS),
+                                      'capabilities': sorted(scenarios.CAPABILITIES)}},
         'providers': {'disposable-linux': {'egress': ['none', 'fixture-only'], 'max_concurrent_labs': 4, 'max_allocation_minutes': 60}},
         'designers': ['owner', 'gemini-4-carbon'],
         'scenarios': {sid: {'version': sc['version'], 'digest': scenarios.script_digest(sc), 'graders': [PUBLIC[sid][0]], 'seeds': [1, 9999],
