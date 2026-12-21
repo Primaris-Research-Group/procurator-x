@@ -1,46 +1,142 @@
 name: tests
 on: [push, pull_request]
-# PROCURATOR-X is an add-on: most of its tests need PROCURATOR core next to it. Core is a private repository, so the job
-# reads it with CORE_READ_TOKEN (a fine-grained token that can only read procurator-core). Without that secret, only the
-# tests that stand alone run, and the job says so.
+# Every job reads only. Nothing here pushes, comments, publishes or merges.
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: a failed command, even inside a pipe, fails its step
+env:
+  PROCURATOR_NO_KEYS: '1'
+  # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
+  # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
+  # the required check: missing Core never reads as a pass.
+  # 0cb3c8c6 is Core release/0.58.5 (22bd0f0) plus the two Core commits X 0.2.0 needs (master_orchestrate is
+  # owner-only; Core's tests know X 0.2.0's range and plugin files), branch compat/x-0.2.0-on-0.58.5. No released
+  # Core passes the overlay without them: main (0.58.3), release/0.58.4 and release/0.58.5 each fail three checks.
+  CORE_SHA: 0cb3c8c68a323bb103713e50277c917ab57747ed
+  # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
+  PLAYWRIGHT_VERSION: '1.63.0'
 jobs:
   standalone:
+    name: X without Core
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: installer script syntax
-        run: |
-          bash -n install-x.sh && bash -n x-terminal.sh
-          bash -n integrations/builder/dist/install-procurator-builder-wsl.sh && bash -n integrations/builder/dist/install-procurator-builder-server.sh
-          python3 integrations/builder/bundle.py && git diff --exit-code -I 'Generated [0-9]{4}-[0-9]{2}-[0-9]{2} with worker' integrations/builder/dist/   # built installers match their sources
-      - name: the fixture repository's own tests
-        run: cd fixtures/x-fixture-repo && python3 -m unittest discover -s tests -v
-  with-core:
-    runs-on: ubuntu-24.04
-    env:
-      HAS_CORE: ${{ secrets.CORE_READ_TOKEN != '' }}
-    steps:
-      - name: core access
-        if: env.HAS_CORE != 'true'
-        run: echo "CORE_READ_TOKEN is not set; the tests against PROCURATOR core are skipped."
-      - uses: actions/checkout@v4
-        if: env.HAS_CORE == 'true'
-        with: {path: x}
-      - uses: actions/checkout@v4
-        if: env.HAS_CORE == 'true'
-        with: {repository: '${{ github.repository_owner }}/procurator-core', token: '${{ secrets.CORE_READ_TOKEN }}', path: core}
+        with: {persist-credentials: false}
       - uses: actions/setup-python@v5
-        if: env.HAS_CORE == 'true'
+        with: {python-version: '3.12'}
+      - name: installer script syntax and source parity
+        run: |
+          bash -n install-x.sh
+          bash -n x-terminal.sh
+          bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
+          bash -n integrations/builder/dist/install-procurator-builder-server.sh
+          python3 integrations/builder/bundle.py
+          git diff --exit-code -I 'Generated [0-9]{4}-[0-9]{2}-[0-9]{2} with worker' integrations/builder/dist/   # built installers match their sources
+          git checkout -- integrations/builder/dist/   # only the date line differed; put the committed files back
+      - name: no Python bytecode in the repository
+        run: test -z "$(git ls-files -- '*__pycache__*' '*.py[cod]')"
+      - name: the CI helper's own tests
+        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 8 test_suites
+      - name: the fixture repository's own tests
+        run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
+      - name: X's suites that need no Core
+        run: |
+          python3 .github/ci/suites.py run --name x-tests --dir tests --min 30 test_scorecard test_lab_example
+          python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
+            test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
+            test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator
+      - name: running the tests left no tracked or stray files
+        run: git status --porcelain && test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-standalone, path: '${{ runner.temp }}/ci-results/', if-no-files-found: ignore}
+
+  with-core:
+    name: X laid over pinned Core
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: x, persist-credentials: false}
+      - name: Core at the pinned commit (public; no secret is used, so fork pull requests run this too)
+        uses: actions/checkout@v4
+        with: {repository: '${{ github.repository_owner }}/procurator-core', ref: '${{ env.CORE_SHA }}', path: core, persist-credentials: false}
+      - name: the tested pair
+        env: {PR_HEAD: '${{ github.event.pull_request.head.sha }}'}
+        run: |
+          x_sha=$(git -C x rev-parse HEAD); core_sha=$(git -C core rev-parse HEAD)
+          test "$core_sha" = "$CORE_SHA"
+          echo "X $x_sha (PR head ${PR_HEAD:-n/a}), Core $core_sha"
+          { echo "### Tested pair"; echo "- X: \`$x_sha\`"; echo "- PR head: \`${PR_HEAD:-n/a}\`"; echo "- Core (pinned): \`$core_sha\`"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
-        if: env.HAS_CORE == 'true'
         with: {node-version: '22'}
-      - name: install-x.sh against core (install, undo, remove, refusal)
-        if: env.HAS_CORE == 'true'
-        run: cd x && PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 -m unittest discover -s tests -v
-      - name: core with X laid over it
-        if: env.HAS_CORE == 'true'
-        env: {PROCURATOR_NO_KEYS: '1'}
+      - name: install-x.sh against a clean Core (install, undo, remove, refusal)
+        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 2 test_install_x
+      - name: lay X over Core
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil
+          m = json.load(open('x/integrations/web/addons/x.json'))
+          # Every file the add-on ships, plus X's MASTER.md example, which a Core plugin test parses when it is present.
+          for f in m['files'] + ['config/MASTER.example.md']:
+              os.makedirs(os.path.dirname(os.path.join('core', f)), exist_ok=True)
+              shutil.copy2(os.path.join('x', f), os.path.join('core', f))
+          PY
+      - name: add-on validation and generated policies
+        working-directory: core
+        run: |
+          python3 integrations/web/addons.py accepts integrations/web/addons/x.json
+          python3 integrations/web/addons.py generate
+          for p in web-plugin mail-plugin voice-plugin; do python3 integrations/web/connectors.py policy integrations/$p/connector-policy.json; done   # one policy, three copies (core's test checks all three)
+          python3 integrations/web/addons.py check
+      - name: Core's repo-level tests
+        working-directory: core
+        run: python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --min 20
+      - name: builder (talks to Core's build relay)
+        working-directory: core
+        run: python3 ../x/.github/ci/suites.py run --name builder --dir integrations/builder --discover . --min 55
+      - name: web suites (Core's, plus every test module X's manifest ships)
+        working-directory: core
+        run: |
+          mods=$(python3 ../x/.github/ci/suites.py manifest --manifest integrations/web/addons/x.json --dir integrations/web \
+            test_agents test_addons test_dashboard test_connectors test_dashboard_builds test_master_orchestrator)
+          echo "selected: $mods"
+          python3 ../x/.github/ci/suites.py run --name web --dir integrations/web --min 300 \
+            --allow-skip 'test_dashboard.Tests.test_packet_upload_validate_save_control_and_answer=the legal-matter example packet exists only on the owner Mac' \
+            --allow-skip 'test_browser_journey.Journeys.*=runs in the browser lane, which allows no skips' \
+            --allow-skip 'test_dashboard_projects.Browser.*=runs in the browser lane, which allows no skips' \
+            $mods
+      - name: plugin tests (card length, packaging, versions)
+        working-directory: core/integrations/web-plugin
+        run: node --test --test-reporter=tap *.test.mjs | python3 ../../../x/.github/ci/suites.py tap --name web-plugin --min 590
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-with-core, path: '${{ runner.temp }}/ci-results/', if-no-files-found: ignore}
+
+  browser:
+    name: browser lane (pinned Chromium, real sockets)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: x, persist-credentials: false}
+      - name: Core at the pinned commit (public; no secret is used, so fork pull requests run this too)
+        uses: actions/checkout@v4
+        with: {repository: '${{ github.repository_owner }}/procurator-core', ref: '${{ env.CORE_SHA }}', path: core, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: pinned browser and driver
+        run: |
+          python3 -m pip install "playwright==$PLAYWRIGHT_VERSION"
+          python3 -m playwright install --with-deps chromium
+          exe=$(python3 -c "from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()")
+          # The tests look for google-chrome first; put the pinned build there so the runner's own Chrome is never used.
+          mkdir -p "$RUNNER_TEMP/pinned-browser" && ln -sf "$exe" "$RUNNER_TEMP/pinned-browser/google-chrome"
+          echo "$RUNNER_TEMP/pinned-browser" >> "$GITHUB_PATH"
+          { echo "### Browser lane"; echo "- Playwright $PLAYWRIGHT_VERSION"; echo "- $("$exe" --version)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: lay X over Core
         run: |
           python3 - <<'PY'
           import json, os, shutil
@@ -49,19 +145,36 @@ jobs:
               os.makedirs(os.path.dirname(os.path.join('core', f)), exist_ok=True)
               shutil.copy2(os.path.join('x', f), os.path.join('core', f))
           PY
-          cd core
-          python3 integrations/web/addons.py accepts integrations/web/addons/x.json
-          python3 integrations/web/addons.py generate
-          for p in web-plugin mail-plugin voice-plugin; do python3 integrations/web/connectors.py policy integrations/$p/connector-policy.json; done   # one policy, three copies (core's test checks all three)
-          python3 integrations/web/addons.py check
-          (cd tests && python3 -m unittest -q)   # core's repo-level tests, e.g. every tool a plugin registers is declared in a manifest
-          (cd integrations/builder && python3 -m unittest -q)   # the builder talks to core's build relay
-          cd integrations/web && python3 -m unittest -q test_dashboard_builds test_master_orchestrator test_agents test_addons test_dashboard test_connectors
-          cd ../web-plugin && node --test *.test.mjs   # every core plugin test with X laid over (card length, packaging, versions)
+      - name: browser journeys and the project review page in a real browser
+        working-directory: core
+        run: |
+          test "$(command -v google-chrome)" = "$RUNNER_TEMP/pinned-browser/google-chrome"
+          python3 ../x/.github/ci/suites.py run --name browser --dir integrations/web --no-skips --min 25 test_browser_journey test_dashboard_projects
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: results-browser, path: '${{ runner.temp }}/ci-results/', if-no-files-found: ignore}
+
   secrets:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
+        with: {fetch-depth: 0, persist-credentials: false}
       - name: gitleaks (whole history)
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner
+
+  required:
+    # The one check branch protection should require. It fails unless every job succeeded and every suite below left a
+    # passing summary with real tests in it, so a skipped job, a missing lane or an empty run cannot look green.
+    name: required
+    if: always()
+    needs: [standalone, with-core, browser, secrets]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # a lane that never ran leaves nothing to download; the next step names it
+        with: {pattern: 'results-*', path: '${{ runner.temp }}/results', merge-multiple: true}
+      - name: every lane ran, with real counts and no unexplained skips
+        env: {NEEDS: '${{ toJSON(needs) }}'}
+        run: python3 .github/ci/suites.py aggregate --dir "$RUNNER_TEMP/results" --needs-json "$NEEDS" --expect ci-helper,fixture-repo,x-tests,x-web-standalone,install-x,core-tests,builder,web,web-plugin,browser

@@ -1,0 +1,3 @@
+# Python bytecode never belongs in the repository (S00). Running the tests must leave no tracked cache churn.
+__pycache__/
+*.py[cod]
