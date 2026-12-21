@@ -1,6 +1,6 @@
 """End-to-end tests: droplet relay + builder worker (Mac or WSL) with a fake gh and fake coding agents and a local git remote.
 Run: python3 -m unittest -q  (from integrations/builder). No network, no real Claude/Codex/GitHub."""
-import json, os, subprocess, sys, tempfile, textwrap, threading, time, unittest
+import json, os, re, subprocess, sys, tempfile, textwrap, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELAY = os.path.join(HERE, 'build-relay.py')
@@ -65,11 +65,19 @@ def read_user():
     if not line: sys.exit(0)
     return json.loads(line)['message']['content'][0]['text']
 def result(text, cost=0.42): emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text, 'total_cost_usd': cost, 'num_turns': 1})
+PROMPT = ' '.join(sys.argv)
+def checks_dir():                                  # S08: the folder the worker's prompt names for this build's checks
+    import re
+    m = re.search(r'(\.procurator/checks/[a-f0-9]{16})/<NN>', PROMPT)
+    d = m.group(1) if m else '.procurator/checks'
+    os.makedirs(d, exist_ok=True)
+    return d
 def write_check():                                 # 1.5.0: the acceptance check for "src/hello.txt exists"
-    os.makedirs('.procurator/checks', exist_ok=True); open('.procurator/checks/01-hello.sh', 'w').write('#!/bin/sh\ntest -f src/hello.txt || { echo missing; exit 1; }\n')
+    open(checks_dir() + '/01-hello.sh', 'w').write('#!/bin/sh\ntest -f src/hello.txt || { echo missing; exit 1; }\n')
 argv_log = ['agent'] + sys.argv[1:4]
 if stream:
     prompt = read_user()
+    PROMPT = prompt
     argv_log = ['agent', '-p', prompt, 'stream']
 if '-m' in sys.argv: argv_log.append('model=' + sys.argv[sys.argv.index('-m') + 1])
 if '--model' in sys.argv: argv_log.append('model=' + sys.argv[sys.argv.index('--model') + 1])
@@ -90,10 +98,10 @@ if mode == 'ask' and stream:
     read_user()                                    # EOF: PROCURATOR closed stdin
 if mode == 'verify' and stream:
     # round 1: the file but a failing check; PROCURATOR's VERIFICATION message makes round 2 fix it
-    os.makedirs('src', exist_ok=True); os.makedirs('.procurator/checks', exist_ok=True)
+    os.makedirs('src', exist_ok=True); d = checks_dir()
     open('src/hello.txt', 'w').write('hello\n')
-    open('.procurator/checks/01-hello-exists.sh', 'w').write('#!/bin/sh\ntest -f src/hello.txt || { echo missing; exit 1; }\n')
-    open('.procurator/checks/02-says-hola.sh', 'w').write('#!/bin/sh\ngrep -q hola src/hello.txt || { echo "no hola yet"; exit 1; }\n')
+    open(d + '/01-hello-exists.sh', 'w').write('#!/bin/sh\ntest -f src/hello.txt || { echo missing; exit 1; }\n')
+    open(d + '/02-says-hola.sh', 'w').write('#!/bin/sh\ngrep -q hola src/hello.txt || { echo "no hola yet"; exit 1; }\n')
     result('Added src/hello.txt with checks.')
     fb = read_user()
     open(os.environ['FAKE_LOG'], 'a').write(json.dumps(['feedback', fb[:60]]) + '\n')
@@ -114,6 +122,9 @@ if mode == 'json-codex':
     emit({'type': 'item.completed', 'item': {'type': 'file_change', 'changes': [{'path': 'src/hello.txt'}]}})
 if mode == 'ok':
     os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n'); write_check()
+if mode == 'newgoal':                              # S08: a different goal; its own check 01 fails until the goal holds
+    os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n')
+    open(checks_dir() + '/01-z-says-bonjour.sh', 'w').write('#!/bin/sh\ngrep -q bonjour src/hello.txt || { echo "no bonjour"; exit 1; }\n')
 if mode == 'secret':
     open('src/config.js', 'w').write('const k = "sk-ant-' + 'A' * 40 + '";\n')
 if mode == 'outside':
@@ -233,7 +244,7 @@ class BuilderTest(unittest.TestCase):
         r = self.report(i)
         self.assertEqual(r['status'], 'done', r)
         self.assertEqual(r['pr_url'], 'https://github.com/example-user/demo/pull/7')
-        self.assertEqual(r['tests']['status'], 'passed'); self.assertEqual(r['files'], ['.procurator/checks/01-hello.sh', 'src/hello.txt'])
+        self.assertEqual(r['tests']['status'], 'passed'); self.assertEqual(r['files'], ['.procurator/checks/%s/01-hello.sh' % i, 'src/hello.txt'])
         self.assertEqual(r['cost_usd'], 0.42); self.assertIn('Added src/hello.txt', r['summary'])
         self.assertEqual([e['status'] for e in r['events']], ['claimed', 'preparing', 'testing', 'running', 'testing', 'running', 'pushing', 'done'],
                          '1.6.0: the baseline runs before the agent; the gates run inside the agent round')
@@ -322,7 +333,10 @@ class BuilderTest(unittest.TestCase):
         self.assertIn('| 2 | it says hola | ✅ passed |', body); self.assertIn('**approve** by Claude Code (sonnet). Looks fine.', body)
         shown = subprocess.run(['git', 'show', 'procurator/%s:src/hello.txt' % i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
         self.assertEqual(shown, 'hola\n# reviewed\n')
-        self.assertIn('.procurator/checks/02-says-hola.sh', subprocess.run(['git', 'ls-tree', '-r', '--name-only', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout)
+        self.assertIn('.procurator/checks/%s/02-says-hola.sh' % i, subprocess.run(['git', 'ls-tree', '-r', '--name-only', 'procurator/' + i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout)
+        # S08: the pull request names which script answered which item, by its digest (Core's relay keeps only the outcome)
+        self.assertRegex(body, r'Acceptance scripts \(this build only, `\.procurator/checks/%s/`, worker %s\): #1 `01-hello-exists\.sh` sha256 [0-9a-f]{12}; '
+                               r'#2 `02-says-hola\.sh` sha256 [0-9a-f]{12}\.' % (i, re.escape(load_worker().VERSION)))
 
     def test_review_off_and_rounds_exhausted_leave_open_items_in_the_pr(self):
         cfg = dict(self.cfg, verify_rounds=0); json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
@@ -338,6 +352,39 @@ class BuilderTest(unittest.TestCase):
         body = open(self.t('builds', i, 'pr-body.md')).read()
         self.assertIn('**Not verified — read before merging.**', body); self.assertIn('- Acceptance checks not passed: #2 failed.', body)
         self.assertIn('| 2 | it says hola | ❌ failed |', body); self.assertIn('Review was off', body)
+
+    def seed_old_check(self):
+        """A check left on the default branch by an earlier build, for another goal, that always passes (the S08 probe)."""
+        work = self.t('seedwork')
+        subprocess.run(['git', 'clone', '-q', self.t('remote.git'), work], check=True, capture_output=True, env=self.env)
+        os.makedirs(os.path.join(work, '.procurator', 'checks', 'b' * 16))
+        old = '#!/bin/sh\necho "old goal holds"; exit 0\n'
+        for rel in ('.procurator/checks/01-a-old-goal.sh', '.procurator/checks/%s/01-a-old-goal.sh' % ('b' * 16)):
+            with open(os.path.join(work, rel), 'w') as f:
+                f.write(old)
+        for c in (['add', '-A'], ['commit', '-qm', 'an earlier build'], ['push', '-q', 'origin', 'main']):
+            subprocess.run(['git'] + c, cwd=work, check=True, capture_output=True, env=self.env)
+        return old
+
+    def test_s08_an_older_check_with_the_same_number_cannot_pass_a_new_build(self):
+        """S08: a prior 01-a that passes and this build's failing 01-z for a different goal: the old script never answers item 1,
+        and the earlier build's scripts are left exactly as they were."""
+        old = self.seed_old_check()
+        cfg = dict(self.cfg, verify_rounds=0); json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+        i = self.queue(acceptance=['src/hello.txt says bonjour'], review='off')
+        out = self.worker('once', mode='newgoal', timeout=150)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        r = self.report(i)
+        v = r['verification']
+        self.assertEqual(r['status'], 'done', r)
+        self.assertEqual([c['status'] for c in v['checks']], ['failed'], v['checks'])
+        self.assertIn('no bonjour', v['checks'][0]['output'])
+        body = open(self.t('builds', i, 'pr-body.md')).read()
+        self.assertIn('#1 `01-z-says-bonjour.sh`', body); self.assertNotIn('01-a-old-goal', body)
+        self.assertFalse(v['passed']); self.assertIn('Acceptance checks not passed: #1 failed.', v['gaps'])
+        for rel in ('.procurator/checks/01-a-old-goal.sh', '.procurator/checks/%s/01-a-old-goal.sh' % ('b' * 16)):
+            shown = subprocess.run(['git', 'show', 'procurator/%s:%s' % (i, rel)], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
+            self.assertEqual(shown, old, 'an earlier build\'s script is untouched: ' + rel)
 
     def test_screenshots_from_the_repo_preview_land_in_the_pr(self):
         fake_chrome = self.t('bin', 'chrome')
@@ -678,6 +725,114 @@ exit 1
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CheckSelectionTests(unittest.TestCase):
+    """S08 (worker 1.8.1): a build's acceptance checks are the scripts in its own folder, .procurator/checks/<build id>/."""
+    BUILD = 'a1b2c3d4e5f60718'
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.W, self.root = load_worker(), td.name
+        self.repo = os.path.join(td.name, 'repo')
+        os.makedirs(self.repo)
+        self.cur = '.procurator/checks/%s/' % self.BUILD
+
+    def jt(self):
+        class JT:
+            pass
+        jt = JT()
+        jt.repo_dir, jt.job_dir, jt.test_env = self.repo, self.root, dict(os.environ)
+
+        def run_cmd(argv, cwd, timeout, logpath=None, env=None):
+            r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+            return r.returncode, r.stdout + r.stderr
+        jt.run_cmd = run_cmd
+        return jt
+
+    def write(self, rel, body):
+        p = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as f:
+            f.write(body)
+        os.chmod(p, 0o755)
+        return p
+
+    def run_items(self, n=1):
+        return self.W.run_checks(self.jt(), {'id': self.BUILD, 'acceptance': ['item %d' % k for k in range(1, n + 1)], 'check_timeout_s': 60})
+
+    def test_s08_an_older_script_with_the_same_number_cannot_satisfy_a_new_item(self):
+        self.write('.procurator/checks/01-a-old-goal.sh', 'echo old; exit 0\n')                      # a 1.8.0 build's, flat
+        self.write('.procurator/checks/%s/01-a-old-goal.sh' % ('f' * 16), 'echo old; exit 0\n')      # another build's folder
+        self.write(self.cur + '01-z-new-goal.sh', 'echo "new goal not met"; exit 1\n')
+        [c] = self.run_items()
+        self.assertEqual((c['status'], c['script']), ('failed', self.cur + '01-z-new-goal.sh'))
+        self.assertIn('new goal not met', c['output'])
+        self.write(self.cur + '01-z-new-goal.sh', 'echo "new goal met"; exit 0\n')                   # control
+        self.assertEqual(self.run_items()[0]['status'], 'passed')
+
+    def test_s08_missing_or_duplicate_current_scripts_are_explicit_gaps(self):
+        self.write('.procurator/checks/01-old.sh', 'exit 0\n')
+        [c] = self.run_items()
+        self.assertEqual(c['status'], 'missing')
+        self.assertIn(self.cur, c['output'], 'the gap says where the script was expected')
+        self.write(self.cur + '01-a.sh', 'exit 0\n')
+        self.write(self.cur + '01-b.py', 'raise SystemExit(0)\n')
+        [c] = self.run_items()
+        self.assertEqual(c['status'], 'duplicate')
+        self.assertEqual(c['scripts'], [self.cur + '01-a.sh', self.cur + '01-b.py'])
+        self.assertIn('01-a.sh', c['output']); self.assertIn('01-b.py', c['output'])
+        job = {'acceptance': ['item 1'], 'checks': True, 'review': 'off'}
+        ok, gaps = self.W.verdict(job, {'checks': [c], 'review': None}, {'status': 'passed', 'state': 'passed'})
+        self.assertFalse(ok); self.assertIn('Acceptance checks not passed: #1 duplicate.', gaps)
+        os.remove(os.path.join(self.repo, self.cur, '01-b.py'))
+        self.write(self.cur + '02-node.mjs', 'process.exit(0)\n')
+        got = self.run_items(2)
+        self.assertEqual([(c['status'], c['script']) for c in got], [('passed', self.cur + '01-a.sh'), ('passed', self.cur + '02-node.mjs')])
+        for c in got:
+            with open(os.path.join(self.repo, c['script']), 'rb') as f:
+                self.assertEqual(c['sha256'], __import__('hashlib').sha256(f.read()).hexdigest(), 'the mapping names the exact bytes run')
+
+    def test_s08_python_shell_node_the_test_gate_a_retry_and_history_left_alone(self):
+        marker = os.path.join(self.root, 'old-ran')
+        old = self.write('.procurator/checks/01-old.sh', 'touch %s; exit 1\n' % marker)
+        before = open(old, 'rb').read()
+        self.write(self.cur + '01-py.py', 'import sys; print("python ok"); sys.exit(0)\n')
+        self.write(self.cur + '02-sh.sh', 'echo "shell not yet"; exit 1\n')
+        self.write(self.cur + '03-node.mjs', 'console.log("node ok"); process.exit(0)\n')
+        self.write(self.cur + '04-suite.sh', '# %s\nexit 0\n' % self.W.TEST_GATE)
+        got = self.run_items(4)
+        self.assertEqual([c['status'] for c in got], ['passed', 'failed', 'passed', 'test_gate'])
+        self.W.resolve_test_gate(got, {'state': 'passed'})
+        self.assertEqual(got[3]['status'], 'passed')
+        self.write(self.cur + '02-sh.sh', 'echo "shell ok"; exit 0\n')                              # the agent's fix round
+        again = self.run_items(4)
+        self.W.resolve_test_gate(again, {'state': 'passed'})
+        self.assertEqual([c['status'] for c in again], ['passed'] * 4, 'a retry runs the same build\'s scripts again')
+        self.assertFalse(os.path.exists(marker), 'an earlier build\'s script is never run')
+        self.assertEqual(open(old, 'rb').read(), before, 'and never changed')
+
+    def test_s08_a_linked_script_or_folder_is_not_this_builds_script(self):
+        outside = self.write('elsewhere/01-pass.sh', 'exit 0\n')
+        os.makedirs(os.path.join(self.repo, self.cur))
+        os.symlink(outside, os.path.join(self.repo, self.cur, '01-link.sh'))
+        self.assertEqual(self.run_items()[0]['status'], 'missing', 'a link into another file is not a script of this build')
+        os.remove(os.path.join(self.repo, self.cur, '01-link.sh')); os.rmdir(os.path.join(self.repo, self.cur))
+        os.symlink(os.path.dirname(outside), os.path.join(self.repo, self.cur.rstrip('/')))
+        self.assertEqual(self.run_items()[0]['status'], 'missing', 'nor is a linked folder')
+
+    def test_s08_the_prompt_and_the_check_environment_name_the_build_folder(self):
+        job = {'label': 'Mac', 'id': self.BUILD, 'repo': 'example-user/demo', 'base': 'main', 'title': 'T', 'goal': 'A long enough goal.',
+               'acceptance': ['item 1'], 'checks': True, 'paths': [], 'agent': 'claude', 'test': '', 'preview': None}
+        try:
+            text_ = self.W.prompt_for(job, 'procurator/' + self.BUILD)
+        except KeyError as e:
+            self.fail('prompt_for needs %s' % e)
+        self.assertIn('.procurator/checks/%s/<NN>-<short-slug>.sh' % self.BUILD, text_)
+        self.assertIn('belong to earlier builds:', text_)
+        self.assertIn('leave them as they are; they are never run for this build.', text_)
+        self.assertEqual(self.W.checks_dir_for(job), self.cur)
 
 
 class PinnedCommitTests(unittest.TestCase):

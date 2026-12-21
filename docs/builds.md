@@ -67,7 +67,7 @@ The code is a hash of the exact packet. A changed packet needs a new review.
 
 When the agent says it is done, the builder runs three gates in order. Anything that fails is sent back to the agent as a `VERIFICATION:` message, up to `verify_rounds` times (default 2), before the PR opens:
 
-1. **Acceptance checks.** The prompt requires the agent to write one executable script per acceptance item in `.procurator/checks/` (`01-<slug>.sh`, `02-…`), exiting 0 when the item holds. The builder runs them (timeout `check_timeout_s`); a failing or missing check goes back to the agent.
+1. **Acceptance checks.** The prompt requires the agent to write one executable script per acceptance item in **this build's own folder**, `.procurator/checks/<build id>/` (`01-<slug>.sh`, `02-…`; `.sh`, `.py`, `.js` or `.mjs`), exiting 0 when the item holds. The builder runs them (timeout `check_timeout_s`; `$PROCURATOR_CHECKS_DIR` names the folder). A failing check goes back to the agent, and so does a missing one or a duplicate (two scripts for one item). The pull request maps each item to the script that answered it and that script's sha256.
 2. **Tests.** The repo's test command from the builder's own config, as before; a failure goes back to the agent.
 3. **Independent review.** A second agent reads the staged diff with read-only tools and answers `approve` or `request_changes` with a summary and issues. `review: auto` picks the *other* installed agent (Claude Code writes, Codex reviews, or the reverse), so the reviewer has not seen the work in progress; `claude` / `codex` force one, `off` skips it. A `request_changes` verdict goes back to the implementer once, then the review stands in the PR as it is.
 
@@ -81,6 +81,29 @@ Then the builder checks the change itself (allowed paths, no secret files or key
 Screenshots are taken with headless Chrome (`tools.chrome` in the builder config, or a common install path), committed under `.procurator/evidence/<build id>/` on the branch, and embedded in the PR body. Delete the folder before merging if you do not want it in history.
 
 The branch `procurator/ID` is pushed and a **draft** PR opens with a **Verification** section at the top: an acceptance table (✅ / ❌ per item), the test result, the review with its issues, and the screenshots; then the goal and the agent's summary. **BUILD READY** in Telegram summarises the same, and says plainly when there are open items. Nothing is merged or deployed by itself.
+
+### Acceptance scripts belong to one build (worker 1.8.1)
+
+Before 1.8.1, the builder took the first script, in sorted order, whose name began with the item's number, anywhere in `.procurator/checks/`. Scripts stay on the branch after a build merges, so a later build could be answered by an earlier build's `01-…` script, written for a different goal. Since 1.8.1:
+- Only `.procurator/checks/<build id>/` counts, where the build id is the 16-hex id on the BUILD REVIEW and in the branch name `procurator/<build id>`. A fix round or a restart of the same build uses the same folder.
+- Scripts anywhere else in `.procurator/checks/` belong to earlier builds: the flat 1.8.0 layout, or other builds' folders. They are never run for a new build, and the agent is told to leave them as they are.
+- No script for an item is a named gap: `#N missing`. Two scripts for one item is also a gap: `#N duplicate`. Neither is ever a pass.
+
+**Keeping an earlier check (migration).** An old acceptance script is history, not a test. To keep what it proves:
+- move the check into the repository's own test suite, which the builder runs on every build as the test gate;
+- or name it in the new build's acceptance, so the new build writes its own script in its own folder (that script may call the old one).
+
+Nothing deletes old scripts. A build can remove or move them like any other file, within its allowed paths.
+
+**Spotting an outdated worker.** Each sign below reads differently on a worker older than 1.8.1:
+
+| Where to look | 1.8.1 or newer | Older worker |
+|---|---|---|
+| The box | `python3 ~/Procurator/builder/worker.py check` prints `PROCURATOR builder 1.8.1` or later | an earlier version |
+| The PR's Acceptance section | ends with `Acceptance scripts (this build only, .procurator/checks/<build id>/, worker 1.8.1): #1 …` | no such line |
+| The prompt | asks for `.procurator/checks/<build id>/<NN>-…` | asks for `.procurator/checks/<NN>-…` |
+
+An older worker still asks for flat scripts and takes the first one by number, so an earlier build's script can still answer a new item there. Re-run the box's installer (`install-procurator-builder-server.sh`, or the WSL one) to update it; the installers carry the worker they were built with.
 
 ## 5. Chains of builds (long-horizon packets)
 
