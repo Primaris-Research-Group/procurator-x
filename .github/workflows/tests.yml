@@ -87,7 +87,7 @@ jobs:
           python3 -m pip install "cryptography==50.0.0"
           python3 -c "import cryptography; print(cryptography.__version__)"
       - name: install-x.sh against a clean Core (install, undo, remove, refusal)
-        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 2 test_install_x
+        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 3 test_install_x
       - name: lay X over Core
         run: |
           python3 - <<'PY'

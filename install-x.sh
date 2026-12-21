@@ -45,6 +45,41 @@ restart() {
   bash "$DEST/bin/install.sh" "${args[@]}"
 }
 
+# The PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and never takes a name
+# out again. Once the X files are gone, X's names come out too, so --undo and --remove leave openclaw.plugin.json as the release
+# has it (0.3.1: the install gate found it different after --undo). While X is installed it does nothing; a name the release
+# itself declares is never taken out; the file is written in the generator's own format, in place.
+forget_x_tools() {
+  python3 - "$HERE" "$DEST" <<'PY'
+import json, os, subprocess, sys
+here, dest = sys.argv[1:3]
+if os.path.isfile(os.path.join(dest, 'integrations/web/addons/x.json')):
+    sys.exit(0)
+names = set()
+m = json.load(open(os.path.join(here, 'integrations/web/addons/x.json')))
+for c in m.get('connectors') or []:
+    try:
+        names |= set(json.load(open(os.path.join(here, 'integrations/web/connectors', c)))['tools'])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+try:
+    shown = subprocess.run(['git', '-C', dest, 'show', 'HEAD:integrations/web-plugin/openclaw.plugin.json'], capture_output=True, text=True, check=True).stdout
+    names -= set(json.loads(shown).get('contracts', {}).get('tools') or [])
+except Exception:
+    pass
+path = os.path.join(dest, 'integrations/web-plugin/openclaw.plugin.json')
+man = json.load(open(path, encoding='utf-8'))
+tools = (man.get('contracts') or {}).get('tools')
+if not isinstance(tools, list) or not names & set(tools):
+    sys.exit(0)
+gone = sorted(names & set(tools))
+man['contracts']['tools'] = [t for t in tools if t not in names]
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(json.dumps(man, indent=1, ensure_ascii=False) + '\n')
+print('  %d PROCURATOR-X tool names out of the tool contracts (%s)' % (len(gone), ', '.join(gone)))
+PY
+}
+
 if [[ "$MODE" == undo ]]; then
   last="$(ls -1d "$BACKUPS"/x-* 2>/dev/null | grep -v '\.undone$' | sort | tail -1 || true)"
   [[ -n "$last" && -f "$last/added.txt" ]] || fail "No PROCURATOR-X install to undo on this box ($BACKUPS)."
@@ -67,6 +102,7 @@ for root, _, files in os.walk(os.path.join(saved, 'files')):  # files that insta
 print('  %d removed, %d put back' % (len(added), n))
 PY
   mv "$last" "$last.undone"
+  forget_x_tools
   restart
   say "Undone. PROCURATOR runs as it did before that install."
   exit 0
@@ -86,6 +122,7 @@ for f in m['files']:
         os.remove(p); gone += 1
 print('  %d files removed' % gone)
 PY
+  forget_x_tools
   restart
   say "PROCURATOR-X is off this box. Builds you ran stay in their pull requests; builders on your machines can be uninstalled there."
   exit 0

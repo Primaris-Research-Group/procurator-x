@@ -7,7 +7,7 @@
 #
 # addon checks: install-x.sh exits 0; EDITION=x; Core's addons.py check and list; the plugin registry and tool contracts
 # carry the builds module; the gateway healthy again and the dashboard answering; --undo puts every file under the install's
-# code folders back byte for byte; --remove leaves PROCURATOR standard and healthy; a second install works; with X on, a
+# code folders back byte for byte; --remove does too and leaves PROCURATOR standard and healthy; a second install works; with X on, a
 # builder registered from the console gets no "not installed" note.
 # workbench checks: the installer exits 0 and prints the one-line registration for the server console; the user procurator
 # exists without sudo; the service is enabled; an API key put in the service manager's environment does not reach the
@@ -74,6 +74,8 @@ PY"
   check "a second install exits 0" "[[ $RC -eq 0 && \"\$(edition)\" == x ]]" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/install-x-2.log")"
   (cd "$X" && sudo bash install-x.sh --remove) > "$LOGS/remove.log" 2>&1; RC=$?
   check "install-x.sh --remove exits 0 and PROCURATOR is standard" "[[ $RC -eq 0 && \"\$(edition)\" == standard ]] && ! sudo test -f '$DEST/integrations/web/addons/x.json'" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/remove.log")"
+  snapshot "$LOGS/after-remove.sha256"
+  check "--remove leaves every file in the install's code folders as before the add-on, byte for byte" "diff -q '$LOGS/before.sha256' '$LOGS/after-remove.sha256' >/dev/null" "$(diff "$LOGS/before.sha256" "$LOGS/after-remove.sha256" | head -n 6 | tr '\n' ' ' | cut -c1-300)"
   check "PROCURATOR stays healthy without the add-on" "healthy && sudo python3 '$DEST/integrations/web/addons.py' check >/dev/null"
   (cd "$X" && sudo bash install-x.sh) > "$LOGS/install-x-3.log" 2>&1; RC=$?
   check "installing again after --remove works" "[[ $RC -eq 0 && \"\$(edition)\" == x ]] && healthy" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/install-x-3.log")"
