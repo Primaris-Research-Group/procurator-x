@@ -44,10 +44,26 @@ PREVIEW_OFF = ('the lab (X-LAB: disposable labs, graded cases, lab repairs)', 'p
                'multi-repository publishing', 'experiments', 'team schedules', 'model-designed scenarios')
 
 
+# PROCURATOR-X's own mark (PROCURATOR's octagons, with a terminal prompt where the keyhole and check are) and its wordmark, at the top
+# of every X page. The mark is inline: the dashboard loads nothing from elsewhere. Its octagons take the page's text colour, so it
+# reads on a light and on a dark page; the prompt keeps the brand's blue and amber, and the X of the wordmark is always red.
+X_RED = '#E03131'
+X_MARK = ('<svg class="x-mark" viewBox="223 223 577 577" width="30" height="30" aria-hidden="true" focusable="false" style="flex:none">'
+          '<path fill="currentColor" d="M397 240H625L782 397V626L625 783H399V727L414 742H608L742 609V414L608 280H414L280 414V609L302 631V687L240 625V397Z"/>'
+          '<path fill="currentColor" d="M589 328H434L330 432V715L370 755V450L452 368H571L652 449V574L571 655H451L399 603V660L434 695H589L691 593V430Z"/>'
+          '<path fill="#3BB8EE" d="M448 441L518 511L448 581L430 563L482 511L430 459Z"/><path fill="#F1A429" d="M512 556H593V581H512Z"/></svg>')
+X_WORDMARK = 'PROCURATOR-<span class="x-red" style="color:%s">X</span>' % X_RED
+
+
+def x_brand():
+    return ('<div id="x-brand" style="display:flex;align-items:center;gap:10px;margin:0 0 12px">%s'
+            '<b style="letter-spacing:.1em">%s</b><span class="sub">code builds</span></div>' % (X_MARK, X_WORDMARK))
+
+
 def preview_note():
-    return ('<section class="card" aria-label="Preview 1"><p class="sub" id="x-preview"><b>PROCURATOR-X 0.3.0, Preview 1.</b> Builds and master runs '
+    return ('<section class="card" aria-label="Preview 1"><p class="sub" id="x-preview"><b>%s 0.3.0, Preview 1.</b> Builds and master runs '
             'work. Not available in this preview: %s. A master run whose plan asks for the lab hands off a draft that is NOT verified.</p></section>'
-            % esc('; '.join(PREVIEW_OFF)))
+            % (X_WORDMARK, esc('; '.join(PREVIEW_OFF))))
 
 
 def secs(v):
@@ -83,15 +99,19 @@ class BuildViews(ProjectViews):
 
     def build_pages(self, rest, query, sid):
         """(body, tab) for a builds page, or None (addons.py, dashboard.pages)."""
+        body = None
         if rest == '/builds':
             pg = (query.get('page') or ['1'])[0]
-            return self.page_builds(int(pg) if pg.isdigit() else 1), 'builds'
-        if re.fullmatch(r'/builds/[a-f0-9]{16}', rest):
-            return self.page_build(rest.rsplit('/', 1)[1], sid), 'builds'
-        m = re.fullmatch(r'/builds/projects/([a-z0-9][a-z0-9._-]{0,63})(?:/artifacts/([0-9a-f]{64}))?', rest)
-        if m:                                           # X-LAB packet 13: the project review page (dashboard_projects.py)
-            return (self.artifact_page(m.group(1), m.group(2), sid) if m.group(2) else self.project_page(m.group(1), sid)), 'builds'
-        return None
+            body = self.page_builds(int(pg) if pg.isdigit() else 1)
+        elif re.fullmatch(r'/builds/[a-f0-9]{16}', rest):
+            body = self.page_build(rest.rsplit('/', 1)[1], sid)
+        else:
+            m = re.fullmatch(r'/builds/projects/([a-z0-9][a-z0-9._-]{0,63})(?:/artifacts/([0-9a-f]{64}))?', rest)
+            if m:                                       # X-LAB packet 13: the project review page (dashboard_projects.py)
+                body = self.artifact_page(m.group(1), m.group(2), sid) if m.group(2) else self.project_page(m.group(1), sid)
+        if body is None:
+            return None
+        return x_brand() + body, 'builds'               # every X page opens with X's own mark and wordmark
 
     # ---------------------------------------------------------------- reading
     def _jobs(self):
