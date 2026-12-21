@@ -93,6 +93,8 @@
     "integrations/web/lab_fixtures/cart/overfit.py",
     "integrations/web/coordinator.py",
     "integrations/web/test_coordinator.py",
+    "integrations/web/multirepo.py",
+    "integrations/web/test_multirepo.py",
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",
