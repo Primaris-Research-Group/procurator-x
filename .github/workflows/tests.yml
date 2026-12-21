@@ -51,7 +51,7 @@ jobs:
         run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
       - name: X's suites that need no Core
         run: |
-          python3 .github/ci/suites.py run --name x-tests --dir tests --min 45 test_scorecard test_lab_example test_preview_gate test_x_report
+          python3 .github/ci/suites.py run --name x-tests --dir tests --min 49 test_scorecard test_lab_example test_preview_gate test_x_report test_builder_installers
           python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
             test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
             test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator

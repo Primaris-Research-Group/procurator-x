@@ -148,7 +148,7 @@ print('builder %s (%s) · subscription_only=%s · require_protected=%s · defaul
 print('allowed repositories: %s' % (', '.join(sorted(c.get('repos') or {})) or 'none yet'))
 PYC
     [[ -f /home/procurator/.ssh/procurator_builder.pub ]] && echo "builder key: present" || echo "builder key: missing"
-    run "worker.py check (as procurator)" sudo -u procurator -H python3 "$base/worker.py" check
+    run "worker.py check (as procurator)" bash -c "cd / && sudo -u procurator -H python3 '$base/worker.py' check"   # from /: this folder may be closed to procurator
     run "warnings and errors of the service (last 40)" journalctl -u procurator-builder -p warning -n 40 --no-pager -o short-iso
   fi
 

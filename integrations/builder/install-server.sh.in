@@ -30,9 +30,13 @@ TKEY=$UH/.ssh/procurator_terminal
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
+# The service user cannot read root's folder (or wherever this was started); git and the others it runs as that user stop
+# with "failed to stat" there. Nothing below reads a path relative to the starting folder ($0 is only printed).
+cd /
 [[ -d /run/systemd/system ]] || fail "This needs a server with systemd (Ubuntu 24.04)."
-. /etc/os-release 2>/dev/null || true
-[[ "${ID:-}" == ubuntu ]] || say "Not Ubuntu (${ID:-unknown}); going on, but only Ubuntu 24.04 is tested."
+# In a subshell: os-release sets NAME (NAME="Ubuntu"), which would replace the builder's name above.
+OS_ID="$(. /etc/os-release 2>/dev/null && echo "${ID:-}")" || OS_ID=""
+[[ "$OS_ID" == ubuntu ]] || say "Not Ubuntu (${OS_ID:-unknown}); going on, but only Ubuntu 24.04 is tested."
 [[ ! -f /etc/procurator/instance.env ]] || fail "PROCURATOR itself is installed here. The workbench box must be a separate server: nothing on it may reach your mail, browsers or vault."
 
 unit() { # name, contents

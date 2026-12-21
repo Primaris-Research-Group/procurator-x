@@ -40,7 +40,8 @@ snapshot() { # sha256 of every file in the install's code folders (state, caches
 edition() { sudo grep '^EDITION=' /etc/procurator/instance.env | cut -d= -f2-; }
 
 if [[ "$MODE" == addon ]]; then
-  [[ -f /etc/procurator/instance.env ]] || { echo "GATE FAILED: PROCURATOR is not installed here (run Core's install gate first)."; exit 1; }
+  # /etc/procurator is root's alone (mode 700), so the runner's own user sees nothing there: ask as root.
+  sudo test -f /etc/procurator/instance.env || { echo "GATE FAILED: PROCURATOR is not installed here (run Core's install gate first)."; exit 1; }
   DEST="$(sudo grep '^INSTALL_DIR=' /etc/procurator/instance.env | cut -d= -f2-)"
   echo "== X 1. install-x.sh on a PROCURATOR box that has just been installed"
   check "Core is standard before the add-on" "[[ \"\$(edition)\" == standard ]]" "EDITION=$(edition)"
@@ -86,7 +87,7 @@ PY"
   sudo procurator machine remove xgate --builder >/dev/null 2>&1
 
 elif [[ "$MODE" == workbench ]]; then
-  [[ ! -f /etc/procurator/instance.env ]] || { echo "GATE REFUSED: PROCURATOR is installed here; the workbench gate needs a machine without it."; exit 2; }
+  ! sudo test -f /etc/procurator/instance.env || { echo "GATE REFUSED: PROCURATOR is installed here; the workbench gate needs a machine without it."; exit 2; }
   INST="$X/integrations/builder/dist/install-procurator-builder-server.sh"
   echo "== W 1. the workbench box installer on a new machine"
   sudo PROCURATOR_HOST=root@192.0.2.10 bash "$INST" > "$LOGS/workbench.log" 2>&1; RC=$?
@@ -96,7 +97,7 @@ elif [[ "$MODE" == workbench ]]; then
   check "the user procurator exists and cannot use sudo" "id procurator >/dev/null 2>&1 && ! sudo -l -U procurator 2>/dev/null | grep -q 'may run' && ! id -nG procurator | grep -Eqw 'sudo|admin|wheel'"
   check "the service procurator-builder is enabled" "[[ \"\$(systemctl is-enabled procurator-builder 2>/dev/null)\" == enabled ]]"
   check "the box's rules: subscription only, protected repositories only" "sudo python3 -c \"import json,sys;c=json.load(open('/home/procurator/Procurator/builder/config.json'));sys.exit(0 if c.get('subscription_only') is True and c.get('require_protected') is True and c.get('name')=='workbench' else 1)\""
-  sudo -u procurator -H python3 /home/procurator/Procurator/builder/worker.py check > "$LOGS/check.txt" 2>&1
+  (cd / && sudo -u procurator -H python3 /home/procurator/Procurator/builder/worker.py check) > "$LOGS/check.txt" 2>&1   # from /: the runner's folder is closed to procurator
   check "worker.py check names worker $WORKER_VERSION" "grep -q 'PROCURATOR builder $WORKER_VERSION' '$LOGS/check.txt'" "$(tailof "$LOGS/check.txt")"
   # An API key in the service manager's environment reaches every service that does not unset it. The builder's must not see it.
   FAKE="gate-not-a-key-$RANDOM"
