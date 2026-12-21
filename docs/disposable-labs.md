@@ -61,7 +61,7 @@ No adapter ships with X. Each pool technology needs its own, written by the oper
 - at most the requested CPU, memory and disk;
 - no credential-like environment variables or files.
 
-Anything else blocks the attempt, and the lab is destroyed. Both labs are retired whatever happens. Each record says whether the case ran or was blocked and why, along with artifacts, a cleanup receipt and times. Grading comes in packet 07.
+Anything else blocks the attempt, and the lab is destroyed. Both labs are retired whatever happens. Each record says whether the case ran or was blocked and why, along with artifacts, a cleanup receipt and times. Grading is in [lab-grading.md](lab-grading.md) (packet 07).
 
 Leasing is also refused, before any lab is made, when:
 - the provider's smoke has not passed;
