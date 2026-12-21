@@ -35,7 +35,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
   ORCH <r> <json>               the orchestrator's answer to request r
   anything else                 an owner note, given to the next cycle
 """
-import hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
+import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 VERSION = '1.0.0'
 STATE_DIR = '.procurator/master'
@@ -105,6 +105,7 @@ def parse_master_md(md):
     ## Objectives    - o1 [g1, g2]: title — detail          (optional; otherwise the planner writes the ledger)
     ## Scope         - may change: src/, tests/   - never change: migrations/, .github/
     ## Rigor         - clean passes: 2  - reruns: 3  - coverage: 80  - mutation: off  - adversarial: on  - reviewer: api
+                     - lab: required   (packet 09: enrolled in the lab; off when absent)
     ## Limits        - share: 50%  - window: 5h  - quiet: 09:00-17:30  - timezone: America/New_York  - cycles: 200
                      - days: 14  - attempts: 3  - stall: 5  - cycle minutes: 30
     ## Ask           free text: what the run decides itself and what it must ask
@@ -177,6 +178,8 @@ def parse_master_md(md):
         rigor['adversarial'] = _onoff(rigor_kv['adversarial'])
     if 'reviewer' in rigor_kv:
         rigor['reviewer'] = rigor_kv['reviewer'].lower()
+    if 'lab' in rigor_kv:
+        rigor['lab'] = 'required' if rigor_kv['lab'].lower() in ('required', 'on', 'yes', 'true', '1') else 'off'
     limits = {}
     for key, name in (('share', 'share'), ('window', 'window_h'), ('cycles', 'max_cycles'), ('days', 'max_days'), ('attempts', 'attempts'),
                       ('stall', 'stall'), ('cycle minutes', 'cycle_minutes')):
@@ -275,6 +278,7 @@ def normalize_spec(m):
     if reviewer not in ('api', 'box'):
         raise ValueError('The reviewer is api (the control droplet) or box.')
     rigor['reviewer'] = reviewer
+    rigor['lab'] = 'required' if rg_in.get('lab') == 'required' else 'off'      # packet 09: only enrolled projects
     return {'goals': gs, 'checks': checks, 'objectives': objs, 'paths': paths(m.get('paths'), 'may change'),
             'frozen': paths(m.get('frozen'), 'never change'), 'limits': limits, 'rigor': rigor, 'ask': str(m.get('ask') or '')[:2000]}
 
@@ -342,7 +346,7 @@ def weakening_problems(diff, deleted):
 # even when no listed issue survives the severity filter. A disabled check is one the plan did not ask for.
 OUTCOMES = ('passed', 'failed', 'incomplete', 'disabled')
 RIGOR_LABELS = (('t0', 'T0 the goal checks'), ('t1', 'T1 the whole test suite'), ('t2', 'T2 a fresh clone'), ('t3', 'T3 coverage'), ('t4', 'T4 the whole-diff review'),
-                ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'))
+                ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'), ('t7', 'T7 the lab'))
 BLOCKED_ROUNDS = 2              # rounds in a row that end not clean with nothing to act on, before the run hands off a draft
 
 
@@ -401,6 +405,55 @@ def review_outcome(review):
 # only while the candidate and every tested input stay the same (the plan, the frozen goal checks, the commands and the
 # workers); at publication the branch head on GitHub must still be the tested commit, else the verdict is STALE.
 SHA40 = re.compile(r'^[0-9a-f]{40}$')
+
+
+def lab_outcome(answer, candidate, objectives):
+    """Packet 09: the lab phase (T7) of an enrolled run, from the controller's answer. Returns (check, findings, parks).
+    A receipt counts only for the exact candidate. Product incidents become repair objectives (once each: a repeated report
+    reopens the objective it already has); a parked incident parks its objective; lab trouble, flakiness and baseline failures
+    never become code edits."""
+    a = answer if isinstance(answer, dict) else None
+    if a is None or a.get('error') or not isinstance(a.get('lab'), dict):
+        why = (a or {}).get('error') if a else 'no answer'
+        return rigor_check('incomplete', reason='the lab gave no receipt (%s)' % str(why)[:160], retry=True), [], []
+    lab = a['lab']
+    if lab.get('candidate') != candidate:
+        return rigor_check('incomplete', reason='the lab receipt is for %s, not the candidate %s' % (str(lab.get('candidate'))[:12], candidate[:12]), retry=True), [], []
+    findings, parks = [], []
+    by_incident = {o.get('incident'): o for o in objectives if o.get('incident')}
+    repairs = a.get('repairs') if isinstance(a.get('repairs'), dict) else {}
+    for iid, status in repairs.items():
+        if status == 'parked' and iid in by_incident:
+            parks.append(iid)
+    for i in a.get('incidents') or []:
+        if not isinstance(i, dict) or not re.match(r'^inc-[0-9a-f]{16}$', str(i.get('id') or '')):
+            continue
+        if i.get('status') == 'parked':
+            if i['id'] not in parks:
+                parks.append(i['id'])
+            continue
+        if i.get('status') == 'verified':
+            continue
+        paths = [p for p in (i.get('paths') or []) if isinstance(p, str) and PATHSPEC.match(p) and '..' not in p and not p.startswith(('/', '-'))][:10]
+        findings.append({'title': str(i.get('title') or 'Repair lab incident %s' % i['id'])[:160], 'incident': i['id'], 'paths': paths, 'source': 'lab',
+                         'detail': ('Lab incident %s (public reproduction; the held-out variants stay hidden). %s%s' % (
+                             i['id'], str(i.get('detail') or '')[:400], (' Allowed files: %s.' % ', '.join(paths)) if paths else ''))[:1000]})
+    verdict = lab.get('verdict')
+    if verdict == 'VERIFIED' and not findings and not parks:
+        return rigor_check('passed'), [], []
+    if parks and not findings:
+        return rigor_check('failed', reason='lab incident(s) %s parked after their repair attempts' % ', '.join(parks)), [], parks
+    if verdict in ('BLOCKED', 'STALE') and not findings:
+        return rigor_check('incomplete', reason='the lab could not decide (%s): %s' % (verdict, '; '.join(o.get('kind', '?') for o in a.get('other') or [])[:120]), retry=True), [], parks
+    return rigor_check('failed', reason='the lab says %s%s' % (verdict, (': %d repair objective(s)' % len(findings)) if findings else '')), findings, parks
+
+
+def outside_allowed(files, allowed):
+    """Packet 09: the changed files a repair objective may not touch (its incident's allowed files)."""
+    if not allowed:
+        return []
+    ok = lambda f: any(f == a.rstrip('/') or f.startswith(a if a.endswith('/') else a + '/') or fnmatch.fnmatch(f, a) for a in allowed)
+    return [f for f in files if not f.startswith(STATE_DIR + '/') and not ok(f)]
 
 
 def tested_inputs(plan, checks_text, env):
@@ -1183,7 +1236,7 @@ class MasterRun:
                 L.append('Already failing before this cycle (leave them unless your objective is about them): ' + '; '.join(st['known_failing'][:10]))
         L += ['', 'RULES:', '- Work only on this objective; keep the change small and complete.',
               '- Never change anything under %s/%s.' % (STATE_DIR, (' or in: ' + ', '.join(sp['frozen'])) if sp['frozen'] else ''),
-              '- Change only: %s.' % (', '.join(sp['paths']) if sp['paths'] else 'any file the objective needs'),
+              '- Change only: %s.' % (', '.join(o.get('paths') or sp['paths']) if (o.get('paths') or sp['paths']) else 'any file the objective needs'),
               '- Never delete, skip or weaken a test, and never remove assertions, to make something pass. Add tests for new behaviour.',
               '- Do not commit, push, create branches or change git settings: PROCURATOR keeps or discards your work after its own checks.',
               '- Never add or print secrets, credentials, tokens, private keys or .env files.',
@@ -1266,6 +1319,9 @@ class MasterRun:
         hit = frozen_hits(files, sp['frozen'])
         if hit:
             return 'discard', 'changed frozen paths: ' + ', '.join(hit[:5]), None, None
+        out = outside_allowed(files, o.get('paths'))
+        if out:
+            return 'discard', 'changed files outside the incident\'s allowed files: ' + ', '.join(out[:5]), None, None
         deleted = [f for f in self.git('diff', '--cached', '--name-only', '--diff-filter=D', st['kept'])[1].splitlines() if f]
         _, diff = self.git('diff', '--cached', '-U0', st['kept'], timeout=120)
         problems = [] if o.get('allow_test_changes') else weakening_problems(diff, deleted)
@@ -1470,6 +1526,21 @@ class MasterRun:
                 checks['t6'] = rigor_check('incomplete', reason='the mutation command printed no "MUTATION SCORE: <percent>" line')
             else:
                 checks['t6'] = rigor_check('passed')
+        # T7 (packet 09): the lab, a required phase only for enrolled projects. The controller runs every case on the base
+        # and the candidate in fresh labs and answers with a receipt for this exact commit and its incidents.
+        if sp['rigor'].get('lab') != 'required':
+            checks['t7'] = rigor_check('disabled', required=False, reason='the project is not enrolled in the lab')
+        else:
+            repaired = [o['incident'] for o in st['objectives'] if o.get('incident') and o['status'] == 'done']
+            ans = self.orch('lab', json.dumps({'candidate': cand, 'base': st['base'], 'round': rnd, 'repaired': repaired}),
+                            wait_s=self.mcfg.get('lab_wait_s', self.mcfg.get('orch_wait_s', 60)))
+            checks['t7'], lab_findings, parks = lab_outcome(ans, cand, st['objectives'])
+            rec['t7'] = ((ans or {}).get('lab') or {}).get('verdict') if isinstance(ans, dict) else None
+            for o in st['objectives']:
+                if o.get('incident') in parks and o['status'] != 'parked':
+                    o['status'], o['question'] = 'parked', 'Lab incident %s: the repairs did not hold (evidence on the controller).' % o['incident']
+                    self.journal('Parked %s: lab incident %s used its repair attempts.' % (o['id'], o['incident']))
+            findings += lab_findings
         verdict = rigor_verdict(checks)
         changed = self.head() != cand                   # T5 kept new tests: the other checks ran on the tree before them
         rec['t1'], rec['t2'] = checks['t1']['outcome'], checks['t2']['outcome']
@@ -1480,6 +1551,11 @@ class MasterRun:
         if findings:
             st['clean_passes'], st['blocked_rounds'], st['changed_rounds'] = 0, 0, 0
             for f in findings[:8]:
+                have = next((o for o in st['objectives'] if f.get('incident') and o.get('incident') == f['incident']), None)
+                if have is not None:                    # packet 09: a repeated lab report reopens the objective it already has
+                    if have['status'] != 'parked':
+                        have['status'] = 'open'
+                    continue
                 oid = 'r%d' % (len(st['objectives']) + 1)
                 st['objectives'].append(dict({'id': oid, 'goals': [], 'depends': [], 'status': 'open', 'attempts': 0, 'source': 'rigor'}, **f))
             st['phase'] = 'cycles'

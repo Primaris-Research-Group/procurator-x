@@ -86,6 +86,7 @@ export function parseMasterMarkdown(md) {
   if ('mutation' in rg) rigor.mutation = off(rg.mutation) ? null : num(rg.mutation);
   if ('adversarial' in rg) rigor.adversarial = ['on', 'yes', 'true', '1'].includes(rg.adversarial.toLowerCase());
   if ('reviewer' in rg) rigor.reviewer = rg.reviewer.toLowerCase();
+  if ('lab' in rg) rigor.lab = ['required', 'on', 'yes', 'true', '1'].includes(rg.lab.toLowerCase()) ? 'required' : 'off';   // packet 09
   const limits = {};
   for (const [k, n] of [['share', 'share'], ['window', 'window_h'], ['cycles', 'max_cycles'], ['days', 'max_days'], ['attempts', 'attempts'], ['stall', 'stall'], ['cycle minutes', 'cycle_minutes']])
     if (k in lm) limits[n] = num(lm[k]);
@@ -153,6 +154,7 @@ export function normalizeMaster(m) {
   rigor.adversarial = ri.adversarial !== false;
   rigor.reviewer = String(ri.reviewer ?? 'api').toLowerCase();
   if (!['api', 'box'].includes(rigor.reviewer)) throw new Error('The reviewer is api (the control droplet) or box.');
+  rigor.lab = ri.lab === 'required' ? 'required' : 'off';                    // packet 09: only enrolled projects
   return {goals: gs, checks, objectives, paths: paths(m.paths, 'may change'), frozen: paths(m.frozen, 'never change'), limits: {...limits, quiet, tz}, rigor, ask: clean(m.ask, 2000)};
 }
 
@@ -200,7 +202,8 @@ export function masterReview(r, runsOn) {
     `Pace: at most ${window}${L.quiet ? `, quiet ${L.quiet} (${L.tz})` : ''}; sleeps at your plan's limit until it resets.`,
     `Limits: ${L.max_cycles} cycles, ${L.max_days} days, ${L.attempts} attempts per objective, stops after ${L.stall} cycles without progress; ${L.cycle_minutes} min per cycle.`,
     `Done when: every goal check passes and ${R.passes} rigor pass(es) in a row find nothing: the suite ${R.reruns}× with no flaky test, a fresh clone, a whole-diff review by a different model` +
-      (R.adversarial ? ', adversarial tests' : '') + (R.coverage !== null ? `, coverage ≥ ${R.coverage}%` : '') + (R.mutation !== null ? `, mutation score ≥ ${R.mutation}%` : '') + '.', '',
+      (R.adversarial ? ', adversarial tests' : '') + (R.coverage !== null ? `, coverage ≥ ${R.coverage}%` : '') + (R.mutation !== null ? `, mutation score ≥ ${R.mutation}%` : '') +
+      (R.lab === 'required' ? ', and the lab on this droplet (enrolled: a reproduced failure becomes a repair objective, at most two repairs each)' : '') + '.', '',
     'While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.',
     'What happens: each cycle is a fresh Claude Code session on branch procurator/' + r.id + '; a cycle that breaks a passing check or a test, edits a frozen path or weakens tests is thrown away. ' +
       'At the end: ONE draft pull request with the report. Nothing is merged or deployed.', '',
@@ -248,6 +251,13 @@ function argsFor(kind, data, r, st, all) {
   if (kind === 'pick') { let d = {}; try { d = JSON.parse(data); } catch {} return {kind, goals, objectives: st?.objectives ?? [], ready: Array.isArray(d.ready) ? d.ready.slice(0, 20) : [], journal}; }
   if (kind === 'review') return {kind, goals, diff: data};
   if (kind === 'judge') { let d = {}; try { d = JSON.parse(data); } catch {} return {kind, goals, tests: Array.isArray(d.tests) ? d.tests.slice(0, 12) : []}; }
+  if (kind === 'lab') {                                                     // packet 09: only for a run its plan enrolled in the lab
+    if (r.plan.master?.rigor?.lab !== 'required') throw new Error('this run is not enrolled in the lab');
+    let d = {}; try { d = JSON.parse(data); } catch {}
+    const sha = v => (/^[0-9a-f]{40}$/.test(v ?? '') ? v : null);
+    return {kind, run: r.id, repo: r.plan.repo, candidate: sha(d.candidate), base: sha(d.base), round: Number(d.round) || 0,
+            repaired: Array.isArray(d.repaired) ? d.repaired.filter(x => /^inc-[0-9a-f]{16}$/.test(x)).slice(0, 10) : []};
+  }
   throw new Error('unknown request');
 }
 
@@ -261,7 +271,7 @@ export async function masterSweep(builds, r, rep, {send, now}) {
   for (const e of all) {
     if (e.name !== 'master:need') continue;
     let req; try { req = JSON.parse(e.text); } catch { continue; }
-    if (!/^[a-f0-9]{8}$/.test(req?.r ?? '') || r.orchDone.includes(req.r) || !['pick', 'review', 'judge'].includes(req.k)) continue;
+    if (!/^[a-f0-9]{8}$/.test(req?.r ?? '') || r.orchDone.includes(req.r) || !['pick', 'review', 'judge', 'lab'].includes(req.k)) continue;
     const parts = {}; let total = 0;
     for (const p of all) {
       if (p.name !== 'master:data' || !p.text.startsWith(req.r + ':')) continue;
