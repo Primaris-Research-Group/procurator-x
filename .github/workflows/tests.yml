@@ -11,12 +11,13 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # 1b8273d2 is Core branch ma/00-baseline-and-switches (v0.4.0 work): Core release/0.58.6 plus the multi-agent switches,
-  # capability negotiation, the shared fixtures and the CI discovery check. Before that the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
+  # bcf1d4fd is Core branch ma/01-conversations (v0.4.0 MA-01): Core release/0.58.6 plus the multi-agent switches, capability
+  # negotiation, the shared fixtures, the CI discovery check (MA-00, 1b8273d2) and conversations with context providers
+  # (MA-01; run conversations and x.run_context need it). Before that the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
   # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
   # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
-  CORE_SHA: 1b8273d2d679abd6042d22a112f060ef27e09994
+  CORE_SHA: bcf1d4fd6db4ebba9f8798b93f436fca66d86612
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
@@ -53,9 +54,12 @@ jobs:
       - name: X's suites that need no Core
         run: |
           python3 .github/ci/suites.py run --name x-tests --dir tests --min 49 test_scorecard test_lab_example test_preview_gate test_x_report test_builder_installers
-          python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
+          python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 200 \
+            --allow-skip 'test_run_context.ThroughCore.*=needs Core; the with-core lane runs it' \
+            --allow-skip 'test_run_context.Scope.test_the_same_reading_as_the_builds_page=needs Core; the with-core lane runs it' \
             test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
-            test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator
+            test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator \
+            test_run_context
       - name: running the tests left no tracked or stray files
         run: git status --porcelain && test -z "$(git status --porcelain)"
       - uses: actions/upload-artifact@v4
