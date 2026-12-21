@@ -514,6 +514,33 @@ test('X 0.2.0: a master run needs a contract-3 builder; its review says what app
   assert.ok(tool.addon.capabilityLines().some(l => l.includes('master_prepare')));
 });
 
+test('X-LAB packet 09: an enrolled run\'s lab requests reach the controller with commits only; others are refused', async () => {
+  for (const enrolled of [true, false]) {
+    const {dir, sent, builds} = fixture(); workbench(dir, {contract: 3});
+    const md = enrolled ? MD + '\n## Rigor\n- lab: required\n' : MD;
+    const out = await builds.prepare({master_markdown: md, request_id: enrolled ? 'master-lab01' : 'master-lab02'});
+    assert.equal(builds.find(builds.read(), out.id).plan.master.rigor.lab, enrolled ? 'required' : 'off');
+    assert.equal(sent.some(m => m.message.includes('the lab on this droplet')), enrolled, 'the plan the owner approves says whether the lab is required');
+    builds.approve(out.id, builds.find(builds.read(), out.id).hash);
+    const asked = [];
+    builds.orchestrate = async a => { asked.push(a); return {lab: {candidate: a.candidate, verdict: 'VERIFIED'}, incidents: []}; };
+    fs.writeFileSync(path.join(dir, 'claims', out.id + '.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'reports', out.id + '.json'), JSON.stringify({status: 'running', builder: 'workbench', summary: ''}));
+    const data = JSON.stringify({candidate: 'c'.repeat(40), base: 'not a sha', round: 2, repaired: ['inc-' + 'a'.repeat(16), '../../etc'], journal: 'secret'});
+    fs.writeFileSync(path.join(dir, 'progress', out.id + '.jsonl'), [{t: 'info', name: 'master:need', text: JSON.stringify({r: 'dddd0004', k: 'lab'})},
+      {t: 'info', name: 'master:data', text: 'dddd0004:1/1:' + data}].map(l => JSON.stringify({at: Date.now(), ...l})).join('\n') + '\n');
+    await builds.sweep();
+    const notes = fs.readdirSync(path.join(dir, 'notes', out.id)).map(f => JSON.parse(fs.readFileSync(path.join(dir, 'notes', out.id, f), 'utf8')).text);
+    if (enrolled) {
+      assert.deepEqual(asked, [{kind: 'lab', run: out.id, repo: 'example-user/demo', candidate: 'c'.repeat(40), base: null, round: 2, repaired: ['inc-' + 'a'.repeat(16)]}]);
+      assert.match(notes[0], /^ORCH dddd0004 \{"lab":\{"candidate":"c{40}","verdict":"VERIFIED"\},"incidents":\[\]\}$/);
+    } else {
+      assert.deepEqual(asked, [], 'a run that is not enrolled never reaches the lab');
+      assert.match(notes[0], /^ORCH dddd0004 \{"error":"this run is not enrolled in the lab"\}$/);
+    }
+  }
+});
+
 test('X 0.2.0: the box\'s orchestrator requests are answered as notes; parked objectives and the day reach the owner; commands become notes', async () => {
   const {dir, sent, builds, tick} = fixture(); workbench(dir, {contract: 3});
   const out = await builds.prepare({master_markdown: MD, request_id: 'master-0002'});

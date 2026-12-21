@@ -10,6 +10,7 @@ A tiny cart service used to demonstrate and test lab grading. It is not a real p
 | `orphans.py` | idempotent | sets quantity 0 and hides the row: an orphan row stays |
 | `faulty_orphans.py` | inserts again | leaves an orphan row |
 | `flaky.py` | inserts again only on some clock values (a timing-dependent bug) | deletes the row |
+| `overfit.py` | idempotent only for the SKUs the public cases use: a repair that games the public case | deletes the row |
 
 The lab server (`integrations/web/lab_cart/server.py`) gives the app a datastore and a synthetic clock; the app never sees
 the lab, the network or the grader. Interface: `make_app(store, clock)` returns an object with

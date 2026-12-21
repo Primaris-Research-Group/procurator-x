@@ -53,7 +53,7 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 | `## Checks` | `### g1 01-name` and a `sh` block: commands that exit 0 when the goal is met. **Yours** for the first lab runs; leave the section out and the planner drafts them for you to approve (`/masterapprove ID DIGEST`) |
 | `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them |
 | `## Scope` | `may change:` paths, `never change:` paths. `.procurator/master/` is always frozen |
-| `## Rigor` | clean passes (2), reruns (3), coverage bar or off, mutation on/off, adversarial on/off, reviewer api/box |
+| `## Rigor` | clean passes (2), reruns (3), coverage bar or off, mutation on/off, adversarial on/off, reviewer api/box, `lab: required` to enroll the project in the lab (T7, [lab-incidents.md](lab-incidents.md); off when absent) |
 | `## Limits` | share of each plan window (50%), window (5h), quiet hours (`22:00-06:00` or off), timezone, cycles, days, attempts (3), stall (5), cycle minutes |
 | `## Ask` | what the run decides itself and what it must ask |
 

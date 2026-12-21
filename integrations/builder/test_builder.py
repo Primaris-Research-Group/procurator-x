@@ -996,6 +996,54 @@ class MasterRunTests(BuilderTest):
         self.assertIn('NOT VERIFIED (blocked)', report)
         self.assertEqual(len([c for c in self.calls() if c[0] == 'master-review']), 1, 'a missing command is not retried: one pass, then the hand-off')
 
+    def test_an_enrolled_run_without_a_lab_receipt_is_never_verified(self):
+        """X-LAB packet 09: a run whose plan enrolls it in the lab needs T7. With no lab answer (no lab on the controller,
+        or no answer in time) T7 is incomplete: tried again once, then a draft that is NOT verified. Not enrolled: unchanged."""
+        m = json.loads(json.dumps(ONE_GOAL))
+        m.setdefault('rigor', {})['lab'] = 'required'
+        i = self.queue_master(master=m)
+        out = self.worker('once', timeout=170)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, report = self.not_verified(i)
+        self.assertTrue(any('T7 the lab' in g and 'no receipt' in g for g in v['gaps']), v['gaps'])
+        self.assertIn('| T7 the lab | incomplete | yes |', report)
+        self.assertIn('NOT VERIFIED (blocked)', report)
+        needs = [json.loads(e['text']) for e in (json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl')))
+                 if e.get('name') == 'master:need']
+        self.assertNotIn('lab', [n['k'] for n in needs], 'with orch_wait_s 0 the box does not wait for the lab')
+
+    def test_the_lab_phase_is_pure_and_bounded(self):
+        """X-LAB packet 09: lab_outcome turns the controller's answer into T7, repair objectives and parked incidents."""
+        sys.path.insert(0, HERE)
+        import master as M
+        c = 'c' * 40
+        self.assertIn(('t7', 'T7 the lab'), M.RIGOR_LABELS)
+        self.assertEqual(M.normalize_spec(ONE_GOAL)['rigor']['lab'], 'off', 'not enrolled unless the plan says so')
+        self.assertEqual(M.normalize_spec(dict(ONE_GOAL, rigor={'lab': 'required'}))['rigor']['lab'], 'required')
+        md = '# T\n## Goals\n- g1: src/hello.txt greets the reader in Spanish.\n## Rigor\n- lab: required\n'
+        self.assertEqual(M.parse_master_md(md)['master']['rigor']['lab'], 'required')
+        for ans, outcome, why in ((None, 'incomplete', 'no receipt'), ({'error': 'no lab is configured on this controller'}, 'incomplete', 'no lab'),
+                                  ({'lab': {'candidate': 'd' * 40, 'verdict': 'VERIFIED'}}, 'incomplete', 'not the candidate'),
+                                  ({'lab': {'candidate': c, 'verdict': 'BLOCKED'}, 'incidents': [], 'other': [{'id': 'inc-' + '1' * 16, 'kind': 'infrastructure'}]}, 'incomplete', 'infrastructure'),
+                                  ({'lab': {'candidate': c, 'verdict': 'VERIFIED', 'final': 'f' * 16}, 'incidents': []}, 'passed', '')):
+            chk, found, parks = M.lab_outcome(ans, c, [])
+            self.assertEqual((chk['outcome'], found, parks), (outcome, [], []), ans)
+            self.assertIn(why, chk['reason'])
+        inc = {'id': 'inc-' + 'a' * 16, 'status': 'open', 'title': 'Repair lab incident', 'paths': ['src/', '../etc', '/abs'], 'detail': 'Public case lost-ack'}
+        chk, found, parks = M.lab_outcome({'lab': {'candidate': c, 'verdict': 'NEEDS_CHANGES'}, 'incidents': [inc]}, c, [])
+        self.assertEqual((chk['outcome'], len(found), found[0]['incident'], found[0]['paths'], found[0]['source']), ('failed', 1, inc['id'], ['src/'], 'lab'))
+        objs = [{'id': 'r2', 'incident': inc['id'], 'status': 'done'}]
+        chk, found, parks = M.lab_outcome({'lab': {'candidate': c, 'verdict': 'NEEDS_CHANGES'}, 'incidents': [dict(inc, status='parked')],
+                                           'repairs': {inc['id']: 'parked'}}, c, objs)
+        self.assertEqual((chk['outcome'], found, parks), ('failed', [], [inc['id']]))
+        chk, found, parks = M.lab_outcome({'lab': {'candidate': c, 'verdict': 'NEEDS_CHANGES'}, 'incidents': [], 'repairs': {inc['id']: 'parked'}}, c, objs)
+        self.assertEqual((chk['outcome'], parks), ('failed', [inc['id']]), 'a repair the controller parked parks its objective')
+        self.assertIn('parked', chk['reason'])
+        chk, found, parks = M.lab_outcome({'lab': {'candidate': c, 'verdict': 'BLOCKED'}, 'incidents': [], 'repairs': {inc['id']: 'parked'}}, c, objs)
+        self.assertEqual((chk['outcome'], parks), ('failed', [inc['id']]), 'a parked incident fails T7 even when the lab is also in trouble')
+        self.assertEqual(M.outside_allowed(['src/a.py', 'docs/x.md', '.procurator/master/journal.md'], ['src/']), ['docs/x.md'])
+        self.assertEqual(M.outside_allowed(['anything.py'], []), [], 'no incident: the plan\'s scope rules as before')
+
     def test_a_review_asking_for_changes_without_issues_never_verifies(self):
         """X-LAB packet 01 probe 2: request_changes with [] issues. Bounded: tried again once, then a draft that says so."""
         i = self.queue_master()

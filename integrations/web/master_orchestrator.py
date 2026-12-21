@@ -163,4 +163,7 @@ def broker_action(action, args, privileged):
     kind = str(a.get('kind') or '')
     if not re.match(r'^[a-z]{3,8}$', kind):
         raise ValueError('unknown orchestrator request')
+    if kind == 'lab':                                   # packet 09: the lab phase of an enrolled run; no model is asked
+        import lab_incidents
+        return lab_incidents.broker_lab(a)
     return run(kind, a)
