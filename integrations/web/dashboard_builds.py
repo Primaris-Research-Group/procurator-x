@@ -27,6 +27,7 @@ import secrets
 
 import dashboard_assets as A
 from build_actions import BuildActions
+from dashboard_projects import ProjectViews, JS as PROJECTS_JS
 import webauthn as W
 
 esc = A.esc
@@ -59,7 +60,7 @@ def D():
     return dashboard
 
 
-class BuildViews:
+class BuildViews(ProjectViews):
     # ---------------------------------------------------------------- setup
     def builds_init(self):
         """0.46.1: called by dashboard.py for this add-on (addons.py, dashboard.init). Passkeys come from core."""
@@ -77,6 +78,9 @@ class BuildViews:
             return self.page_builds(int(pg) if pg.isdigit() else 1), 'builds'
         if re.fullmatch(r'/builds/[a-f0-9]{16}', rest):
             return self.page_build(rest.rsplit('/', 1)[1], sid), 'builds'
+        m = re.fullmatch(r'/builds/projects/([a-z0-9][a-z0-9._-]{0,63})(?:/artifacts/([0-9a-f]{64}))?', rest)
+        if m:                                           # X-LAB packet 13: the project review page (dashboard_projects.py)
+            return (self.artifact_page(m.group(1), m.group(2), sid) if m.group(2) else self.project_page(m.group(1), sid)), 'builds'
         return None
 
     # ---------------------------------------------------------------- reading
@@ -194,6 +198,8 @@ class BuildViews:
 
     def build_api(self, method, parts, body, sid):
         """None when the path is not a build route (0.46.1: passkey routes moved to dashboard_passkeys.py)."""
+        if parts[:2] == ['x', 'projects']:               # X-LAB packet 13
+            return self.project_api(method, parts, body, sid)
         if method == 'GET' and parts == ['x', 'terminal-auth']:
             # Caddy's forward_auth for the workbench terminal. 2xx lets the request through; anything else is returned as is.
             if not self.terminal_on():
@@ -290,7 +296,7 @@ class BuildViews:
         total = self.builds_count()
         new = '<a class="button" href="%s/compose?coding=1">New build</a>' % D().ROOT
         if not total:
-            return self.terminal_html() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
+            return self.terminal_html() + self.projects_section() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
                     'save the coding packet, then <b>Review build</b> on the packet. You approve it here with your passkey.</p></section>') % new
         pages = max(1, (total + PAGE - 1) // PAGE)
         page = min(max(1, page), pages)
@@ -307,7 +313,7 @@ class BuildViews:
             nav = '<p class="sub">%s Page %d of %d %s</p>' % (
                 ('<a href="%s/builds?page=%d">&larr; Newer</a> ·' % (D().ROOT, page - 1)) if page > 1 else '', page, pages,
                 ('· <a href="%s/builds?page=%d">Older &rarr;</a>' % (D().ROOT, page + 1)) if page < pages else '')
-        return self.terminal_html() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
+        return self.terminal_html() + self.projects_section() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
 
     def build_review_html(self, b, can_act):
         p = b['plan'] or {}
@@ -528,3 +534,5 @@ const ap=$('#b-approve');if(ap)ap.addEventListener('click',async()=>{if(ap.disab
  ap.disabled=false;});
 })();
 '''
+
+JS = JS + PROJECTS_JS     # X-LAB packet 13: the project page's actions
