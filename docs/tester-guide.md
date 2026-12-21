@@ -1,4 +1,4 @@
-# Tester guide: PROCURATOR-X Preview 1 on a new workbench box
+# Tester guide: PROCURATOR-X Preview 1 (0.3.1) on a new workbench box
 
 This guide takes a new user from a working PROCURATOR droplet to a first verified draft pull request, built on a workbench box of their own. Expect about an hour.
 
@@ -7,15 +7,15 @@ Keep a run sheet as you go:
 - every prompt and what you answered;
 - every error and what fixed it.
 
-It is the most useful thing you can send back. What this release does and does not do: `docs/preview-1.md`.
+It is the most useful thing you can send back. A blank run sheet: `docs/run-sheet.md`. What this release does and does not do: `docs/preview-1.md`. At the end, run `x-report.sh` on both boxes (section 9).
 
 ## What you need
 
 | Item | Detail |
 |---|---|
-| A PROCURATOR droplet | Core `>=0.58.5 <0.59.0`, installed and through its setup page (Core's README). 8 GB of memory |
-| A second droplet for the workbench box | 4 vCPU, 8 GB, Ubuntu 24.04, SSH by key. Not the PROCURATOR droplet: the installer refuses to run there |
-| A computer that can SSH to the PROCURATOR droplet as root | Your Mac or PC. It registers the box's key once |
+| A PROCURATOR droplet | Core `>=0.58.6 <0.59.0`, installed and through its setup page (Core's README). 8 GB of memory. `sudo procurator version` shows the release |
+| A second droplet for the workbench box | 4 vCPU, 8 GB, Ubuntu 24.04. Not the PROCURATOR droplet: the installer refuses to run there |
+| Each droplet's console | Your provider's web console (DigitalOcean: the droplet's **Console**) or SSH. No other computer needs root SSH to the droplet |
 | A Claude Pro or Max plan | Claude Code on the box runs on your plan. No API key is ever put on the box |
 | A GitHub account | One test repository, and a fine-grained token limited to it |
 
@@ -24,7 +24,7 @@ It is the most useful thing you can send back. What this release does and does n
 As root on the PROCURATOR droplet:
 
 ```
-git clone --branch v0.3.0 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.1 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -44,12 +44,16 @@ PROCURATOR first says whether it accepts this release. The script saves what it 
 
 ## 3. Install the workbench box
 
-On the new droplet, as root:
+On the new droplet, as root. Download the installer and the checksums from the release, check the installer, then run it with your PROCURATOR droplet's address:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/Primaris-Research-Group/procurator-x/v0.3.0/integrations/builder/dist/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.1/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.1/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh
 ```
+
+`sha256sum` must print `install-procurator-builder-server.sh: OK`. If it does not, stop and report it.
 
 The installer does five things:
 - installs git, gh, Python, tmux and ttyd;
@@ -58,19 +62,19 @@ The installer does five things:
 - installs Claude Code for that user;
 - starts the builder.
 
-It ends with **"7/7 What you do next"** and a line that starts `PROCURATOR_HOST=... bash bin/setup-builder.sh --enroll`. Copy that line.
+It ends with **"7/7 What you do next"** and a line that starts `sudo procurator machine add workbench`. Copy that line.
 
 ## 4. Register the box with your PROCURATOR droplet (once)
 
-On the computer that can SSH to the PROCURATOR droplet as root:
+On the **PROCURATOR droplet's** console, paste the line the installer printed:
 
 ```
-git clone https://github.com/Primaris-Research-Group/procurator-core.git
-cd procurator-core
-PROCURATOR_HOST=root@<your PROCURATOR droplet> bash bin/setup-builder.sh --enroll workbench 'ssh-ed25519 AAAA…'
+sudo procurator machine add workbench 'ssh-ed25519 AAAA…' --builder
 ```
 
-This is the line the installer printed. It puts one restricted key line on the droplet: the box can only run the build relay, with no shell and no forwarding. It then waits for the box's first check-in. **Pass:** the box shows on the dashboard as a builder.
+It puts one restricted key line on the droplet: the box can only run the build relay, with no shell and no forwarding. It then waits for the box's first check-in (the box retries every 30 seconds). **Pass:** it prints `Workbench checked in … s ago · worker 1.8.1`, `sudo procurator machine list` shows `workbench … builder`, and the dashboard's Builds tab lists the box.
+
+If it prints `No check-in yet`, run on the box: `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check`, and note what it says.
 
 ## 5. Sign the box in
 
@@ -113,8 +117,18 @@ Do not add `lab: required` to the plan: the lab is not available in this preview
 | What | How |
 |---|---|
 | The add-on | On the PROCURATOR droplet: `sudo bash install-x.sh --undo` (back to what was there) or `--remove` |
-| The box | On the box: `sudo bash install-procurator-builder-server.sh --remove`, then in your procurator-core clone `PROCURATOR_HOST=root@<droplet> bash bin/setup-builder.sh --uninstall workbench` |
+| The box | On the box: `sudo bash install-procurator-builder-server.sh --remove`, then on the PROCURATOR droplet: `sudo procurator machine remove workbench --builder` |
 | The terminal | On the PROCURATOR droplet: `sudo bash x-terminal.sh off` |
+
+## 9. Collect the report
+
+On each box, from your procurator-x clone (on the workbench box, download `x-report.sh` from the release as in step 3):
+
+```
+sudo bash x-report.sh > x-report-$(hostname).txt
+```
+
+It collects versions, `procurator doctor`, the edition, the builder's status and the end of the install logs. It never includes keys, tokens, mail, transcripts or the contents of your repositories, and it hides anything that looks like a key or token. Read it before you send it with your run sheet.
 
 ## When something goes wrong
 

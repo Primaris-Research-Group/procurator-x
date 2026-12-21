@@ -31,7 +31,7 @@ THOME=/var/lib/$TUSER
 PORT=7681
 BEGIN='# BEGIN procurator-x terminal'
 END='# END procurator-x terminal'
-[[ -d $STATE ]] || fail "No build folder ($STATE). Register a builder first (bin/setup-builder.sh --enroll, see docs/tester-guide.md)."
+[[ -d $STATE ]] || fail "No build folder ($STATE). Register a builder first (sudo procurator machine add NAME KEY --builder; see docs/tester-guide.md)."
 
 caddy_owned() { [[ -f $CADDY ]] && head -1 $CADDY | grep -q 'Written by bin/install.sh'; }
 

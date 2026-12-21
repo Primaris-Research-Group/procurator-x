@@ -10,14 +10,14 @@ PROCURATOR-X adds code builds to [PROCURATOR](https://github.com/Primaris-Resear
 Composer's interview) becomes a verified draft pull request, built on your own Mac or Windows PC by Claude Code or Codex.
 You approve each build, follow it live, steer it, and answer its questions; nothing is merged or deployed by it.
 
-**0.3.0 is Preview 1, for testers** (`docs/preview-1.md`). Builds and master runs work: the workbench box (a server of its
+**0.3.1 is Preview 1, for testers** (`docs/preview-1.md`). Builds and master runs work: the workbench box (a server of its
 own where Claude Code runs on your Claude plan) and a MASTER.md of end goals that the box keeps building, testing and
 tightening until every goal check passes and two rigor passes find nothing, with one approval at the start and one draft
 pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
 experiments, team schedules and model-designed scenarios ship as code but are **not available in this preview**.
-Standing up a box step by step: `docs/tester-guide.md`.
+Installing: `docs/install.md`; standing up a box step by step, with the checks: `docs/tester-guide.md`.
 
-It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.58.5 <0.59.0`, layer interface 1), and it only adds files:
+It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.58.6 <0.59.0`, layer interface 1), and it only adds files:
 the builds connector, the Builds tab, the build-action channel, the master-run orchestrator and the builder worker.
 
 ## Install
@@ -26,15 +26,17 @@ the builds connector, the Builds tab, the build-action channel, the master-run o
 2. On the PROCURATOR droplet, as root, check out this release, then install it:
 
    ```
-   git clone --branch v0.3.0 https://github.com/Primaris-Research-Group/procurator-x.git
+   git clone --branch v0.3.1 https://github.com/Primaris-Research-Group/procurator-x.git
    cd procurator-x && sudo bash install-x.sh
    ```
 
    PROCURATOR first says whether it takes this release; the script then saves what it replaces, copies the add-on's files and
    restarts PROCURATOR with them. The Builds tab appears on the dashboard. `sudo bash install-x.sh --undo` goes back; `--remove`
    takes the add-on off.
-3. Set up a builder on your Mac or Windows PC, or the workbench box (`integrations/builder/dist/install-procurator-builder-server.sh`,
-   see `docs/master-runs.md`). Builders pull approved work over their own restricted key; PROCURATOR never runs anything on them.
+3. Set up a builder: the workbench box (a second server; its installer is a release asset, `install-procurator-builder-server.sh`,
+   with `SHA256SUMS.txt`), or your Mac or Windows PC. Register it with the one line its installer prints, on the PROCURATOR
+   droplet's console: `sudo procurator machine add NAME 'KEY' --builder`. Builders pull approved work over their own
+   restricted key; PROCURATOR never runs anything on them. Step by step: `docs/install.md`.
 
 ## What is in this repository
 
@@ -46,10 +48,12 @@ integrations/web-plugin/         builds.mjs: build_prepare, build_status, build_
                                  master.mjs: master_prepare, /masterstatus, /masterpause, /masterresume, /masteranswer, ...
 integrations/builder/            worker.py (the builder), master.py (master runs, workbench box), the Windows and server installers, tests
 x-terminal.sh                    the dashboard terminal's route and tunnel user, run on the PROCURATOR droplet
+x-report.sh                      what a tester sends back from either box (versions, health, logs; no keys, tokens or mail)
 config/                          BUILD.example.md, MASTER.example.md
 fixtures/x-fixture-repo/         the lab repository for the live gates, and its four BUILD packets
 docs/builds.md                   how builds work, the BUILD.md format, approvals and limits
 docs/master-runs.md              the workbench box, MASTER.md, the loop, its guards and the proof still to run
+docs/install.md, docs/tester-guide.md, docs/run-sheet.md   installing, testing step by step, and the sheet to fill in
 ```
 
 ## Tests

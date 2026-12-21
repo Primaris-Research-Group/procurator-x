@@ -35,6 +35,8 @@ jobs:
         run: |
           bash -n install-x.sh
           bash -n x-terminal.sh
+          bash -n x-report.sh
+          bash -n .github/ci/install-gate-x.sh
           bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
           bash -n integrations/builder/dist/install-procurator-builder-server.sh
           python3 integrations/builder/bundle.py
@@ -43,12 +45,12 @@ jobs:
       - name: no Python bytecode in the repository
         run: test -z "$(git ls-files -- '*__pycache__*' '*.py[cod]')"
       - name: the CI helper's own tests
-        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 9 test_suites
+        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 18 test_suites test_release_assets
       - name: the fixture repository's own tests
         run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
       - name: X's suites that need no Core
         run: |
-          python3 .github/ci/suites.py run --name x-tests --dir tests --min 38 test_scorecard test_lab_example test_preview_gate
+          python3 .github/ci/suites.py run --name x-tests --dir tests --min 45 test_scorecard test_lab_example test_preview_gate test_x_report
           python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
             test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
             test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator

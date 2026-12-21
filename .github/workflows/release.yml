@@ -1,0 +1,60 @@
+name: release
+# PROCURATOR-X 0.3.1 (installer plan I4): on a version tag vX.Y.Z, the files a tester downloads become the GitHub release's assets:
+#   install-procurator-builder-server.sh   the workbench box (worker.py and master.py embedded)
+#   install-procurator-builder-wsl.sh      a Windows PC's builder, inside Ubuntu (WSL)
+#   x-report.sh                            the report a tester sends back (keys and tokens hidden)
+#   procurator-x-X.Y.Z.tar.gz              the source at the tag
+#   SHA256SUMS.txt
+# Nothing is published unless the tag is RELEASE.json's version, the manifest and RELEASE.json name the same Core range, and
+# the two installers are exactly what bundle.py makes from the sources at the tag (the date line aside). The names stay fixed,
+# so releases/download/vX.Y.Z/<name> and releases/latest/download/<name> work in the guides. Run by hand for a tag that
+# exists: Actions > release > Run workflow.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag: {description: 'Existing tag to publish, e.g. v0.3.1', required: true}
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # this job only: create the release and upload its files
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.event.inputs.tag || github.ref }}', persist-credentials: false}
+      - name: the tag is this release
+        run: python3 .github/ci/release_assets.py check "$TAG"
+      - name: the installers are what their sources make
+        run: |
+          bash -n integrations/builder/dist/install-procurator-builder-server.sh
+          bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
+          bash -n x-report.sh
+          python3 integrations/builder/bundle.py
+          git diff --exit-code -I 'Generated [0-9]{4}-[0-9]{2}-[0-9]{2} with worker' integrations/builder/dist/
+          git checkout -- integrations/builder/dist/
+      - name: collect the files
+        run: |
+          python3 .github/ci/release_assets.py collect "$TAG" out
+          (cd out && sha256sum --check SHA256SUMS.txt)
+          python3 .github/ci/release_assets.py notes "$TAG" > notes.md
+          cat notes.md
+      - name: publish the release
+        run: |
+          VER="${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+            if [ -z "$(gh release view "$TAG" --json body -q .body | tr -d '[:space:]')" ]; then gh release edit "$TAG" --notes-file notes.md; fi
+          else
+            gh release create "$TAG" out/* --title "PROCURATOR-X ${VER} (Preview 1)" --notes-file notes.md --verify-tag
+          fi
