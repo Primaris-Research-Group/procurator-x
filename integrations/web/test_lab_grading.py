@@ -292,8 +292,9 @@ class HeldOut(Base):
         self.assertEqual((res['v1']['base']['status'], res['v1']['candidate']['status']), ('failed', 'passed'))
         self.assertEqual(res['v1']['base']['failed'], ['one_item', 'one_mutation'])
         shown = json.dumps(res)
-        for secret in ('expect', '4242', 'H-$sku', 'restart_before_retry', '"rows"'):
+        for secret in ('expect', 'H-$sku', 'restart_before_retry', '"rows"'):
             self.assertNotIn(secret, shown)
+        self.assertNotRegex(shown, r'(?<![0-9A-Za-z])4242(?![0-9A-Za-z])', 'the held-out seed, as a number of its own')
         for c in lab['resolved']['cases']:
             self.assertNotIn('cart-private', json.dumps(L.case_description(lab['resolved'], c['id'], CAT)))
         variant_jobs = [j for j in self.pool.jobs if j.get('variant')]

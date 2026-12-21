@@ -3,6 +3,7 @@ a synthetic held-out suite in a temporary private directory. Nothing is provisio
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,11 @@ GRADERS = G.load_graders()
 HOLDOUT = {'suite': 'cart-private-v1', 'variants': [
     {'id': 'v1', 'scenario': 'cart.retry.v1', 'seed': 4242, 'grader': 'persisted-once.v1', 'expect': {'rows': 1},
      'script': {'version': 'holdout', 'steps': [{'op': 'add', 'sku': '$sku', 'qty': 1, 'lose_response': 1}, {'op': 'view'}]}}]}
+
+
+def shows_seed(obj, seed=4242):
+    """Does the held-out seed appear as a number of its own? (Digests and ids are hex: '4242' inside one is chance, not a leak.)"""
+    return bool(re.search(r'(?<![0-9A-Za-z])%d(?![0-9A-Za-z])' % seed, json.dumps(obj)))
 
 
 def plan_for(root):
@@ -92,8 +98,9 @@ class Incidents(Base):
         self.assertIn({'predicate': 'one_item', 'expected': 1, 'observed': 2}, task['expected_actual'])
         self.assertTrue(task['transitions'] and task['logs'])
         shown = json.dumps(task)
-        for hidden in ('4242', 'cart-private', '"expect"'):
+        for hidden in ('cart-private', '"expect"'):
             self.assertNotIn(hidden, shown)
+        self.assertFalse(shows_seed(task))
         before = json.dumps(inc['record'], sort_keys=True)
         self.round(self.broken[1], attempt0=90)
         self.assertEqual(json.dumps(self.inc.get(iid)['record'], sort_keys=True), before, 'an incident never changes')
@@ -142,8 +149,9 @@ class Repairs(Base):
         self.assertEqual(out['steps'][-1]['failed'], {'v1': ['one_item', 'one_mutation']})
         self.assertEqual(self.inc.get(iid)['status'], 'repairing', 'not verified')
         shown = json.dumps(out)
-        for hidden in ('4242', '"expect"', 'holdout', '"script"'):
+        for hidden in ('"expect"', 'holdout', '"script"'):
             self.assertNotIn(hidden, shown, 'the held-out variant stays hidden')
+        self.assertFalse(shows_seed(out), 'the held-out seed stays hidden')
         fin = I.final_receipt(self.svc, self.plan, self.digest, self.cat, self.base, self.overfit1,
                               {'base': self.tar[self.base], 'candidate': self.tar[self.overfit1]}, GRADERS, self.inc, self.private, attempt0=700)
         self.assertEqual((fin['held_out'], fin['verdict']), ({'v1': 'failed'}, 'NEEDS_CHANGES'), 'the head is not verified either')
