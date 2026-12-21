@@ -11,11 +11,12 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # b0bad719 is Core release/0.58.6, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
+  # 1b8273d2 is Core branch ma/00-baseline-and-switches (v0.4.0 work): Core release/0.58.6 plus the multi-agent switches,
+  # capability negotiation, the shared fixtures and the CI discovery check. Before that the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
   # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
   # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
-  CORE_SHA: b0bad7192f3593457b1c475f40031b967f8ffb64
+  CORE_SHA: 1b8273d2d679abd6042d22a112f060ef27e09994
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
@@ -46,7 +47,7 @@ jobs:
       - name: no Python bytecode in the repository
         run: test -z "$(git ls-files -- '*__pycache__*' '*.py[cod]')"
       - name: the CI helper's own tests
-        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 18 test_suites test_release_assets
+        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 20 test_suites test_release_assets test_discovery
       - name: the fixture repository's own tests
         run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
       - name: X's suites that need no Core
@@ -87,7 +88,7 @@ jobs:
           python3 -m pip install "cryptography==50.0.0"
           python3 -c "import cryptography; print(cryptography.__version__)"
       - name: install-x.sh against a clean Core (install, undo, remove, refusal)
-        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 3 test_install_x
+        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 7 test_install_x test_multi_agent_fixture
       - name: lay X over Core
         run: |
           python3 - <<'PY'
