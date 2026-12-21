@@ -5,9 +5,14 @@ fresh labs. Each case runs twice, so a failure is reproduced before it is report
 revisions and what the failures are:
   product      the candidate fails a case the base passes, or one the plan expects the change to fix: one incident, one repair
                objective, however often it is reported again on the same lineage
-  baseline     both revisions fail a case the plan did not expect to fail: labeled apart, for the owner; no code edit
-  infrastructure  the lab produced no result: for the operator; no code edit
-  flaky        the same inputs passed and failed: investigated; no code edit
+  baseline     both revisions fail a case the plan did not expect to fail, or the base contradicts what the plan says about
+               it (fails a case it must pass, passes one it must fail): labeled apart, for the owner; no code edit
+  infrastructure  the lab produced no result, or a result lost its retained proof: for the operator; no code edit
+  flaky        the same inputs passed and failed (on either revision): investigated; no code edit
+
+S01: every round checks each graded result against the bytes the controller kept (lab_grade.proof_problems), and a case the plan
+says must pass on the base counts only with a passing baseline. A final receipt is issued only after its round's proof is checked
+again and every declared held-out variant gave a result; lab trouble there is BLOCKED, never a product failure.
 
 An incident is immutable once created. It holds:
   - its id, the parent revision and the lineage;
@@ -180,9 +185,24 @@ def _runs(svc, plan, plan_digest, case_id, base, cand, archives, attempt0, grade
     return envs, grades
 
 
+def _proof(svc, plan):
+    return lambda env: G.proof_problems(env, plan, svc.artifacts)
+
+
+def _baseline_trouble(c, bst):
+    """S01: the incident kind when the candidate passed but the baseline does not show what the plan says about it, else None."""
+    want = {'pass': 'passed', 'fail': 'failed'}.get(c['expect_baseline'])
+    if want is None or bst == want:
+        return None
+    if bst == 'flaky':
+        return 'flaky'
+    return 'baseline' if bst in ('passed', 'failed') else 'infrastructure'
+
+
 def evaluate(svc, plan, plan_digest, catalog, base, cand, archives, graders, incidents, lineage, owner, allowed_files,
              attempt0=1, project=None):
-    """One lab round on (base, candidate). Returns {'receipt', 'incidents': [...], 'new': [...], 'joined': [...]}."""
+    """One lab round on (base, candidate). Returns {'receipt', 'incidents': [...], 'new': [...], 'joined': [...], 'envelopes',
+    'unproven': ids of graded envelopes whose retained bytes do not hold}."""
     envs, by_case = [], {}
     for i, c in enumerate(plan['cases']):
         if not c['enabled']:
@@ -191,8 +211,10 @@ def evaluate(svc, plan, plan_digest, catalog, base, cand, archives, graders, inc
         envs += e
         by_case[c['id']] = (e, g)
     current = {'plan': plan_digest, 'base_sha': base, 'candidate_sha': cand, 'image': plan['template']['image']}
-    decision = E.decide(plan, envs, current)
-    out = {'receipt': receipt(plan_digest, base, cand, decision, envs), 'incidents': [], 'new': [], 'joined': []}
+    proof = _proof(svc, plan)
+    decision = E.decide(plan, envs, current, proof=proof)
+    out = {'receipt': receipt(plan_digest, base, cand, decision, envs), 'incidents': [], 'new': [], 'joined': [], 'envelopes': envs,
+           'unproven': sorted(x['id'] for x in envs if x['status'] in ('passed', 'failed') and proof(x))}
     for c in plan['cases']:
         if not c['enabled'] or not c['required']:
             continue
@@ -204,8 +226,12 @@ def evaluate(svc, plan, plan_digest, catalog, base, cand, archives, graders, inc
             kind = 'flaky'
         elif st == 'failed':
             kind = 'baseline' if bst == 'failed' and c['expect_baseline'] != 'fail' else 'product'
+        elif any(proof(x) for x in e if x['status'] in ('passed', 'failed')):
+            kind = 'infrastructure'                          # a pass whose retained bytes are gone or changed proves nothing
         else:
-            continue
+            kind = _baseline_trouble(c, bst)
+            if kind is None:
+                continue
         cand_grades = [g['candidate'] for g in grades if g.get('candidate')]
         fails = [x for x in cand_grades if x['status'] == 'failed']
         if kind == 'product' and (len(fails) < REPRODUCE or len({canon(_failure(x)) for x in fails}) != 1):
@@ -259,7 +285,9 @@ def check_repair(svc, plan, plan_digest, catalog, inc_id, fix_sha, archives, gra
     steps, ok = [], True
     envs, grades = _runs(svc, plan, plan_digest, r['case'], r['parent'], fix_sha, arch, attempt0 + 10 * n, graders)
     same = [g['candidate'] for g in grades if g.get('candidate')]
-    passed = len(same) == REPRODUCE and all(x['status'] == 'passed' for x in same)
+    proof = _proof(svc, plan)
+    passed = len(same) == REPRODUCE and all(x['status'] == 'passed' for x in same) and \
+        not any(proof(e) for e in envs if e['status'] in ('passed', 'failed'))   # S01: a pass without its kept bytes proves nothing
     steps.append({'step': 'reproduction', 'passed': passed, 'envelopes': [e['id'] for e in envs]})
     ok &= passed
     after = list(envs)
@@ -269,7 +297,7 @@ def check_repair(svc, plan, plan_digest, catalog, inc_id, fix_sha, archives, gra
         kept = incidents.regressions()['cases']
         reg_ok = reg['receipt']['cases'].get(r['case']) == 'passed' and all(
             st == 'passed' for c, st in reg['receipt']['cases'].items()
-            if next(x for x in plan['cases'] if x['id'] == c)['required'])
+            if next(x for x in plan['cases'] if x['id'] == c)['required']) and not reg['unproven']
         steps.append({'step': 'regression set', 'passed': reg_ok, 'receipt': reg['receipt']['digest'], 'kept_cases': len(kept)})
         ok &= reg_ok
     if ok and plan.get('holdout_suite'):                     # the held-out variants: only which checks failed is ever recorded
@@ -283,7 +311,7 @@ def check_repair(svc, plan, plan_digest, catalog, inc_id, fix_sha, archives, gra
     if ok:
         before = r['before']
         after_receipt = receipt(plan_digest, r['parent'], fix_sha, E.decide(plan, after, {'plan': plan_digest, 'base_sha': r['parent'],
-                                'candidate_sha': fix_sha, 'image': plan['template']['image']}), after, kind='repair',
+                                'candidate_sha': fix_sha, 'image': plan['template']['image']}, proof=proof), after, kind='repair',
                                 extra={'incident': inc_id, 'before_receipt': before['receipt']})
         regression = incidents.add_regression({'incident': inc_id, 'case': r['case'], 'scenario': r['scenario'], 'seed': r['seed'],
                                                'plan': plan_digest, 'parent': r['parent'], 'fix': fix_sha})
@@ -314,14 +342,37 @@ class _Scratch:
 
 
 def final_receipt(svc, plan, plan_digest, catalog, base, head, archives, graders, incidents, private_dir=None, attempt0=500):
-    """A fresh receipt for the final integrated head: every case, the kept regression cases and the held-out variants."""
+    """A fresh receipt for the final integrated head: every case, the kept regression cases and the held-out variants.
+    S01: the verdict is the most severe of the round's, the held-out variants' and a second proof check made just before the
+    receipt is issued. A declared held-out suite that is missing, unapproved, empty, or whose variants gave no result is BLOCKED;
+    only a held-out variant that ran and failed is NEEDS_CHANGES. Reasons name variants by id only, never their contents."""
     rnd = evaluate(svc, plan, plan_digest, catalog, base, head, archives, graders, _Scratch(), 'final', 'owner', [], attempt0=attempt0)
     hold = G.run_holdout(svc, 'lab', plan, plan_digest, private_dir, base, head, archives, attempt0 + 99, graders) if plan.get('holdout_suite') else {}
-    held_ok = '(suite)' not in hold and all(v.get('candidate', {}).get('status') == 'passed' for k, v in hold.items())
-    verdict = rnd['receipt']['verdict'] if held_ok else 'BLOCKED' if '(suite)' in hold else 'NEEDS_CHANGES'
+    reasons = []
+    if plan.get('holdout_suite'):
+        if '(suite)' in hold:
+            reasons.append(['BLOCKED', 'the held-out suite could not run on this controller'])
+        elif not hold:
+            reasons.append(['BLOCKED', 'the held-out suite ran no variant: nothing hidden was checked'])
+    for k, v in sorted(hold.items()):
+        if k == '(suite)':
+            continue
+        st = (v.get('candidate') or {}).get('status')
+        if st == 'failed':
+            reasons.append(['NEEDS_CHANGES', 'held-out variant %s fails on the head' % k])
+        elif st != 'passed':
+            reasons.append(['BLOCKED', 'held-out variant %s gave no result on the head' % k])
+    proof = _proof(svc, plan)
+    for e in sorted(rnd['envelopes'], key=lambda e: e['id']):            # the round's bytes, checked again just before issuing
+        bad = proof(e) if e['status'] in ('passed', 'failed') else []
+        if bad:
+            reasons.append(['BLOCKED', 'case %s: the %s %s attempt %d has no retained proof at issue time: %s' % (
+                e['case'], e['target'], e['status'], e['attempt'], '; '.join(bad)[:300])])
+    codes = {rnd['receipt']['verdict']} | {r[0] for r in reasons}
+    verdict = next(v for v in E.VERDICTS if v in codes)
     body = {'kind': 'final', 'head': head, 'base': base, 'plan': plan_digest, 'round': rnd['receipt']['digest'], 'verdict': verdict,
             'held_out': {k: v.get('candidate', {}).get('status') for k, v in hold.items() if k != '(suite)'},
-            'regressions': incidents.regressions()['version']}
+            'reasons': reasons, 'regressions': incidents.regressions()['version']}
     return dict(body, digest=digest(body))
 
 

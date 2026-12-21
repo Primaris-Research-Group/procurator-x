@@ -6,8 +6,14 @@ times, a status with reasons, artifact references with their digests, usage, cle
 
     check(env, plan)                      -> [] or the problems that make an envelope malformed
     classify(env, plan, current, now)     -> 'usable' | 'rejected' | 'stale' | 'expired', with a reason
-    decide(plan, envelopes, current, now) -> the run's verdict, a terminal status for every case, and every envelope that did
-                                             not count, kept for inspection
+    decide(plan, envelopes, current, now, proof=None)
+                                          -> the run's verdict, a terminal status for every case, and every envelope that did
+                                             not count, kept for inspection. `proof` (the controller's retained-bytes check,
+                                             lab_grade.proof_problems) blocks a case whose counted result lost its bytes.
+
+S01: a case the plan says must pass on the base counts only with a passing baseline on the current inputs; a failed baseline is
+BASELINE_FAILURE and an absent, blocked, rejected, expired, stale or flaky one is inconclusive. One result counts once: a second
+usable envelope with the same case and target and the same attempt number, lab or trace bytes is a copy, kept for inspection.
 
 Rejected, stale and expired evidence is listed under 'inspectable' and never counts toward a verdict, so it cannot turn a run
 green. `plan` is the resolved plan (lab_plan.resolve); `current` is {'plan': digest, 'base_sha', 'candidate_sha', 'image'}.
@@ -158,20 +164,41 @@ def clean_rounds(attempts):
     return n
 
 
-def decide(plan, envelopes, current, now=None):
+def _identities(env):
+    """What makes an attempt one result (S01): its attempt number, its lab and its trace bytes, within one case and target.
+    A second usable envelope sharing any of them is a copy of a result already counted."""
+    case, target = env['case'], env['target']
+    out = [((case, target, 'attempt', env['attempt']), 'attempt %d' % env['attempt'])]
+    if env['lab_id'] != 'none':                       # 'none': no lab was leased, so there is no lab to share
+        out.append(((case, target, 'lab', env['lab_id']), 'lab %s' % env['lab_id']))
+    out += [((case, target, 'trace', a['sha256']), 'trace bytes') for a in env['artifacts'] if a['kind'] == 'trace']
+    return out
+
+
+def decide(plan, envelopes, current, now=None, proof=None):
     """{'verdict', 'green', 'reasons': [[code, text]], 'cases': {id: {...}}, 'inspectable': [...]}. Every reason is kept when
-    outcomes overlap; the verdict is the most severe of them. Draft delivery is separate: a blocked run can still deliver a draft."""
-    usable, inspect, seen = {}, [], set()
+    outcomes overlap; the verdict is the most severe of them. Draft delivery is separate: a blocked run can still deliver a draft.
+
+    `proof(env)`, when the controller gives it, returns the problems with a result's retained bytes ([] when they hold). A counted
+    result without its proof keeps counting as what it reported (a failure stays a failure), and its case is also BLOCKED."""
+    usable, inspect, seen, ident = {}, [], set(), {}
     for env in envelopes:
         kind, why = classify(env, plan, current, now)
         eid = env.get('id') if isinstance(env, dict) else None
         if kind == 'usable' and eid in seen:
             kind, why = 'rejected', 'duplicate envelope id'
+        elif kind == 'usable':
+            same = next(((ident[k], what) for k, what in _identities(env) if k in ident), None)
+            if same:
+                kind, why = 'rejected', 'a copy of envelope %s (same case, target and %s): one result counts once' % same
         if kind != 'usable':
             inspect.append({'id': eid, 'case': env.get('case') if isinstance(env, dict) else None, 'kind': kind, 'why': why,
-                            'status': env.get('status') if isinstance(env, dict) else None})
+                            'status': env.get('status') if isinstance(env, dict) else None,
+                            'target': env.get('target') if isinstance(env, dict) else None})
             continue
         seen.add(eid)
+        for k, _ in _identities(env):
+            ident[k] = eid
         usable.setdefault((env['case'], env['target']), []).append(env)
     reasons, cases = [], {}
     for c in plan['cases']:
@@ -204,11 +231,24 @@ def decide(plan, envelopes, current, now=None):
                 reasons.append(['BLOCKED', 'case %s has %d of %d clean rounds on fresh labs' % (cid, rounds, plan['clean_rounds'])])
             if c['expect_baseline'] == 'fail' and bst != 'failed':
                 reasons.append(['BLOCKED', 'case %s: the failure was not reproduced on the baseline (%s); a fix is not proven' % (cid, bst or 'not run')])
-            if c['expect_baseline'] == 'pass' and bst == 'failed':
-                reasons.append(['BASELINE_FAILURE', 'case %s fails on the baseline, which was expected to pass' % cid])
+            if c['expect_baseline'] == 'pass' and bst != 'passed':      # S01: only a passing baseline proves "passes on the base"
+                if bst == 'failed':
+                    reasons.append(['BASELINE_FAILURE', 'case %s fails on the baseline, which was expected to pass' % cid])
+                elif bst == 'flaky':
+                    reasons.append(['BLOCKED', 'case %s must pass on the baseline, but the baseline both passed and failed; inconclusive' % cid])
+                elif bst is None and any(i['case'] == cid and i['target'] == 'base' and i['kind'] == 'stale' for i in inspect):
+                    reasons.append(['STALE', 'case %s has only baseline evidence for older inputs' % cid])
+                else:
+                    reasons.append(['BLOCKED', 'case %s must pass on the baseline, but the baseline gave no result (%s); inconclusive' % (cid, bst or 'not run')])
         open_cleanup = sorted({a['lab_id'] for a in cand + base if a['cleanup'] != 'done'})
         if open_cleanup:
             reasons.append(['BLOCKED', 'case %s: cleanup not confirmed for lab %s' % (cid, ', '.join(open_cleanup))])
+        if proof is not None:
+            for a in sorted(cand + base, key=lambda a: (a['target'], a['attempt'])):
+                bad = proof(a) if a['status'] in ('passed', 'failed') else []
+                if bad:
+                    reasons.append(['BLOCKED', 'case %s: the %s %s attempt %d has no retained proof: %s' % (
+                        cid, a['target'], a['status'], a['attempt'], '; '.join(bad)[:300])])
     for c in plan['cases']:                       # every required case ends in a terminal state; nothing is left pending
         if c['required'] and cases[c['id']]['status'] not in TERMINAL:
             raise RuntimeError('case %s has no terminal state' % c['id'])
