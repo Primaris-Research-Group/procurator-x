@@ -523,7 +523,9 @@ test('X-LAB packet 09: an enrolled run\'s lab requests reach the controller with
     assert.equal(sent.some(m => m.message.includes('the lab on this droplet')), enrolled, 'the plan the owner approves says whether the lab is required');
     builds.approve(out.id, builds.find(builds.read(), out.id).hash);
     const asked = [];
-    builds.orchestrate = async a => { asked.push(a); return {lab: {candidate: a.candidate, verdict: 'VERIFIED'}, incidents: []}; };
+    // S02: the positive mock is a protocol-2 answer whose final block the controller resolved for this run, project, base and head.
+    const final = a => ({protocol: 'procurator-x/lab@2', kind: 'final', ref: 'f'.repeat(16), verdict: 'VERIFIED', run: a.run, project: a.repo, base: a.base, head: a.candidate, plan: '1'.repeat(16), config: '2'.repeat(16)});
+    builds.orchestrate = async a => { asked.push(a); return {lab: {candidate: a.candidate, verdict: 'VERIFIED', receipt: 'e'.repeat(16), final: final(a)}, incidents: [], other: [], repairs: {}, protocol: 'procurator-x/lab@2'}; };
     fs.writeFileSync(path.join(dir, 'claims', out.id + '.json'), '{}');
     fs.writeFileSync(path.join(dir, 'reports', out.id + '.json'), JSON.stringify({status: 'running', builder: 'workbench', summary: ''}));
     const data = JSON.stringify({candidate: 'c'.repeat(40), base: 'not a sha', round: 2, repaired: ['inc-' + 'a'.repeat(16), '../../etc'], journal: 'secret'});
@@ -533,12 +535,48 @@ test('X-LAB packet 09: an enrolled run\'s lab requests reach the controller with
     const notes = fs.readdirSync(path.join(dir, 'notes', out.id)).map(f => JSON.parse(fs.readFileSync(path.join(dir, 'notes', out.id, f), 'utf8')).text);
     if (enrolled) {
       assert.deepEqual(asked, [{kind: 'lab', run: out.id, repo: 'example-user/demo', candidate: 'c'.repeat(40), base: null, round: 2, repaired: ['inc-' + 'a'.repeat(16)]}]);
-      assert.match(notes[0], /^ORCH dddd0004 \{"lab":\{"candidate":"c{40}","verdict":"VERIFIED"\},"incidents":\[\]\}$/);
+      assert.ok(notes[0].startsWith('ORCH dddd0004 ') && notes[0].length <= 2000, notes[0]);
+      const back = JSON.parse(notes[0].slice('ORCH dddd0004 '.length));
+      assert.deepEqual(back.lab.final, final(asked[0]), 'the final block reaches the box unchanged');
+      assert.equal(back.lab.final.run, out.id); assert.equal(back.lab.final.project, 'example-user/demo');
     } else {
       assert.deepEqual(asked, [], 'a run that is not enrolled never reaches the lab');
       assert.match(notes[0], /^ORCH dddd0004 \{"error":"this run is not enrolled in the lab"\}$/);
     }
   }
+});
+
+test('S02: the largest lab answer the controller sends fits the relay note unchanged, and its final block is never cut', () => {
+  const long = n => ({id: 'inc-' + n.toString(16).padStart(16, '0'), status: 'open', title: 'T'.repeat(60), paths: ['src/'], detail: 'D'.repeat(120)});
+  const final = {protocol: 'procurator-x/lab@2', kind: 'final', ref: 'f'.repeat(16), verdict: 'VERIFIED', run: 'd'.repeat(16), project: 'example-user/demo',
+                 base: 'b'.repeat(40), head: 'c'.repeat(40), plan: '1'.repeat(16), config: '2'.repeat(16)};
+  for (const a of [{lab: {candidate: 'c'.repeat(40), verdict: 'VERIFIED', receipt: 'e'.repeat(16), final}, incidents: [], other: [], repairs: {['inc-' + 'a'.repeat(16)]: 'verified'}, protocol: final.protocol},
+                   {lab: {candidate: 'c'.repeat(40), verdict: 'NEEDS_CHANGES', receipt: 'e'.repeat(16), why: 'W'.repeat(160)}, incidents: [1, 2, 3].map(long), other: [], repairs: {}, protocol: final.protocol}]) {
+    const note = M.fitNote('abcd0123', a);
+    assert.ok(note.length <= 2000);
+    assert.deepEqual(JSON.parse(note.slice('ORCH abcd0123 '.length)), a, 'a lab answer within the limit is relayed as it is');
+  }
+});
+
+test('S02: the messenger and the dashboard show the box\'s T7 reason and tested commit as its report has them', () => {
+  const {dir, builds} = fixture(); workbench(dir, {contract: 3});
+  const tested = 'c'.repeat(40), id = 'd'.repeat(16);
+  const gap = 'T7 the lab: the final receipt is for another run (eeeeeeeeeeeeeeee, not dddddddddddddddd)';
+  const rep = {status: 'done', builder: 'workbench', pr_url: 'https://github.com/example-user/demo/pull/7', pr_head: tested,
+    summary: `Master run done, NOT VERIFIED (blocked): ${gap}; 0 of the 2 rigor passes in a row that the plan asks for were clean.. 2 cycles (2 kept, 0 discarded), 0 min of agent time.`,
+    message: 'Master run done: draft pull request opened, NOT VERIFIED',
+    tests: {status: 'passed', state: 'passed', commit: tested, command: './test.sh', counts: {total: 1, passed: 1, failed: 0, skipped: 0}},
+    verification: {checks: [{n: 1, text: 'g1-01-hola.sh', status: 'passed', output: ''}], review: {verdict: 'approve', agent: 'claude', model: 'opus', summary: 'The change meets the goals.', issues: []},
+      rounds: 2, unresolved: null, screenshots: 0, screenshot_note: '', passed: false, gaps: [gap, '0 of the 2 rigor passes in a row that the plan asks for were clean.']}};
+  fs.writeFileSync(path.join(dir, 'reports', id + '.json'), JSON.stringify(rep));
+  const view = builds.report(id);
+  assert.deepEqual(view.verification.gaps, rep.verification.gaps, 'the dashboard input keeps the box\'s reasons');
+  assert.equal(view.verification.passed, false);
+  assert.equal(view.tests.commit, tested); assert.equal(view.pr_head, tested);
+  const text = builds.doneText({id, plan: {title: 'Greet in Spanish', repo: 'example-user/demo', agent: 'claude'}, builder: 'workbench'}, view);
+  assert.ok(text.includes('Verification: NOT VERIFIED — ' + gap), text);
+  assert.ok(text.includes(gap + '; 0 of the 2'), 'the summary the owner reads names the same reason');
+  assert.doesNotMatch(text, /STALE/, 'the pull request head is the tested commit');
 });
 
 test('X 0.2.0: the box\'s orchestrator requests are answered as notes; parked objectives and the day reach the owner; commands become notes', async () => {
