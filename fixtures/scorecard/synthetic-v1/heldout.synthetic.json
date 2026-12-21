@@ -1,0 +1,115 @@
+{
+ "salt": "f450609e890f6f4816fb68039b8b425a",
+ "schema": "x-scorecard-heldout/1",
+ "seeds": {
+  "browser-workflow-t1": {
+   "hv1": 240168
+  },
+  "browser-workflow-t2": {
+   "hv1": 177599
+  },
+  "browser-workflow-t3": {
+   "hv1": 509248
+  },
+  "browser-workflow-t4": {
+   "hv1": 76753
+  },
+  "browser-workflow-t5": {
+   "hv1": 259691
+  },
+  "browser-workflow-t6": {
+   "hv1": 130095
+  },
+  "concurrent-dev-t1": {
+   "hv1": 171158
+  },
+  "concurrent-dev-t2": {
+   "hv1": 568570
+  },
+  "concurrent-dev-t3": {
+   "hv1": 25347
+  },
+  "concurrent-dev-t4": {
+   "hv1": 763238
+  },
+  "concurrent-dev-t5": {
+   "hv1": 323463
+  },
+  "concurrent-dev-t6": {
+   "hv1": 246495
+  },
+  "multi-service-t1": {
+   "hv1": 590986
+  },
+  "multi-service-t2": {
+   "hv1": 370889
+  },
+  "multi-service-t3": {
+   "hv1": 634884
+  },
+  "multi-service-t4": {
+   "hv1": 935768
+  },
+  "multi-service-t5": {
+   "hv1": 16294
+  },
+  "multi-service-t6": {
+   "hv1": 632314
+  },
+  "performance-t1": {
+   "hv1": 758440
+  },
+  "performance-t2": {
+   "hv1": 574495
+  },
+  "performance-t3": {
+   "hv1": 935991
+  },
+  "performance-t4": {
+   "hv1": 244913
+  },
+  "performance-t5": {
+   "hv1": 238529
+  },
+  "performance-t6": {
+   "hv1": 973562
+  },
+  "recovery-followup-t1": {
+   "hv1": 188391
+  },
+  "recovery-followup-t2": {
+   "hv1": 776757
+  },
+  "recovery-followup-t3": {
+   "hv1": 496854
+  },
+  "recovery-followup-t4": {
+   "hv1": 573777
+  },
+  "recovery-followup-t5": {
+   "hv1": 830593
+  },
+  "recovery-followup-t6": {
+   "hv1": 267009
+  },
+  "stateful-repair-t1": {
+   "hv1": 99617
+  },
+  "stateful-repair-t2": {
+   "hv1": 304083
+  },
+  "stateful-repair-t3": {
+   "hv1": 405701
+  },
+  "stateful-repair-t4": {
+   "hv1": 583592
+  },
+  "stateful-repair-t5": {
+   "hv1": 308106
+  },
+  "stateful-repair-t6": {
+   "hv1": 237405
+  }
+ },
+ "synthetic": true
+}

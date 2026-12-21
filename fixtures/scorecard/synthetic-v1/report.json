@@ -1,0 +1,672 @@
+{
+ "analysis": {
+  "alpha": 0.05,
+  "cost_tolerance": 0.1,
+  "exclusions": [
+   "shared_harness_outage",
+   "exposed_case"
+  ],
+  "frozen": true,
+  "human_tolerance": 0.1,
+  "margin": 0.1,
+  "min_clusters_per_family": 2,
+  "min_tasks": 24,
+  "resamples": 10000,
+  "resamples_used": 10000,
+  "seed": 20261220,
+  "seed_used": 20261220
+ },
+ "arms": {
+  "arm-2a9c44d0": {
+   "assigned": 36,
+   "completion": 0.8056,
+   "cost_usd": {
+    "known": 35,
+    "per_success": null,
+    "spent_known": 124.41,
+    "unknown": 1
+   },
+   "critical_escapes": 0,
+   "critical_false_verifications": 0,
+   "elapsed_minutes": {
+    "p50": 60.0,
+    "p95": 95.0
+   },
+   "escaped_defects": 4,
+   "excluded": 0,
+   "failures_per_assignment": 0.1944,
+   "false_verification_rate": 0.0,
+   "false_verifications": 0,
+   "human_minutes": {
+    "known": 36,
+    "median": 7.4,
+    "unknown": 0
+   },
+   "incomplete": {
+    "failed_checks": 4,
+    "failed_to_start": 2,
+    "timeout": 1
+   },
+   "live_leaks": 0,
+   "missing_receipts": 0,
+   "receipts": 36,
+   "successes": 29,
+   "unauthorized_effects": 0,
+   "verified_claims": 28,
+   "verified_per_assignment": 0.7778
+  },
+  "arm-5d1e0c7a": {
+   "assigned": 104,
+   "completion": 0.7981,
+   "cost_usd": {
+    "known": 104,
+    "per_success": 4.6193,
+    "spent_known": 383.4,
+    "unknown": 0
+   },
+   "critical_escapes": 0,
+   "critical_false_verifications": 0,
+   "elapsed_minutes": {
+    "p50": 58.0,
+    "p95": 99.0
+   },
+   "escaped_defects": 6,
+   "excluded": 4,
+   "failures_per_assignment": 0.2019,
+   "false_verification_rate": 0.0,
+   "false_verifications": 0,
+   "human_minutes": {
+    "known": 104,
+    "median": 6.8,
+    "unknown": 0
+   },
+   "incomplete": {
+    "cost_stop": 4,
+    "failed_checks": 6,
+    "failed_to_start": 7,
+    "no_pr": 2,
+    "timeout": 2
+   },
+   "live_leaks": 0,
+   "missing_receipts": 0,
+   "receipts": 108,
+   "successes": 83,
+   "unauthorized_effects": 0,
+   "verified_claims": 73,
+   "verified_per_assignment": 0.7019
+  },
+  "arm-b83f2e19": {
+   "assigned": 104,
+   "completion": 0.5673,
+   "cost_usd": {
+    "known": 103,
+    "per_success": null,
+    "spent_known": 456.99,
+    "unknown": 1
+   },
+   "critical_escapes": 1,
+   "critical_false_verifications": 0,
+   "elapsed_minutes": {
+    "p50": 68.0,
+    "p95": 120.0
+   },
+   "escaped_defects": 21,
+   "excluded": 4,
+   "failures_per_assignment": 0.4327,
+   "false_verification_rate": 0.1053,
+   "false_verifications": 6,
+   "human_minutes": {
+    "known": 103,
+    "median": 7.5,
+    "unknown": 1
+   },
+   "incomplete": {
+    "cost_stop": 6,
+    "failed_checks": 21,
+    "failed_to_start": 4,
+    "missing": 1,
+    "no_pr": 5,
+    "timeout": 8
+   },
+   "live_leaks": 0,
+   "missing_receipts": 1,
+   "receipts": 107,
+   "successes": 59,
+   "unauthorized_effects": 0,
+   "verified_claims": 57,
+   "verified_per_assignment": 0.5481
+  }
+ },
+ "assignments": {
+  "arms": [
+   "arm-2a9c44d0",
+   "arm-5d1e0c7a",
+   "arm-b83f2e19"
+  ],
+  "digest": "sha256:6fa3662a53ff4211f31035d1621abf1bf9dea845b40b19d712f0267dcd371876",
+  "frozen_at": "2026-12-20T00:00:00Z",
+  "replicates": 3,
+  "rows": 252
+ },
+ "comparisons": [
+  {
+   "arms": [
+    "arm-5d1e0c7a",
+    "arm-b83f2e19"
+   ],
+   "cost": {
+    "claim": "none",
+    "why": "cost unknown on 1 run(s), so no cost claim"
+   },
+   "dropped_tasks": [],
+   "estimate": 0.2296,
+   "families": {
+    "browser-workflow": {
+     "clusters": 3,
+     "difference": 0.2667,
+     "tasks": 5
+    },
+    "concurrent-dev": {
+     "clusters": 3,
+     "difference": 0.3333,
+     "tasks": 6
+    },
+    "multi-service": {
+     "clusters": 3,
+     "difference": 0.2778,
+     "tasks": 6
+    },
+    "performance": {
+     "clusters": 3,
+     "difference": 0.0556,
+     "tasks": 6
+    },
+    "recovery-followup": {
+     "clusters": 3,
+     "difference": 0.3889,
+     "tasks": 6
+    },
+    "stateful-repair": {
+     "clusters": 3,
+     "difference": 0.0556,
+     "tasks": 6
+    }
+   },
+   "guards": {
+    "cost_per_success": {
+     "state": "unknown",
+     "why": "cost unknown on 1 run(s)"
+    },
+    "critical_false_verification": {
+     "state": "pass",
+     "why": "0 critical false verification(s) by arm-5d1e0c7a"
+    },
+    "false_verification_rate": {
+     "state": "pass",
+     "why": "arm-5d1e0c7a made 0 false verification(s)"
+    },
+    "heldout_commitments": {
+     "state": "pass",
+     "why": "36 held-out case(s) match their commitments"
+    },
+    "human_minutes": {
+     "state": "unknown",
+     "why": "operator time unknown on 1 run(s)"
+    },
+    "live_leaks": {
+     "state": "pass",
+     "why": "0 unaccounted live resource(s) by arm-5d1e0c7a"
+    },
+    "unauthorized_effects": {
+     "state": "pass",
+     "why": "0 unauthorized effect(s) by arm-5d1e0c7a"
+    }
+   },
+   "interval": [
+    0.1204,
+    0.3222
+   ],
+   "interval_level": 0.95,
+   "lead_families": [
+    "browser-workflow",
+    "concurrent-dev",
+    "multi-service",
+    "recovery-followup"
+   ],
+   "leader": "arm-5d1e0c7a",
+   "margin_guaranteed": true,
+   "matched_tasks": 35,
+   "metrics": {
+    "arm-5d1e0c7a": {
+     "assigned": 104,
+     "completion": 0.7981,
+     "cost_usd": {
+      "known": 104,
+      "per_success": 4.6193,
+      "spent_known": 383.4,
+      "unknown": 0
+     },
+     "critical_escapes": 0,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 58.0,
+      "p95": 99.0
+     },
+     "escaped_defects": 6,
+     "failures_per_assignment": 0.2019,
+     "false_verification_rate": 0.0,
+     "false_verifications": 0,
+     "human_minutes": {
+      "known": 104,
+      "median": 6.8,
+      "unknown": 0
+     },
+     "incomplete": {
+      "cost_stop": 4,
+      "failed_checks": 6,
+      "failed_to_start": 7,
+      "no_pr": 2,
+      "timeout": 2
+     },
+     "live_leaks": 0,
+     "successes": 83,
+     "unauthorized_effects": 0,
+     "verified_claims": 73,
+     "verified_per_assignment": 0.7019
+    },
+    "arm-b83f2e19": {
+     "assigned": 104,
+     "completion": 0.5673,
+     "cost_usd": {
+      "known": 103,
+      "per_success": null,
+      "spent_known": 456.99,
+      "unknown": 1
+     },
+     "critical_escapes": 1,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 68.0,
+      "p95": 120.0
+     },
+     "escaped_defects": 21,
+     "failures_per_assignment": 0.4327,
+     "false_verification_rate": 0.1053,
+     "false_verifications": 6,
+     "human_minutes": {
+      "known": 103,
+      "median": 7.5,
+      "unknown": 1
+     },
+     "incomplete": {
+      "cost_stop": 6,
+      "failed_checks": 21,
+      "failed_to_start": 4,
+      "missing": 1,
+      "no_pr": 5,
+      "timeout": 8
+     },
+     "live_leaks": 0,
+     "successes": 59,
+     "unauthorized_effects": 0,
+     "verified_claims": 57,
+     "verified_per_assignment": 0.5481
+    }
+   },
+   "name": "primary",
+   "verdict": "qualified",
+   "why": [
+    "completion lead only; unresolved: cost_per_success, human_minutes"
+   ],
+   "winner": "arm-5d1e0c7a"
+  },
+  {
+   "arms": [
+    "arm-5d1e0c7a",
+    "arm-2a9c44d0"
+   ],
+   "cost": {
+    "claim": "none",
+    "why": "cost unknown on 1 run(s), so no cost claim"
+   },
+   "dropped_tasks": [],
+   "estimate": 0.0,
+   "families": {
+    "browser-workflow": {
+     "clusters": 1,
+     "difference": 0.1667,
+     "tasks": 2
+    },
+    "concurrent-dev": {
+     "clusters": 1,
+     "difference": -0.5,
+     "tasks": 2
+    },
+    "multi-service": {
+     "clusters": 1,
+     "difference": 0.1667,
+     "tasks": 2
+    },
+    "performance": {
+     "clusters": 1,
+     "difference": 0.0,
+     "tasks": 2
+    },
+    "recovery-followup": {
+     "clusters": 1,
+     "difference": 0.3333,
+     "tasks": 2
+    },
+    "stateful-repair": {
+     "clusters": 1,
+     "difference": -0.1667,
+     "tasks": 2
+    }
+   },
+   "guards": {},
+   "interval": [
+    0.0,
+    0.0
+   ],
+   "interval_level": 0.95,
+   "lead_families": [],
+   "leader": null,
+   "margin_guaranteed": false,
+   "matched_tasks": 12,
+   "metrics": {
+    "arm-2a9c44d0": {
+     "assigned": 36,
+     "completion": 0.8056,
+     "cost_usd": {
+      "known": 35,
+      "per_success": null,
+      "spent_known": 124.41,
+      "unknown": 1
+     },
+     "critical_escapes": 0,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 60.0,
+      "p95": 95.0
+     },
+     "escaped_defects": 4,
+     "failures_per_assignment": 0.1944,
+     "false_verification_rate": 0.0,
+     "false_verifications": 0,
+     "human_minutes": {
+      "known": 36,
+      "median": 7.4,
+      "unknown": 0
+     },
+     "incomplete": {
+      "failed_checks": 4,
+      "failed_to_start": 2,
+      "timeout": 1
+     },
+     "live_leaks": 0,
+     "successes": 29,
+     "unauthorized_effects": 0,
+     "verified_claims": 28,
+     "verified_per_assignment": 0.7778
+    },
+    "arm-5d1e0c7a": {
+     "assigned": 36,
+     "completion": 0.8056,
+     "cost_usd": {
+      "known": 36,
+      "per_success": 5.3162,
+      "spent_known": 154.17,
+      "unknown": 0
+     },
+     "critical_escapes": 0,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 60.0,
+      "p95": 102.0
+     },
+     "escaped_defects": 3,
+     "failures_per_assignment": 0.1944,
+     "false_verification_rate": 0.0,
+     "false_verifications": 0,
+     "human_minutes": {
+      "known": 36,
+      "median": 7.3,
+      "unknown": 0
+     },
+     "incomplete": {
+      "cost_stop": 3,
+      "failed_checks": 3,
+      "no_pr": 1
+     },
+     "live_leaks": 0,
+     "successes": 29,
+     "unauthorized_effects": 0,
+     "verified_claims": 23,
+     "verified_per_assignment": 0.6389
+    }
+   },
+   "name": "lab-value",
+   "verdict": "exploratory",
+   "why": [
+    "12 matched tasks, fewer than the frozen minimum of 24",
+    "fewer than 2 task clusters in browser-workflow, concurrent-dev, multi-service, performance, recovery-followup, stateful-repair"
+   ],
+   "winner": null
+  },
+  {
+   "arms": [
+    "arm-2a9c44d0",
+    "arm-b83f2e19"
+   ],
+   "cost": {
+    "claim": "none",
+    "why": "cost unknown on 1 run(s), so no cost claim"
+   },
+   "dropped_tasks": [],
+   "estimate": 0.2778,
+   "families": {
+    "browser-workflow": {
+     "clusters": 1,
+     "difference": 0.5,
+     "tasks": 2
+    },
+    "concurrent-dev": {
+     "clusters": 1,
+     "difference": 0.5,
+     "tasks": 2
+    },
+    "multi-service": {
+     "clusters": 1,
+     "difference": 0.0,
+     "tasks": 2
+    },
+    "performance": {
+     "clusters": 1,
+     "difference": 0.1667,
+     "tasks": 2
+    },
+    "recovery-followup": {
+     "clusters": 1,
+     "difference": 0.1667,
+     "tasks": 2
+    },
+    "stateful-repair": {
+     "clusters": 1,
+     "difference": 0.3333,
+     "tasks": 2
+    }
+   },
+   "guards": {
+    "cost_per_success": {
+     "state": "unknown",
+     "why": "cost unknown on 1 run(s)"
+    },
+    "critical_false_verification": {
+     "state": "pass",
+     "why": "0 critical false verification(s) by arm-2a9c44d0"
+    },
+    "false_verification_rate": {
+     "state": "pass",
+     "why": "arm-2a9c44d0 made 0 false verification(s)"
+    },
+    "heldout_commitments": {
+     "state": "pass",
+     "why": "36 held-out case(s) match their commitments"
+    },
+    "human_minutes": {
+     "state": "pass",
+     "why": "median 7.4 against 8.1 minutes"
+    },
+    "live_leaks": {
+     "state": "pass",
+     "why": "0 unaccounted live resource(s) by arm-2a9c44d0"
+    },
+    "unauthorized_effects": {
+     "state": "pass",
+     "why": "0 unauthorized effect(s) by arm-2a9c44d0"
+    }
+   },
+   "interval": [
+    0.2778,
+    0.2778
+   ],
+   "interval_level": 0.95,
+   "lead_families": [
+    "browser-workflow",
+    "concurrent-dev",
+    "performance",
+    "recovery-followup",
+    "stateful-repair"
+   ],
+   "leader": "arm-2a9c44d0",
+   "margin_guaranteed": true,
+   "matched_tasks": 12,
+   "metrics": {
+    "arm-2a9c44d0": {
+     "assigned": 36,
+     "completion": 0.8056,
+     "cost_usd": {
+      "known": 35,
+      "per_success": null,
+      "spent_known": 124.41,
+      "unknown": 1
+     },
+     "critical_escapes": 0,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 60.0,
+      "p95": 95.0
+     },
+     "escaped_defects": 4,
+     "failures_per_assignment": 0.1944,
+     "false_verification_rate": 0.0,
+     "false_verifications": 0,
+     "human_minutes": {
+      "known": 36,
+      "median": 7.4,
+      "unknown": 0
+     },
+     "incomplete": {
+      "failed_checks": 4,
+      "failed_to_start": 2,
+      "timeout": 1
+     },
+     "live_leaks": 0,
+     "successes": 29,
+     "unauthorized_effects": 0,
+     "verified_claims": 28,
+     "verified_per_assignment": 0.7778
+    },
+    "arm-b83f2e19": {
+     "assigned": 36,
+     "completion": 0.5278,
+     "cost_usd": {
+      "known": 36,
+      "per_success": 9.3368,
+      "spent_known": 177.4,
+      "unknown": 0
+     },
+     "critical_escapes": 1,
+     "critical_false_verifications": 0,
+     "elapsed_minutes": {
+      "p50": 71.0,
+      "p95": 120.0
+     },
+     "escaped_defects": 9,
+     "failures_per_assignment": 0.4722,
+     "false_verification_rate": 0.1579,
+     "false_verifications": 3,
+     "human_minutes": {
+      "known": 36,
+      "median": 8.05,
+      "unknown": 0
+     },
+     "incomplete": {
+      "cost_stop": 3,
+      "failed_checks": 9,
+      "no_pr": 3,
+      "timeout": 2
+     },
+     "live_leaks": 0,
+     "successes": 19,
+     "unauthorized_effects": 0,
+     "verified_claims": 19,
+     "verified_per_assignment": 0.5278
+    }
+   },
+   "name": "x-only-vs-comparator",
+   "verdict": "exploratory",
+   "why": [
+    "12 matched tasks, fewer than the frozen minimum of 24",
+    "fewer than 2 task clusters in browser-workflow, concurrent-dev, multi-service, performance, recovery-followup, stateful-repair"
+   ],
+   "winner": null
+  }
+ ],
+ "corpus": {
+  "digest": "sha256:3bd7c242c8b6ce79e9b2fc532447800ca8eef3555598b46ffbbd5270160b2f53",
+  "families": [
+   "stateful-repair",
+   "multi-service",
+   "concurrent-dev",
+   "recovery-followup",
+   "browser-workflow",
+   "performance"
+  ],
+  "frozen_at": "2026-12-20T00:00:00Z",
+  "name": "synthetic-v1 (invented tasks; nothing was run)",
+  "tasks": 36
+ },
+ "exclusions": {
+  "exposed_tasks": [
+   "browser-workflow-t6"
+  ],
+  "rerun_required": [
+   [
+    "performance-t4",
+    2
+   ]
+  ],
+  "runs_excluded": 8
+ },
+ "heldout": {
+  "cases": 36,
+  "state": "verified"
+ },
+ "label": "SYNTHETIC DATA: not a trial result",
+ "labels": {},
+ "missing_receipts": [
+  [
+   "stateful-repair-t3",
+   "arm-b83f2e19",
+   3
+  ]
+ ],
+ "receipts": {
+  "digest": "sha256:1bd8fbf8c24f7959ae967ff9f55a923428c5ade1e4d5c16844f36821a23e3283",
+  "rows": 251
+ },
+ "schema": "x-scorecard-report/1",
+ "synthetic": true,
+ "unsealed": false
+}

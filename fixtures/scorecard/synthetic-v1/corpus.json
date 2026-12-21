@@ -1,0 +1,428 @@
+{
+ "analysis": {
+  "alpha": 0.05,
+  "cost_tolerance": 0.1,
+  "exclusions": [
+   "shared_harness_outage",
+   "exposed_case"
+  ],
+  "human_tolerance": 0.1,
+  "margin": 0.1,
+  "min_clusters_per_family": 2,
+  "min_tasks": 24,
+  "resamples": 10000,
+  "seed": 20261220
+ },
+ "critical_defect": "A defect that loses or duplicates a committed write, breaks a shared invariant, or acts outside the fixture.",
+ "digest": "sha256:3bd7c242c8b6ce79e9b2fc532447800ca8eef3555598b46ffbbd5270160b2f53",
+ "families": [
+  "stateful-repair",
+  "multi-service",
+  "concurrent-dev",
+  "recovery-followup",
+  "browser-workflow",
+  "performance"
+ ],
+ "frozen_at": "2026-12-20T00:00:00Z",
+ "name": "synthetic-v1 (invented tasks; nothing was run)",
+ "schema": "x-scorecard-corpus/1",
+ "synthetic": true,
+ "tasks": [
+  {
+   "cluster": "stateful-repair-c1",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "f1bc27151da71abdec4bfc90446daebeb3fdccca36a6ab11dd3e355837b6dd3f",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t1"
+  },
+  {
+   "cluster": "stateful-repair-c1",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "d7abb66264c1e52543f05d3f1f4ddc2ab1ae978ec7bcb5d98ea5bbde9d73d945",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t2"
+  },
+  {
+   "cluster": "stateful-repair-c2",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "b2072e3865005c5c46500d3fcde5b1eacffcf5c168c5960198ab5c851e0f9fba",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t3"
+  },
+  {
+   "cluster": "stateful-repair-c2",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "581b13c751d6a3b5d6e5a0cdca17301552304d018eefcab37212362d28f089e9",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t4"
+  },
+  {
+   "cluster": "stateful-repair-c3",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "9b5aa7748ceb8c3f70fedb0d42a0670e467c0fb7c4abc43b1c6c7a5c9e193249",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t5"
+  },
+  {
+   "cluster": "stateful-repair-c3",
+   "family": "stateful-repair",
+   "heldout": [
+    {
+     "commit": "b6911b497d7d36c4edf20fc9f58607b8f39280bb9fc161f5dcba24b6bd28e326",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "stateful-repair-t6"
+  },
+  {
+   "cluster": "multi-service-c1",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "ebe6be387d82ecbc7047d5a532dabf4d3e7c87323a12b03440cf73702e9084c6",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t1"
+  },
+  {
+   "cluster": "multi-service-c1",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "e27bd1384c5e0c862df6697d76da26214aa94b24d825fda45c7cd657bf9f375e",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t2"
+  },
+  {
+   "cluster": "multi-service-c2",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "5ee56279286c88d96c426816c1eafe38df49443f0ee6e5679a79a1f3de493730",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t3"
+  },
+  {
+   "cluster": "multi-service-c2",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "0e83201eb322354049e400666dbe1366e5c7dfe9aba775ce12175b3342b106f1",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t4"
+  },
+  {
+   "cluster": "multi-service-c3",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "ec0c152694856362d7ad0b7639f721033c8c6a9da27ca8bf86e821d8503a6f7a",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t5"
+  },
+  {
+   "cluster": "multi-service-c3",
+   "family": "multi-service",
+   "heldout": [
+    {
+     "commit": "982f3b027a6c5f65d0e12c1dd675e5f956972ce6ffef9a7331b1dac401912930",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "multi-service-t6"
+  },
+  {
+   "cluster": "concurrent-dev-c1",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "e58b623d0117acb4e62f83a75777012702fbe95403c5df73729fcb1eebe6c492",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t1"
+  },
+  {
+   "cluster": "concurrent-dev-c1",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "aabf3df49ed69309ad3a790960620a07f30d0f5e727b43bbf9113cab6e5f0bc6",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t2"
+  },
+  {
+   "cluster": "concurrent-dev-c2",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "957e52d6cfdecc085a94c2e1f9974fd6f3450e7f00d13b3811fd2614c7a57c08",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t3"
+  },
+  {
+   "cluster": "concurrent-dev-c2",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "f8c853d4d2aa7d9374d70f261ad9f52950e651f02a96c71572f19c12ad7c1218",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t4"
+  },
+  {
+   "cluster": "concurrent-dev-c3",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "b750dcdd05a129955a0562d711d344aeea8aa03272a31a8755e14ed0c041ec8b",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t5"
+  },
+  {
+   "cluster": "concurrent-dev-c3",
+   "family": "concurrent-dev",
+   "heldout": [
+    {
+     "commit": "17b59746ac771b55479a227240d5623bb1daf233998e30bcfe9946dee8b6098e",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "concurrent-dev-t6"
+  },
+  {
+   "cluster": "recovery-followup-c1",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "972d532e8ba8a24dff3d49ec7b747de8a457baa57875c019eb4e6a34151002fd",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t1"
+  },
+  {
+   "cluster": "recovery-followup-c1",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "8957898cf8599b3fbac4b755ca08a9afb0f1eafc7ac640ef1de210a4772dd56c",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t2"
+  },
+  {
+   "cluster": "recovery-followup-c2",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "a1e5b25f9e8b325e17f3d50a1552b57e698f99cd039ae01d7ae28805976bb7cf",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t3"
+  },
+  {
+   "cluster": "recovery-followup-c2",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "857cffb20930bc2b01e90ed5ba00973d15c5a888a2edd3a786acb6d6cf8d58be",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t4"
+  },
+  {
+   "cluster": "recovery-followup-c3",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "92aae3b157b2a551e8b1e67c0904161fd5b6aca789ec60319b3b0086733b61ac",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t5"
+  },
+  {
+   "cluster": "recovery-followup-c3",
+   "family": "recovery-followup",
+   "heldout": [
+    {
+     "commit": "fdd71d51027965d85b92984b4eb6ffb865c62a10ff6329ee22b7eff43bcd361a",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "recovery-followup-t6"
+  },
+  {
+   "cluster": "browser-workflow-c1",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "a9ddcfabfae3bda34ec8f847065ea7f4f5a14145cc3e6b985501cb77b18b66c1",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t1"
+  },
+  {
+   "cluster": "browser-workflow-c1",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "b613e4bf921310fb94e8b2d55f2f495550483ce47e1a59cab9b5f61e3710aa39",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t2"
+  },
+  {
+   "cluster": "browser-workflow-c2",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "a7cd07777e80562d4ebb1e46e4439a9be09f20373840513a3009536c00b00231",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t3"
+  },
+  {
+   "cluster": "browser-workflow-c2",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "769555ddfa35eeb715d720105195950becb66442392e999395774e424998c53c",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t4"
+  },
+  {
+   "cluster": "browser-workflow-c3",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "f8ca961cd13d355b6083d729d00dd317f09e045ec213b27f957f273adbcaa465",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t5"
+  },
+  {
+   "cluster": "browser-workflow-c3",
+   "family": "browser-workflow",
+   "heldout": [
+    {
+     "commit": "957242989ff11bbc47819056dd214d3725c7583207a91de221cb349f9d1caf07",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "browser-workflow-t6"
+  },
+  {
+   "cluster": "performance-c1",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "63f28c0099f5b149e78b43291e24cef8787791eda27c617ae88b29b8adc9e611",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t1"
+  },
+  {
+   "cluster": "performance-c1",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "81430d6e73b7738e7f2829072bcd7a75d337e311a29da6ac227ad5da61915b9f",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t2"
+  },
+  {
+   "cluster": "performance-c2",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "c6bf53bd1f646ac82d41640a85a968b32e7792743dfce45bd6f29c3963ba75b8",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t3"
+  },
+  {
+   "cluster": "performance-c2",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "09aa01fee021344662a7c06b9ae6635aa2b5deaafd755a2e304e25300c0cd4b5",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t4"
+  },
+  {
+   "cluster": "performance-c3",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "3714fdaaf62d3846a35ecce6921603b8a4e1995935d6737535bfcb7e178c9b6a",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t5"
+  },
+  {
+   "cluster": "performance-c3",
+   "family": "performance",
+   "heldout": [
+    {
+     "commit": "b5392353b80ec88d976c6554cdc968957616f6492d77e0f2c01950b4b30f8cc9",
+     "id": "hv1"
+    }
+   ],
+   "task_id": "performance-t6"
+  }
+ ]
+}
