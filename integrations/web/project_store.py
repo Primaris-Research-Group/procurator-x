@@ -75,7 +75,8 @@ WHO = {'project.create': ('owner',), 'policy.revise': ('owner',), 'goal.revise':
        'lease.claim': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
        'lease.renew': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
        'lease.complete': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
-       'lease.cancel': ('owner', 'controller'), 'lease.expire': ('controller',), 'usage.subscription': ('controller',)}
+       'lease.cancel': ('owner', 'controller'), 'lease.expire': ('controller',), 'usage.subscription': ('controller',),
+       'budget.release': ('owner', 'controller')}                                  # packet 08: give back an unused reservation
 PAID = ('api', 'runner', 'storage')              # dollars, against the ceiling; subscription time is counted apart, in minutes
 CATEGORIES = PAID + ('cleanup',)
 # What each role may do with money and time (the policy may set its own per role: policy.capabilities.<role>)
@@ -816,7 +817,21 @@ def c_subscription(st, p, actor, role, now):
     return {'key': _txt(p.get('key'), 'key', 120), 'minutes': _num(p.get('minutes'), 'minutes', 0, 100000), 'work_id': p.get('work_id')}
 
 
-CHECK04 = {'budget.set': c_budget_set, 'project.pause': c_pause, 'project.resume': c_resume, 'budget.reserve': c_reserve,
+def c_release(st, p, actor, role, now):
+    """Packet 08: give back a reservation that was never used (a call that never happened, a cancelled design session)."""
+    r = st['reservations'].get(p.get('reservation_id') or '')
+    if not r:
+        raise StoreError('Unknown reservation.')
+    if r['status'] != 'open':
+        raise Conflict('Reservation %s is %s; only an open reservation is released.' % (r['reservation_id'], r['status']))
+    return {'reservation_id': r['reservation_id'], 'reason': _txt(p.get('reason'), 'reason', 300, required=False)}
+
+
+def a_release(s, p, e):
+    s['reservations'][p['reservation_id']]['status'] = 'released'
+
+
+CHECK04 = {'budget.set': c_budget_set, 'budget.release': c_release, 'project.pause': c_pause, 'project.resume': c_resume, 'budget.reserve': c_reserve,
            'lease.claim': c_claim, 'lease.renew': c_renew, 'lease.complete': c_complete, 'lease.cancel': c_cancel,
            'lease.expire': c_expire, 'usage.subscription': c_subscription}
 
@@ -891,7 +906,7 @@ def a_subscription(s, p, e):
     s['subscription_minutes'] = round(s['subscription_minutes'] + p['minutes'], 3)
 
 
-APPLY04 = {'budget.set': a_budget_set, 'project.pause': a_pause, 'project.resume': a_resume, 'budget.reserve': a_reserve,
+APPLY04 = {'budget.set': a_budget_set, 'budget.release': a_release, 'project.pause': a_pause, 'project.resume': a_resume, 'budget.reserve': a_reserve,
            'lease.claim': a_claim, 'lease.renew': a_renew, 'lease.complete': a_complete, 'lease.cancel': a_end('cancelled'),
            'lease.expire': a_end('expired'), 'usage.subscription': a_subscription}
 
@@ -1060,6 +1075,9 @@ class ProjectStore:
             if l['status'] == 'active' and l['deadline'] < now:
                 out.append(self.expire(project_id, lid, actor, command_id='expire-' + digest(lid)[:24]))
         return out
+
+    def release(self, project_id, reservation_id, reason='', actor='controller', role='controller'):
+        return self.run(project_id, 'budget.release', {'reservation_id': reservation_id, 'reason': reason}, actor, role)
 
     def usage(self, project_id, key, usd, source, reservation_id=None, work_id=None, actor='controller'):
         """A provider's usage callback: counted once per key, however often it arrives; late ones settle their reservation."""
