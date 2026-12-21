@@ -29,7 +29,8 @@
       }
     ],
     "next": [
-      "/builds/[a-f0-9]{16}"
+      "/builds/[a-f0-9]{16}",
+      "/builds/projects/[a-z0-9][a-z0-9._-]{0,63}"
     ]
   },
   "plugin": {
@@ -97,6 +98,8 @@
     "integrations/web/test_multirepo.py",
     "integrations/web/pr_feedback.py",
     "integrations/web/test_pr_feedback.py",
+    "integrations/web/dashboard_projects.py",
+    "integrations/web/test_dashboard_projects.py",
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",
