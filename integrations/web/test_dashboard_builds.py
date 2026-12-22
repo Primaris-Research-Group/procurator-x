@@ -365,6 +365,37 @@ class X020(unittest.TestCase):
         _, out = self.req('/api/builds/' + m['id'])
         self.assertEqual(out['build']['master']['checks_total'], 2); self.assertEqual(out['build']['kind'], 'master'); self.assertEqual(out['build']['summary'], '')
 
+    def test_every_x_page_opens_with_x_own_mark_and_its_name(self):
+        self.login()
+        self.seed([job(1)])
+        import dashboard_builds as DB
+        word = 'PROCURATOR-<span class="x-red" style="color:%s">X</span>' % DB.X_RED
+        title = 'Build number 1'
+        for path, h1 in (('/builds', 'Builds'), ('/builds/' + job(1)['id'], title), ('/builds/projects/none', 'none')):
+            _, page = self.req(path)
+            self.assertEqual(page.count('id="x-brand"'), 1, path)
+            self.assertEqual(page.count('class="pagehead"'), 1, "core 0.58.9 leaves its own heading out")
+            main = page[page.index('<main'):]
+            head = main[main.index('<div class="pagehead" id="x-brand"'):main.index('</h1>') + 5]
+            self.assertNotIn('<section', main[:main.index('id="x-brand"')], 'above the first card')
+            self.assertIn(word, head, path)
+            self.assertIn('<svg class="x-mark" viewBox="223 223 577 577"', head, path)
+            self.assertIn('aria-hidden="true"', head, 'the mark is decoration; the wordmark beside it is the name')
+            self.assertEqual(head.count('fill="currentColor"'), 2, 'the octagons follow the page colour, light or dark')
+            self.assertNotIn('<img', head, 'inline, so the dashboard loads nothing from elsewhere')
+            self.assertTrue(head.endswith('>%s</h1>' % h1), head[-80:])
+            self.assertEqual(page.count('<h1'), 1, path)
+        _, page = self.req('/builds')
+        self.assertIn('<b>%s · Preview 1.</b>' % word, page, 'the preview note names X with the same wordmark')
+        _, page = self.req('/settings')
+        self.assertNotIn('id="x-brand"', page, "Core's own pages keep Core's name")
+        self.assertNotIn('x-mark', page)
+
+    def test_a_title_in_the_heading_is_text(self):
+        import dashboard_builds as DB
+        self.assertIn('&lt;b&gt;bye', DB.x_head('<b>bye'))
+        self.assertNotIn('<b>bye', DB.x_head('x', '<b>bye'))
+
     def test_workbench_terminal_is_off_by_default_and_needs_a_passkey_session(self):
         flag = Path(self.tmp.name) / 'state' / 'procurator-build' / 'terminal.json'
         self.login()

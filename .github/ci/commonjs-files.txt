@@ -1,5 +1,6 @@
 grid.test.cjs
 runner.autonomous.test.cjs
+runner.bigpage.test.cjs
 runner.budget.test.cjs
 runner.busy.test.cjs
 runner.chats.test.cjs
@@ -7,6 +8,7 @@ runner.choice.test.cjs
 runner.claude.test.cjs
 runner.cvs.test.cjs
 runner.depth.test.cjs
+runner.detached.test.cjs
 runner.dialogs.test.cjs
 runner.figure.test.cjs
 runner.footprint.test.cjs
@@ -22,6 +24,7 @@ runner.never.test.cjs
 runner.neverconfirms.test.cjs
 runner.openbrowser.test.cjs
 runner.original.test.cjs
+runner.outlook.compose.test.cjs
 runner.outlook.test.cjs
 runner.pdf.test.cjs
 runner.phase1.test.cjs
@@ -40,6 +43,8 @@ runner.select.test.cjs
 runner.shot.test.cjs
 runner.shot2.test.cjs
 runner.signin.test.cjs
+runner.speed23.test.cjs
+runner.speed5.test.cjs
 runner.tabs.test.cjs
 runner.tabs3.test.cjs
 runner.test.cjs

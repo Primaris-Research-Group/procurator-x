@@ -1,4 +1,4 @@
-# Tester guide: PROCURATOR-X Preview 1 (0.3.2) on a new workbench box
+# Tester guide: PROCURATOR-X Preview 1 (0.3.4) on a new workbench box
 
 This guide takes a new user from a working PROCURATOR droplet to a first verified draft pull request, built on a workbench box of their own. Expect about an hour.
 
@@ -13,7 +13,7 @@ It is the most useful thing you can send back. A blank run sheet: `docs/run-shee
 
 | Item | Detail |
 |---|---|
-| A PROCURATOR droplet | Core `>=0.58.8 <0.59.0`, installed and through its setup page (Core's README). 8 GB of memory. `sudo procurator version` shows the release |
+| A PROCURATOR droplet | Core `>=0.59.0 <0.60.0`, installed and through its setup page (Core's README). 8 GB of memory. `sudo procurator version` shows the release |
 | A second droplet for the workbench box | 4 vCPU, 8 GB, Ubuntu 24.04. Not the PROCURATOR droplet: the installer refuses to run there |
 | Each droplet's console | Your provider's web console (DigitalOcean: the droplet's **Console**) or SSH. No other computer needs root SSH to the droplet |
 | A Claude Pro or Max plan | Claude Code on the box runs on your plan. No API key is ever put on the box |
@@ -24,11 +24,13 @@ It is the most useful thing you can send back. A blank run sheet: `docs/run-shee
 As root on the PROCURATOR droplet:
 
 ```
-git clone --branch v0.3.2 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.4 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
 PROCURATOR first says whether it accepts this release. The script saves what it replaces, copies the add-on's files and restarts PROCURATOR. **Pass:** the dashboard shows the **Builds** tab, with the Preview 1 note at the top. `sudo bash install-x.sh --undo` goes back.
+
+**In Spanish:** if the droplet's language is Spanish (`/language es` in Telegram), the script, the build messages and the Builds pages are in Spanish too. Note any sentence that reads badly on the run sheet: no fluent reader has reviewed the wording yet. The box's own installer (section 3) is in English.
 
 ## 2. Make the test repository
 
@@ -47,8 +49,8 @@ PROCURATOR first says whether it accepts this release. The script saves what it 
 On the new droplet, as root. Download the installer and the checksums from the release, check the installer, then run it with your PROCURATOR droplet's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.2/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.2/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh
 ```

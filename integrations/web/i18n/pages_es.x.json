@@ -89,7 +89,6 @@
   "Objective": "Objetivo",
   "Open terminal": "Abrir terminal",
   "Owner": "Propietario",
-  "PROCURATOR-X 0.3.0, Preview 1.": "PROCURATOR-X 0.3.0, versión preliminar 1.",
   "Pause the project": "Pausar el proyecto",
   "Phase": "Fase",
   "Plan digest": "Código del plan",
@@ -229,7 +228,11 @@
   "Resume": "Reanudar",
   "Stop the run": "Detener la ejecución",
   "Nothing changes until you confirm, here with your passkey or with the /xconfirm line in Telegram.": "No cambia nada hasta que usted confirme, aquí con su llave de acceso o con la línea /xconfirm en Telegram.",
-  "Confirming here needs a": "Para confirmar aquí necesita"
+  "Confirming here needs a": "Para confirmar aquí necesita",
+  "· Preview 1.": "· versión preliminar 1.",
+  "Code builds": "Builds de código",
+  "Kept file": "Archivo guardado",
+  "Where it stands": "Cómo va"
  },
  "patterns": [
   [

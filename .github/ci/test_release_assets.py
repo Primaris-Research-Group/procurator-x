@@ -65,6 +65,23 @@ class Assets(unittest.TestCase):
         listing = subprocess.run(['tar', '-tzf', str(out / ('procurator-x-%s.tar.gz' % VERSION))], capture_output=True, text=True).stdout
         self.assertIn('procurator-x-%s/install-x.sh' % VERSION, listing)
 
+    def test_notes_are_this_versions_own_and_never_an_older_ones(self):
+        # v0.3.2 went out with 0.3.1's list under "New", because its own paragraph was a sentence, not a list.
+        import json, tempfile
+        from unittest import mock
+        older = '\n\n**New in 0.0.1 (old):**\n- the older thing\n\n## What works\n'
+        for own, want in (('**New in 9.9.9 (x):**\n- the new thing\n- and another', '- the new thing\n- and another'),
+                          ('**New in 9.9.9 (x):** the new thing.', 'the new thing.')):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                (root / 'P.md').write_text('# X\n\n' + own + older)
+                (root / 'RELEASE.json').write_text(json.dumps({'version': '9.9.9', 'channel': 'preview', 'preview': {'doc': 'P.md'},
+                                                               'requires': {'procurator': '>=1', 'layer_api': 1}}))
+                with mock.patch.object(ra, 'check', return_value='9.9.9'):
+                    n = ra.notes('v9.9.9', root)
+                self.assertIn('### New\n\n%s\n\n### Needs' % want, n)
+                self.assertNotIn('the older thing', n)
+
     def test_notes_say_what_is_new_what_it_needs_and_how_to_install(self):
         n = ra.notes('v' + VERSION)
         rel = json.loads((X / 'RELEASE.json').read_text())

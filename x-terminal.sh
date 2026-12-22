@@ -15,7 +15,7 @@
 # A core reinstall rewrites the Caddyfile and so removes the route: the terminal is then off at the proxy (the safe side);
 # run "on" again. This script changes nothing else in PROCURATOR.
 set -euo pipefail
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+say()  { printf '\033[1;38;5;214m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
 INST=/etc/procurator/instance.env

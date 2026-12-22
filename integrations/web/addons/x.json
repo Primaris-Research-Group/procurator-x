@@ -2,7 +2,7 @@
   "id": "x",
   "title": "PROCURATOR-X: code builds and master runs on your machines and workbench box (Claude Code on your plan)",
   "requires": {
-    "core": ">=0.58.8 <0.59.0",
+    "core": ">=0.59.0 <0.60.0",
     "layer_api": 1
   },
   "broker": {
