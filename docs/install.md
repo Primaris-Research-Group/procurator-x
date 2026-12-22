@@ -6,7 +6,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 
 | Item | For | Note |
 |---|---|---|
-| A PROCURATOR server, release 0.58.8 or newer (below 0.59) | The assistant itself | Install it with PROCURATOR Core's guide and finish its setup page. 8 GB of memory for PROCURATOR-X. `sudo procurator version` shows the release |
+| A PROCURATOR server, release 0.59.0 or newer (below 0.60) | The assistant itself | Install it with PROCURATOR Core's guide and finish its setup page. 8 GB of memory for PROCURATOR-X. `sudo procurator version` shows the release |
 | A second server: the workbench box | Where Claude Code builds and tests | Ubuntu 24.04, 4 vCPU, 8 GB. It must be a separate server: its installer refuses to run on the PROCURATOR server |
 | A Claude Pro or Max plan | Claude Code on the workbench box | No API key is ever put on the box; the builder refuses to start an agent if one appears |
 | A GitHub account and a fine-grained token | The repositories the box may work on | Contents and Pull requests: read and write. **No Workflows permission.** Limit it to those repositories |
@@ -19,7 +19,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.3 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.4 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -30,8 +30,8 @@ PROCURATOR first says whether it takes this release, then the script saves what 
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.3/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.3/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```
