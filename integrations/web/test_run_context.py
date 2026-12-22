@@ -57,6 +57,40 @@ class Base(unittest.TestCase):
                        {'gateway_state': str(self.gw), 'state': str(self.st), 'now': self.now})
 
 
+class Material(Base):
+    """v0.4.0 MA-06: the material state a progress email is checked against before it is sent."""
+    def test_a_heartbeat_leaves_the_material_state_alone(self):
+        self.job(RUN_A, 'waiting_owner')
+        self.report(RUN_A, T0 - 60, summary=state(), status='waiting_owner', question='Sign the Windows build now?')
+        a = self.read()['material']
+        self.now += 240
+        self.report(RUN_A, T0 + 170, summary=state(sl=T0 + 3600, why='quiet hours'), status='waiting_owner', question='Sign the Windows build now?')
+        b = self.read()['material']
+        self.assertEqual(a, b)
+        self.assertEqual(a['checks'], [8, 10])
+        self.assertEqual(a['question'], 'Sign the Windows build now?')
+        self.assertNotIn('observed_at', json.dumps(a))
+
+    def test_a_changed_blocker_check_or_objective_changes_it(self):
+        self.job(RUN_A, 'waiting_owner')
+        self.report(RUN_A, T0 - 60, summary=state(), status='waiting_owner', question='Sign the Windows build now?')
+        base = self.read()['material']
+        for kw, what in ((dict(summary=state(checks=(9, 10)), status='waiting_owner', question='Sign the Windows build now?'), 'checks'),
+                         (dict(summary=state(), status='waiting_owner', question='Pick the certificate?'), 'question'),
+                         (dict(summary=state(objectives=4), status='waiting_owner', question='Sign the Windows build now?'), 'objectives')):
+            with self.subTest(what):
+                self.now += 60
+                self.report(RUN_A, self.now - 10, **kw)
+                self.assertNotEqual(self.read()['material'][what], base[what])
+
+    def test_the_final_evidence_is_material(self):
+        self.job(RUN_A, 'done')
+        self.report(RUN_A, T0 - 60, status='done', summary='done', tests={'state': 'passed', 'commit': SHA1}, pr_head=SHA1,
+                    pr_url='https://github.com/example-org/atlas-installer/pull/7')
+        m = self.read()['material']
+        self.assertEqual((m['status'], m['tests'], m['tested_sha'], m['pr_head']), ('done', 'passed', SHA1, SHA1))
+
+
 class Snapshot(Base):
     def test_progress_is_reported_counts_with_its_time_never_a_percentage(self):
         self.report(RUN_A, T0 - 60, summary=state(objectives=15, more=4))
@@ -197,6 +231,43 @@ class ThroughCore(Base):
         out = c.call('conv_context', {'session_key': sk, 'provider': 'x.run_context', 'ref': RUN_B}, True)
         self.assertTrue(out['available'])
         self.assertEqual((out['result']['job'], out['result']['progress']['checks']['passing']), (RUN_A, 8))
+
+    def test_a_progress_email_is_checked_against_this_provider(self):
+        """MA-06: Core's progress service reads this provider; a heartbeat leaves its check passing, a changed blocker fails it."""
+        sys.path.insert(0, str(core_web()))
+        import addons
+        import conversations as C
+        import features as F
+        if 'progress-drafts.v1' not in F.CAPABILITIES:
+            self.skipTest('Core before MA-06')
+        import progress_drafts as PD
+        import shared_context as S
+        manifest = json.loads((HERE / 'addons' / 'x.json').read_text())
+        saved = addons.INSTALLED
+        addons.INSTALLED = [addons._validate(manifest, 'x.json')]
+        self.addCleanup(setattr, addons, 'INSTALLED', saved)
+        feats = F.Features(Path(self.td.name) / 'features.json')
+        for name in ('conversations', 'shared_recall', 'progress_drafts'):
+            feats.set(name, True)
+        clock = [T0]
+        c = C.Conversations(str(Path(self.td.name) / 'c.sqlite3'), installation='inst-a', features=feats, providers=addons.context_provider,
+                            grants=addons.conversation_grants, provider_env={'gateway_state': str(self.gw), 'state': str(self.st)}, now=lambda: clock[0])
+        sh = S.SharedContext(c, features=feats)
+        p = PD.ProgressDrafts(c, sh)
+        self.job(RUN_A, 'waiting_owner')
+        self.report(RUN_A, T0 - 30, status='waiting_owner', summary=state(checks=(8, 10)), question='Sign the Windows build now?')
+        c.ensure_thread(c.box_owner, 'run', job_key=RUN_A, project='atlas', title='Atlas installer')
+        r = p.prepare(sh.scope('agent:main:main', chat=True), jobs=[RUN_A], recipient='Jordan')
+        src = p.source(r['source_handle'])
+        self.assertTrue(any('checks 8 of 10' in x and 'Sign the Windows build now?' in x for x in src['lines']), src['lines'])
+        clock[0] += 300
+        self.now = clock[0]
+        self.report(RUN_A, clock[0] - 5, status='waiting_owner', summary=state(checks=(8, 10)), question='Sign the Windows build now?')
+        self.assertTrue(p.check(r['source_handle'], src['fingerprint'])['ok'], 'a heartbeat is not a change')
+        self.report(RUN_A, clock[0] - 1, status='waiting_owner', summary=state(checks=(8, 10)), question='Pick the certificate?')
+        out = p.check(r['source_handle'], src['fingerprint'])
+        self.assertFalse(out['ok'])
+        self.assertTrue(any('open question' in x for x in out['changed']), out)
 
 
 if __name__ == '__main__':

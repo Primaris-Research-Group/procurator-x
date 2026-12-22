@@ -15,6 +15,9 @@ short timeline of status changes. Rules:
   - counts are "reported" by the box, never a percentage; a field the report does not give stays unknown (None);
   - freshness: a run's report older than five minutes while it is active is "delayed", and the answer says so;
   - a test result on a commit the pull request has moved past is stale.
+  - `material` (v0.4.0 MA-06): what a progress email may not go out over once it changed: status, open question, checks and
+    objectives as reported, and the final evidence (tests, tested commit, pull request head and state, verification, review).
+    No report time, freshness, sleep or note: a heartbeat changes none of it. Core fingerprints this block before a send.
 Standard library only.
 """
 import datetime as dt
@@ -180,6 +183,17 @@ def condition(status, progress, now):
     return 'unknown'
 
 
+def material(status, question, progress, final):
+    """The run's material state for a progress email (MA-06): nothing that moves with every report."""
+    p = progress or {}
+    f = final or {}
+    return {'status': status, 'question': question or None,
+            'checks': [p.get('checks_passing'), p.get('checks_total')] if p.get('checks_total') is not None else None,
+            'objectives': sorted([o['id'], o['status']] for o in p.get('objectives') or []),
+            'tests': f.get('tests'), 'tested_sha': f.get('tested_sha'), 'pr_head': f.get('pr_head'), 'pr_state': f.get('pr_state'),
+            'verified': f.get('verified'), 'review': f.get('review'), 'unresolved': f.get('unresolved')}
+
+
 def read(scope, ref, env):
     """The run's snapshot for a conversation. Raises nothing for a missing run: says what is not known."""
     role = scope.get('role')
@@ -218,6 +232,7 @@ def read(scope, ref, env):
            'observed_at': snap['observed'] or None, 'received_at': snap['received'], 'fresh': fresh,
            'progress': None, 'final': final, 'question': str(report.get('question') or '')[:600] if snap['status'] == 'waiting_owner' else None,
            'timeline': snaps.timeline(job), 'notes': notes}
+    out['material'] = material(snap['status'], out['question'], progress, final)
     if progress:
         out['progress'] = {'phase': progress['phase'], 'cycle': progress['cycle'], 'observed_at': snap['progress_at'],
                            'checks': {'passing': progress['checks_passing'], 'total': progress['checks_total'], 'as': 'reported by the box'},
