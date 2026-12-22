@@ -202,7 +202,24 @@
   "Queued. No builder that allows this repo is online; it starts when one wakes (within 24 hours).": "En cola. No hay en línea ninguna máquina que permita este repositorio; empieza cuando una despierte (dentro de 24 horas).",
   "Answer queued. The agent gets it within about 15 seconds.": "Respuesta en cola. El agente la recibe en unos 15 segundos.",
   "Note queued. It reaches the agent with the builder's next report (about 15 seconds).": "Nota en cola. Llega al agente con el próximo informe de la máquina (unos 15 segundos).",
-  "Stopping. The builder confirms within about 30 seconds; nothing more is pushed.": "Deteniendo. La máquina lo confirma en unos 30 segundos; no se sube nada más."
+  "Stopping. The builder confirms within about 30 seconds; nothing more is pushed.": "Deteniendo. La máquina lo confirma en unos 30 segundos; no se sube nada más.",
+  "Runs": "Ejecuciones",
+  "Run": "Ejecución",
+  "Last report": "Último informe",
+  "none yet": "ninguno todavía",
+  "delayed": "con retraso",
+  "Open question": "Pregunta abierta",
+  "Pull request": "Pull request",
+  "waiting for your answer": "esperando su respuesta",
+  "sleeping": "en pausa programada",
+  "paused by you": "pausada por usted",
+  "not approved": "sin aprobar",
+  "unknown": "desconocido",
+  "working": "trabajando",
+  "not working now": "sin trabajar ahora",
+  "Open agent": "Abrir agente",
+  "Talk to PROCURATOR-X": "Hablar con PROCURATOR-X",
+  "no report from the builder yet": "todavía no hay informe de la máquina"
  },
  "patterns": [
   [
@@ -388,6 +405,30 @@
   [
    "{n} min",
    "{n} min"
+  ],
+  [
+   "{n} active, {m} waiting for you",
+   "{n} activas, {m} esperándolo a usted"
+  ],
+  [
+   "{n} of {m} pass, as the builder reported",
+   "{n} de {m} pasan, según informó la máquina"
+  ],
+  [
+   "No current evidence for this run: {why}.",
+   "No hay evidencia actual de esta ejecución: {why}."
+  ],
+  [
+   "The run's current state could not be read ({e}).",
+   "No se pudo leer el estado actual de la ejecución ({e})."
+  ],
+  [
+   "the last report is {n} minutes old: delayed, disconnected or the builder is offline",
+   "el último informe tiene {n} minutos: con retraso, desconectada o la máquina está fuera de línea"
+  ],
+  [
+   "{n} more objectives are not listed (ledger.json on the branch)",
+   "{n} objetivos más no aparecen (ledger.json en la rama)"
   ]
  ],
  "html": [],

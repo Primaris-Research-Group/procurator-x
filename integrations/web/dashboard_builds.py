@@ -305,6 +305,9 @@ class BuildViews(ProjectViews):
     def page_builds(self, page=1):
         total = self.builds_count()
         new = '<a class="button" href="%s/compose?coding=1">New build</a>' % D().ROOT
+        talk = self.x_conversation()          # v0.4.0 MA-05
+        if talk:
+            new = '<a class="button" href="%s">Talk to PROCURATOR-X</a> ' % esc(talk) + new
         if not total:
             return preview_note() + self.terminal_html() + self.projects_section() + ('<section class="card"><div class="row"><h2 class="inline">Builds</h2>%s</div><p class="empty">No builds yet. <b>New build</b> opens Compose: describe the change, '
                     'save the coding packet, then <b>Review build</b> on the packet. You approve it here with your passkey.</p></section>') % new
@@ -315,9 +318,11 @@ class BuildViews(ProjectViews):
             meta = ' · '.join(x for x in (esc(b['repo']), esc(AGENTS.get(b['agent'], b['agent'] or '?')), 'on ' + esc(b['builder'] or 'any'),
                                           esc(D().when(b['updated'] or b['created'])) if (b['updated'] or b['created']) else '',
                                           ('%d min' % round(b['duration_s'] / 60)) if b['duration_s'] is not None else '', A.fmt_usd(b['cost_usd']) if b['cost_usd'] is not None else '') if x)
-            rows.append('<li><div class="chips">%s</div><a class="title" href="%s/builds/%s">%s</a><div class="sub">%s%s · <span class="id">%s</span>%s</div></li>' % (
+            agent = self.x_conversation(b['id']) if b.get('kind') == 'master' else ''
+            rows.append('<li><div class="chips">%s</div><a class="title" href="%s/builds/%s">%s</a><div class="sub">%s%s · <span class="id">%s</span>%s%s</div></li>' % (
                 self.stage_chips(b), D().ROOT, esc(b['id']), esc(b['title'] or 'Untitled build'), meta,
-                (' · packet %s' % esc(b['mission'])) if b['mission'] else '', esc(b['id'][:8]), (' · <a href="%s">PR</a>' % esc(b['pr_url'])) if b['pr_url'] else ''))
+                (' · packet %s' % esc(b['mission'])) if b['mission'] else '', esc(b['id'][:8]), (' · <a href="%s">PR</a>' % esc(b['pr_url'])) if b['pr_url'] else '',
+                (' · <a href="%s">Open agent</a>' % esc(agent)) if agent else ''))
         nav = ''
         if pages > 1:
             nav = '<p class="sub">%s Page %d of %d %s</p>' % (
@@ -397,6 +402,9 @@ class BuildViews(ProjectViews):
         if b['status'] in ACTIVE and b['status'] != 'cancel_requested' and can_act:
             stop = ('<button class="danger" data-act="1" data-build-act="cancel" data-build="%s" data-status="%s" data-confirm="Stop this build? The builder stops within about 30 seconds. '
                     'Anything it already pushed, such as an open draft pull request, stays until you close it.">Stop this build</button>') % (esc(b['id']), esc(b['status']))
+        agent = self.x_conversation(b['id']) if b.get('kind') == 'master' else ''
+        if agent:                             # v0.4.0 MA-05: the run's own conversation (it explains; it steers nothing)
+            stop = '<a class="button" href="%s">Open agent</a>' % esc(agent) + stop
         late = ''
         if b['late_result'] == 'done' and b['pr_url']:
             late = '<div class="msg warn">Stopped, but the builder had already opened the pull request before the stop reached it. It is not verified by this run.</div>'
@@ -423,6 +431,59 @@ class BuildViews(ProjectViews):
             esc(b['id']), esc(b['status']), esc(int(b['updated'])), first, self.master_html(b), 'Master run' if b.get('kind') == 'master' else 'Build', esc(b['id'][:8]),
             self.stage_chips(b), late, stop, steer, self.merge_line(b), live, meta,
             esc(b['summary'] or '(none)'), esc(b['log_tail'] or '(none)'))
+
+    # ---------------------------------------------------------------- v0.4.0 MA-05: conversations
+    def x_conversation(self, job=None):
+        """The page of the PROCURATOR-X conversation (job None) or of a Master Run's, or '' when there is none to open: Core
+        has no conversations or they are off, or the run has no conversation (only an approved Master Run gets one)."""
+        c = getattr(self.broker, 'conversations', None)
+        try:
+            if c is None or not c.on():
+                return ''
+            if job is None:
+                return '%s/conversations/x' % D().ROOT
+            return ('%s/conversations/run/%s' % (D().ROOT, job)) if ID.match(str(job)) and c.find_thread(c.box_owner, 'run', job) else ''
+        except Exception:
+            return ''
+
+    def x_conversation_header(self, t, sid=None):
+        """Above a conversation on Core's dashboard (addons.py, dashboard.conversation). A run: what its own agent sees now, from
+        x.run_context through the conversation's own binding (the same evidence, the same rules). PROCURATOR-X: the runs."""
+        if t.get('role') == 'x':
+            jobs = [j for j in self._jobs() if str(j.get('status') or '') in ACTIVE]
+            waiting = sum(1 for j in jobs if j.get('status') == 'waiting_owner')
+            return '<dl><dt>Runs</dt><dd><span>%s</span> · <a href="%s/builds">Builds</a></dd></dl>' % (esc('%d active, %d waiting for you' % (len(jobs), waiting)), D().ROOT)
+        if t.get('role') != 'run':
+            return None
+        c = self.broker.conversations
+        try:
+            key = c.bind_session(c.box_owner, t['id'])['session_key']
+            r = c.context(key, 'x.run_context')
+        except Exception as e:
+            return '<p class="sub">%s</p>' % esc('The run\'s current state could not be read (%s).' % type(e).__name__)
+        e = r.get('result') if r.get('available') else None
+        if not isinstance(e, dict) or not e.get('known'):
+            return '<p class="sub">%s</p>' % esc('No current evidence for this run: %s.' % ((e or {}).get('why') or r.get('why') or 'not available'))
+        cond = str(e.get('condition') or 'unknown')
+        state = {'queued': 'queued', 'running': 'running', 'waiting': 'waiting for your answer', 'sleeping': 'sleeping', 'paused': 'paused by you',
+                 'finishing': 'finishing', 'not approved': 'not approved'}.get(cond, str(e.get('status') or cond) if cond == 'terminal' else 'unknown')
+        rows = [('Run', '<a href="%s/builds/%s">%s</a>' % (D().ROOT, esc(e['job']), esc(e.get('title') or e['job']))),
+                ('Repository', esc(e.get('repo') or '—')),
+                ('State', esc(state)),
+                ('Builder', esc('working' if cond == 'running' else 'not working now'))]
+        seen = e.get('observed_at')
+        rows.append(('Last report', (esc(D().when(seen)) + (' <span class="chip warn">%s</span>' % esc('delayed') if e.get('fresh') is False else ''))
+                     if seen else esc('none yet')))
+        chk = ((e.get('progress') or {}).get('checks') or {})
+        if isinstance(chk.get('total'), int) and chk['total']:
+            rows.append(('Checks', esc('%d of %d pass, as the builder reported' % (chk.get('passing') or 0, chk['total']))))
+        if e.get('question'):
+            rows.append(('Open question', esc(e['question'])))
+        pr = (e.get('final') or {}).get('pr_url')
+        if pr:
+            rows.append(('Pull request', '<a href="%s">%s</a>' % (esc(pr), esc(pr))))
+        notes = ''.join('<li>%s</li>' % esc(n) for n in e.get('notes') or [])
+        return '<dl>%s</dl>%s' % (''.join('<dt>%s</dt><dd>%s</dd>' % (esc(k), v) for k, v in rows), ('<ul class="sub">%s</ul>' % notes) if notes else '')
 
     @staticmethod
     def blocking(b):
