@@ -15,7 +15,7 @@ defaults:
     shell: bash
 env:
   # The same pinned Core commit as the tests workflow (.github/ci/test_release_assets.py checks they agree).
-  CORE_SHA: bcf1d4fd6db4ebba9f8798b93f436fca66d86612
+  CORE_SHA: 3b31504aaf1ab2b0c55f66e90691ed074c9672e7
 jobs:
   addon:
     name: add-on on a new PROCURATOR server
