@@ -1,14 +1,19 @@
-# PROCURATOR-X 0.3.2: Preview 1
+# PROCURATOR-X 0.3.3: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.2`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed and 0.3.2 adds Spanish (below) |
+| Version | PROCURATOR-X `0.3.3`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish and 0.3.3 its own logo (below) |
 | PROCURATOR (Core) | `>=0.58.8 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.3 (how it looks; builds and master runs are unchanged):**
+- Every PROCURATOR-X page on the dashboard opens with its own logo and wordmark, then the page's name: the build's or the project's title instead of a bare list of cards. The design is the website's, on PROCURATOR 0.58.8 and on 0.58.9, which brings the same look to the rest of the dashboard.
+- `install-x.sh` and the two builder installers open with PROCURATOR-X's name and what the window does.
+- The Preview 1 note on the Builds tab no longer names an old version.
 
 **New in 0.3.2 (Spanish; builds and master runs are unchanged):**
 - `install-x.sh`, the build and master-run messages in Telegram and the Builds and Projects pages are in English or Spanish, whichever the PROCURATOR server already uses. Nobody is asked again; `/language es` or `/language en` changes both.

@@ -27,8 +27,16 @@ UH=/home/$U
 BASE=$UH/Procurator/builder
 KEY=$UH/.ssh/procurator_builder
 TKEY=$UH/.ssh/procurator_terminal
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+# 0.3.3: the top of the window: PROCURATOR-X's wordmark (the X in red, as in its logo) and, under it in amber, what this window does.
+# Colour only in a terminal.
+brand() {
+  local b='' x='' a='' r=''
+  if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then b=$'\033[1m'; x=$'\033[1;38;5;203m'; a=$'\033[38;5;214m'; r=$'\033[0m'; fi
+  printf '\n  %sPROCURATOR-%s%sX%s\n  %s%s%s\n\n' "$b" "$r" "$x" "$r" "$a" "$*" "$r"
+}
+say()  { printf '\033[1;38;5;214m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
+brand "Workbench setup"
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
 # The service user cannot read root's folder (or wherever this was started); git and the others it runs as that user stop
 # with "failed to stat" there. Nothing below reads a path relative to the starting folder ($0 is only printed).

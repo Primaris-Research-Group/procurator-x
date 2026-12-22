@@ -89,7 +89,6 @@
   "Objective": "Objetivo",
   "Open terminal": "Abrir terminal",
   "Owner": "Propietario",
-  "PROCURATOR-X 0.3.0, Preview 1.": "PROCURATOR-X 0.3.0, versión preliminar 1.",
   "Pause the project": "Pausar el proyecto",
   "Phase": "Fase",
   "Plan digest": "Código del plan",
@@ -202,7 +201,11 @@
   "Queued. No builder that allows this repo is online; it starts when one wakes (within 24 hours).": "En cola. No hay en línea ninguna máquina que permita este repositorio; empieza cuando una despierte (dentro de 24 horas).",
   "Answer queued. The agent gets it within about 15 seconds.": "Respuesta en cola. El agente la recibe en unos 15 segundos.",
   "Note queued. It reaches the agent with the builder's next report (about 15 seconds).": "Nota en cola. Llega al agente con el próximo informe de la máquina (unos 15 segundos).",
-  "Stopping. The builder confirms within about 30 seconds; nothing more is pushed.": "Deteniendo. La máquina lo confirma en unos 30 segundos; no se sube nada más."
+  "Stopping. The builder confirms within about 30 seconds; nothing more is pushed.": "Deteniendo. La máquina lo confirma en unos 30 segundos; no se sube nada más.",
+  "· Preview 1.": "· versión preliminar 1.",
+  "Code builds": "Builds de código",
+  "Kept file": "Archivo guardado",
+  "Where it stands": "Cómo va"
  },
  "patterns": [
   [

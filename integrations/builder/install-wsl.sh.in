@@ -14,6 +14,13 @@
 # Your Claude, ChatGPT and GitHub sign-ins stay on this PC; nothing secret leaves it.
 set -euo pipefail
 HOST="${PROCURATOR_HOST:-__HOST__}"   # 0.47.7: bundle.py writes the droplet from PROCURATOR_HOST / config/local.env
+# 0.3.3: the top of the window: PROCURATOR-X's wordmark (the X in red, as in its logo) and, under it in amber, what this window does.
+# Colour only in a terminal.
+brand() {
+  local b='' x='' a='' r=''
+  if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then b=$'\033[1m'; x=$'\033[1;38;5;203m'; a=$'\033[38;5;214m'; r=$'\033[0m'; fi
+  printf '\n  %sPROCURATOR-%s%sX%s\n  %s%s%s\n\n' "$b" "$r" "$x" "$r" "$a" "$*" "$r"
+}
 [[ -n "$HOST" ]] || { echo "Which droplet? Run as: PROCURATOR_HOST=root@<droplet> bash $0"; exit 2; }
 NAME="${BUILDER_NAME:-windows}"
 LABEL="${BUILDER_LABEL:-Windows PC}"
@@ -37,6 +44,7 @@ fi
 LINUX_PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd: -)
 lin() { PATH="$LINUX_PATH" command -v "$1" 2>/dev/null || true; }
 
+brand "PC builder setup"
 echo "1/5 Checking Ubuntu"
 need=()
 [ -n "$(lin python3)" ] || need+=(python3)

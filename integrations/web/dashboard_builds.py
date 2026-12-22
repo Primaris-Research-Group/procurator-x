@@ -38,16 +38,38 @@ ACTIVE = ('queued', 'claimed', 'preparing', 'running', 'waiting_owner', 'testing
 PAGE = 25
 LABEL = {'cancel_requested': 'stopping', 'waiting_owner': 'needs your answer', 'pending': 'awaiting approval', 'done': 'build complete', 'failed': 'build failed'}
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex'}
-# X 0.3.0, Preview 1 (docs/preview-1.md): on are Builds, Master Runs and the read-only project review page. What is off is said
+# Preview 1, since X 0.3.0 (docs/preview-1.md): on are Builds, Master Runs and the read-only project review page. What is off is said
 # once on the Builds tab and on each project page, never shown as working and never filled with demo rows.
 PREVIEW_OFF = ('the lab (X-LAB: disposable labs, graded cases, lab repairs)', 'parallel builders and the integration queue',
                'multi-repository publishing', 'experiments', 'team schedules', 'model-designed scenarios')
 
 
+# PROCURATOR-X's own mark (PROCURATOR's octagons, with a terminal prompt where the keyhole and check are) and its wordmark, at the top
+# of every X page. The mark is inline: the dashboard loads nothing from elsewhere. Its octagons take the page's text colour, so it
+# reads on a light and on a dark page; the prompt keeps the brand's blue and amber, and the X of the wordmark is always red.
+X_RED = '#E03131'
+X_MARK = ('<svg class="x-mark" viewBox="223 223 577 577" width="40" height="40" aria-hidden="true" focusable="false" style="flex:none">'
+          '<path fill="currentColor" d="M397 240H625L782 397V626L625 783H399V727L414 742H608L742 609V414L608 280H414L280 414V609L302 631V687L240 625V397Z"/>'
+          '<path fill="currentColor" d="M589 328H434L330 432V715L370 755V450L452 368H571L652 449V574L571 655H451L399 603V660L434 695H589L691 593V430Z"/>'
+          '<path fill="#3BB8EE" d="M448 441L518 511L448 581L430 563L482 511L430 459Z"/><path fill="#F1A429" d="M512 556H593V581H512Z"/></svg>')
+X_WORDMARK = 'PROCURATOR-<span class="x-red" style="color:%s">X</span>' % X_RED
+
+
+def x_head(title, section='Code builds'):
+    """The top of an X page: the mark and the wordmark, then a small amber label over the page's name, as on the landing page.
+    PROCURATOR 0.58.9 gives every page such a heading and leaves its own out where a page starts with class="pagehead"; the sizes
+    are written here so that the heading is the same on 0.58.8, which has neither the class nor a heading."""
+    return ('<div class="pagehead" id="x-brand" style="margin:4px 0 24px"><div style="display:flex;align-items:center;gap:12px;margin:0 0 20px">%s'
+            '<b style="font-size:16px;letter-spacing:.1em">%s</b></div>'
+            '<p class="kicker" style="font:500 12px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--signal);margin:0 0 12px">%s</p>'
+            '<h1 style="font-size:clamp(28px,4vw,34px);line-height:1.1;letter-spacing:-.03em;font-weight:600;margin:0">%s</h1></div>') % (
+        X_MARK, X_WORDMARK, esc(section), esc(title))
+
+
 def preview_note():
-    return ('<section class="card" aria-label="Preview 1"><p class="sub" id="x-preview"><b>PROCURATOR-X 0.3.0, Preview 1.</b> Builds and master runs '
+    return ('<section class="card" aria-label="Preview 1"><p class="sub" id="x-preview"><b>%s · Preview 1.</b> Builds and master runs '
             'work. Not available in this preview: %s. A master run whose plan asks for the lab hands off a draft that is NOT verified.</p></section>'
-            % esc('; '.join(PREVIEW_OFF)))
+            % (X_WORDMARK, esc('; '.join(PREVIEW_OFF))))
 
 
 def secs(v):
@@ -85,12 +107,17 @@ class BuildViews(ProjectViews):
         """(body, tab) for a builds page, or None (addons.py, dashboard.pages)."""
         if rest == '/builds':
             pg = (query.get('page') or ['1'])[0]
-            return self.page_builds(int(pg) if pg.isdigit() else 1), 'builds'
+            return x_head('Builds') + self.page_builds(int(pg) if pg.isdigit() else 1), 'builds'
         if re.fullmatch(r'/builds/[a-f0-9]{16}', rest):
-            return self.page_build(rest.rsplit('/', 1)[1], sid), 'builds'
+            bid = rest.rsplit('/', 1)[1]
+            b = self.build(bid) or {}
+            return x_head(b.get('title') or 'Build', 'Master run' if b.get('kind') == 'master' else 'Build') + self.page_build(bid, sid), 'builds'
         m = re.fullmatch(r'/builds/projects/([a-z0-9][a-z0-9._-]{0,63})(?:/artifacts/([0-9a-f]{64}))?', rest)
         if m:                                           # X-LAB packet 13: the project review page (dashboard_projects.py)
-            return (self.artifact_page(m.group(1), m.group(2), sid) if m.group(2) else self.project_page(m.group(1), sid)), 'builds'
+            if m.group(2):
+                return x_head('Kept file', 'Project') + self.artifact_page(m.group(1), m.group(2), sid), 'builds'
+            v = self.project_view(m.group(1)) or {}
+            return x_head(v.get('title') or m.group(1), 'Project') + self.project_page(m.group(1), sid), 'builds'
         return None
 
     # ---------------------------------------------------------------- reading

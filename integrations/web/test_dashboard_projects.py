@@ -345,6 +345,14 @@ class Layout(Base):
         self.assertIn('No project with that id.', self.req('/builds/projects/' + P)[1])
         self.assertEqual(self.req('/api/x/projects')[1]['projects'], [])
 
+    def test_the_project_page_carries_x_own_mark_and_the_projects_name_once(self):
+        self.enroll()
+        html = self.page()
+        self.assertEqual(html.count('id="x-brand"'), 1)
+        self.assertLess(html.index('id="x-brand"'), html.index('<div id="px"'))
+        self.assertIn('PROCURATOR-<span class="x-red"', html)
+        self.assertIn('<h2 id="px-h" class="inline">Where it stands</h2>', html, 'the heading above has the name')
+
     def test_projects_are_listed_on_builds(self):
         self.login()
         html = self.req('/builds')[1]

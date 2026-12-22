@@ -65,6 +65,14 @@ class InstallX(unittest.TestCase):
         lang.write_text('en\n')                                             # what the owner has chosen since wins
         self.assertIn('PROCURATOR-X is off this box.', run('--remove').stdout)
 
+    def test_the_window_opens_with_its_name(self):
+        """0.3.3: the wordmark and what the window does, in the box's language; plain text when nobody looks at a terminal."""
+        self.assertTrue(self.run_x().stdout.startswith('\n  PROCURATOR-X\n  Add-on setup\n\n'))
+        self.inst.write_text(self.inst.read_text() + 'PROCURATOR_LANGUAGE=es\n')
+        self.assertTrue(self.run_x('--undo').stdout.startswith('\n  PROCURATOR-X\n  Deshacer la última instalación\n\n'))
+        for f in ('install-x.sh', 'integrations/builder/install-server.sh.in', 'integrations/builder/install-wsl.sh.in'):
+            self.assertIn("printf '\\n  %sPROCURATOR-%s%sX%s\\n", (X / f).read_text(), f)
+
     def test_every_message_is_written_twice(self):
         text = (X / 'install-x.sh').read_text().replace('\\\n', ' ')
         said = re.findall(r'(?<![\w-])(?:say|fail) "((?:\$\([^)]*\)|[^"\\]|\\.)*)"(\s+"((?:\$\([^)]*\)|[^"\\]|\\.)*)")?', text)

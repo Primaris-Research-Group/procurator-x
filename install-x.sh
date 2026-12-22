@@ -22,7 +22,14 @@ INSTANCE="${PROCURATOR_INSTANCE_ENV:-/etc/procurator/instance.env}"
 XLANG="$(head -c 8 "${PROCURATOR_LANG_FILE:-/run/procurator-web/language}" 2>/dev/null | tr -dc 'a-z' || true)"
 [[ -n "$XLANG" ]] || XLANG="$(grep '^PROCURATOR_LANGUAGE=' "$INSTANCE" 2>/dev/null | cut -d= -f2- || true)"
 pick() { if [[ "$XLANG" == es && -n "${2:-}" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$(pick "$@")"; }
+# 0.3.3: the top of the window: PROCURATOR-X's wordmark (the X in red, as in its logo) and, under it in amber, what this window does.
+# Colour only in a terminal.
+brand() {
+  local b='' x='' a='' r=''
+  if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then b=$'\033[1m'; x=$'\033[1;38;5;203m'; a=$'\033[38;5;214m'; r=$'\033[0m'; fi
+  printf '\n  %sPROCURATOR-%s%sX%s\n  %s%s%s\n\n' "$b" "$r" "$x" "$r" "$a" "$(pick "$@")" "$r"
+}
+say()  { printf '\033[1;38;5;214m==>\033[0m %s\n' "$(pick "$@")"; }
 fail() { printf '\033[1;31m%s\033[0m %s\n' "$(pick STOP: ALTO:)" "$(pick "$@")" >&2; exit 1; }
 
 MODE=install
@@ -35,6 +42,11 @@ case "${1:-}" in
   "Opción desconocida: $1 (use --undo o --remove, o nada para instalar)." ;;
 esac
 
+case "$MODE" in
+  install) brand "Add-on setup" "Instalación del complemento";;
+  undo) brand "Undo the last install" "Deshacer la última instalación";;
+  remove) brand "Remove the add-on" "Quitar el complemento";;
+esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUPS="${PROCURATOR_ADDON_BACKUPS:-/var/lib/procurator/addon-backups}"
 [[ $EUID -eq 0 || -n "${PROCURATOR_INSTALL_X_TEST:-}" ]] || fail "Run as root (sudo)." \
