@@ -30,7 +30,8 @@ class InstallX(unittest.TestCase):
 
     def run_x(self, *args, env_extra=None):
         env = dict(os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst),
-                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_STATE=str(self.td / 'no-state'))
+                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_STATE=str(self.td / 'no-state'),
+                   PROCURATOR_LANG_FILE=str(self.td / 'no-language'))
         env.update(env_extra or {})
         return subprocess.run(['bash', str(X / 'install-x.sh')] + list(args), env=env, capture_output=True, text=True)
 
@@ -54,6 +55,15 @@ class InstallX(unittest.TestCase):
         r = self.run_x('--remove', env_extra={'PROCURATOR_STATE': str(state)})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(json.loads((state / 'features.json').read_text())['on'], {})
+        # 0.3.2 meets MA-03: on a Spanish server the conversation lines are in Spanish too.
+        self.inst.write_text(self.inst.read_text() + 'PROCURATOR_LANGUAGE=es\n')
+        r = self.run_x(env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('conversaciones activadas: hable con PROCURATOR-X con /x en Telegram', r.stdout)
+        self.assertNotIn('/x in Telegram', r.stdout)
+        r = self.run_x('--remove', env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertIn('conversaciones desactivadas', r.stdout)
+        self.assertNotIn('conversations off', r.stdout)
 
     def test_undo_and_remove_take_x_tools_out_of_the_tool_contracts(self):
         """0.3.1: the PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and

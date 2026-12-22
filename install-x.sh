@@ -99,11 +99,14 @@ x_conversations() {
   grep -Eq '^conversations +(on|off) ' <<<"$built" && grep -Eq '^shared_recall +(on|off) ' <<<"$built" || return 0
   if [[ "$want" == on ]]; then
     python3 "$f" on conversations >/dev/null && python3 "$f" on shared_recall >/dev/null \
-      && echo "  conversations on: talk to PROCURATOR-X with /x in Telegram; it shares decisions with your chat" \
-      || echo "  (conversations could not be switched on: sudo procurator features on conversations, then on shared_recall)"
+      && echo "  $(pick "conversations on: talk to PROCURATOR-X with /x in Telegram; it shares decisions with your chat" \
+        "conversaciones activadas: hable con PROCURATOR-X con /x en Telegram; comparte las decisiones con su chat")" \
+      || echo "  $(pick "(conversations could not be switched on: sudo procurator features on conversations, then on shared_recall)" \
+        "(no se pudieron activar las conversaciones: sudo procurator features on conversations, y después on shared_recall)")"
   else
     python3 "$f" off shared_recall >/dev/null 2>&1; python3 "$f" off conversations >/dev/null 2>&1
-    echo "  conversations off (what they stored stays on the server)"
+    echo "  $(pick "conversations off (what they stored stays on the server)" \
+      "conversaciones desactivadas (lo que guardaron sigue en el servidor)")"
   fi
 }
 
