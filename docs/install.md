@@ -16,14 +16,14 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 
 ## 1. The add-on, on the PROCURATOR server
 
-On the server's console, as root:
+On the server's console, as root (not in your own computer's Terminal):
 
 ```
 git clone --branch v0.3.2 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
-PROCURATOR first says whether it takes this release, then the script saves what it replaces, copies the add-on's files and restarts PROCURATOR. The dashboard shows a **Builds** tab. `sudo bash install-x.sh --undo` puts back what was there; `--remove` takes the add-on off.
+PROCURATOR first says whether it takes this release, then the script saves what it replaces, copies the add-on's files and restarts PROCURATOR. The dashboard shows a **Builds** tab. It all speaks the language your server already has, English or Spanish (`/language es` in Telegram changes it). `sudo bash install-x.sh --undo` puts back what was there; `--remove` takes the add-on off.
 
 ## 2. The workbench box
 

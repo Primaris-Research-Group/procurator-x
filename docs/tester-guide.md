@@ -30,6 +30,8 @@ cd procurator-x && sudo bash install-x.sh
 
 PROCURATOR first says whether it accepts this release. The script saves what it replaces, copies the add-on's files and restarts PROCURATOR. **Pass:** the dashboard shows the **Builds** tab, with the Preview 1 note at the top. `sudo bash install-x.sh --undo` goes back.
 
+**In Spanish:** if the droplet's language is Spanish (`/language es` in Telegram), the script, the build messages and the Builds pages are in Spanish too. Note any sentence that reads badly on the run sheet: no fluent reader has reviewed the wording yet. The box's own installer (section 3) is in English.
+
 ## 2. Make the test repository
 
 1. Create an empty repository on GitHub, for example `<you>/x-fixture`.

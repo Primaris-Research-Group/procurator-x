@@ -82,7 +82,9 @@ def notes(tag, root=X):
     version = check(tag, root)
     r = release(root)
     doc = (root / r['preview']['doc']).read_text() if r.get('preview') else ''
-    new = re.search(r'^\*\*New in %s[^\n]*\n(.*?)(?=\n\n|\Z)' % re.escape(version), doc, re.S | re.M)
+    # This version's own paragraph, and nothing after it: a list under its heading, or the text that follows the heading on its
+    # line (v0.3.2's notes first went out with 0.3.1's list, because its paragraph had no list).
+    new = re.search(r'^\*\*New in %s\b[^\n]*?\*\*(.*?)(?=\n\n|\Z)' % re.escape(version), doc, re.S | re.M)
     lines = ['## PROCURATOR-X %s (%s)' % (version, r.get('channel')), '']
     if new:
         lines += ['### New', '', new.group(1).strip(), '']

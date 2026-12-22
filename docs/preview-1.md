@@ -10,7 +10,11 @@ Preview 1 is for testers and developers who want to run real builds on their own
 | Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
 
-**New in 0.3.2 (Spanish; builds and master runs are unchanged):** `install-x.sh`, the build and master-run messages in Telegram and the Builds and Projects pages are in the language PROCURATOR already has (`/language es`); nobody is asked again. It needs PROCURATOR 0.58.8 or newer (run its installer again first); on 0.58.6 or 0.58.7 stay on X 0.3.1. Still in English: the builder installers, the terminal page, a few rarely used parts of the Projects page, and what the coding agent itself writes. Not reviewed by a fluent reader yet, and not run on a real server.
+**New in 0.3.2 (Spanish; builds and master runs are unchanged):**
+- `install-x.sh`, the build and master-run messages in Telegram and the Builds and Projects pages are in English or Spanish, whichever the PROCURATOR server already uses. Nobody is asked again; `/language es` or `/language en` changes both.
+- It needs PROCURATOR 0.58.8 or newer: run PROCURATOR's installer again first. On 0.58.6 or 0.58.7, stay on X 0.3.1.
+- Still in English: the builder installers, the terminal page, a few rarely used parts of the Projects page, and what the coding agent itself writes.
+- Not reviewed by a fluent reader yet, and not run on a real server.
 
 **New in 0.3.1 (installers only; builds and master runs are unchanged from 0.3.0):**
 - The workbench box and the WSL builder are registered with one line on the PROCURATOR droplet's console, `sudo procurator machine add NAME 'KEY' --builder` (Core 0.58.6). No second computer with root SSH is needed.
@@ -55,6 +59,10 @@ These ship as code and are tested, but nothing in this release starts them. The 
   - A master run's orchestrator (choosing the next objective, the whole-diff review, the daily digest) uses the API key on your PROCURATOR droplet. Set a spend limit in your API console.
   - Nothing in this release starts a paid lab or a cloud machine.
 - **Drafts only.** Read each pull request's Verification section before you merge anything.
+
+## What comes next
+
+Version 0.4 makes PROCURATOR-X a second agent beside your PROCURATOR chat, gives each master run a conversation of its own, and lets them share your decisions. It is **not in this release**, and none of its commands work here: `docs/two-agents.md`.
 
 ## Report a problem
 

@@ -16,6 +16,15 @@ tightening until every goal check passes and two rigor passes find nothing, with
 pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
 experiments, team schedules and model-designed scenarios ship as code but are **not available in this preview**.
 Installing: `docs/install.md`; standing up a box step by step, with the checks: `docs/tester-guide.md`.
+On the web: [how it works](https://procurator.primaris-research.org/x/) and the [user guide](https://procurator.primaris-research.org/x/guide/).
+
+**English and Spanish.** From 0.3.2, `install-x.sh`, the build and master-run messages and the Builds pages use the language
+your PROCURATOR server already has. `/language es` or `/language en` in Telegram changes both.
+
+**Next: two agents, shared context (0.4, not released).** PROCURATOR-X becomes a second agent beside your PROCURATOR chat, each
+approved master run gets a conversation of its own, and a decision you make in one is known to the others. It is being built in
+[open pull requests](https://github.com/Primaris-Research-Group/procurator-x/pulls); none of it is in 0.3.2. The design, and what
+each side does: `docs/two-agents.md`.
 
 It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.58.8 <0.59.0`, layer interface 1), and it only adds files:
 the builds connector, the Builds tab, the build-action channel, the master-run orchestrator and the builder worker.
@@ -54,6 +63,8 @@ fixtures/x-fixture-repo/         the lab repository for the live gates, and its 
 docs/builds.md                   how builds work, the BUILD.md format, approvals and limits
 docs/master-runs.md              the workbench box, MASTER.md, the loop, its guards and the proof still to run
 docs/install.md, docs/tester-guide.md, docs/run-sheet.md   installing, testing step by step, and the sheet to fill in
+docs/two-agents.md               the next version (0.4): a second agent, a conversation per master run, shared context
+integrations/web/i18n/, integrations/web-plugin/i18n/   the add-on's own words in Spanish
 ```
 
 ## Tests
