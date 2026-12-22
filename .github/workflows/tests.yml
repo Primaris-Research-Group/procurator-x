@@ -12,7 +12,7 @@ env:
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
   # dfda826c is Core branch ma/01-conversations (v0.4.0 MA-01, on MA-00 2bbe1248): conversations with context providers
-  # (run conversations and x.run_context need it), on Core v0.58.8 (a24390ce, which reads the Spanish words X 0.3.2
+  # (run conversations and x.run_context need it), on Core release/0.58.8 (a24390ce, tagged v0.58.8, which reads the Spanish words X 0.3.2
   # brings) with the multi-agent switches, capability negotiation, the shared fixtures and the CI discovery check
   # (MA-00). Before 0.3.2 the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
