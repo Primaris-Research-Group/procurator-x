@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/procurator-banner.png" alt="PROCURATOR: a local, autonomous, and auditable open-source AI agent" width="900">
+  <img src="docs/images/procurator-x-banner.png" alt="PROCURATOR-X: agent-written code, returned as a draft pull request with a verdict" width="900">
 </p>
 
 # PROCURATOR-X
