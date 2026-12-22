@@ -104,9 +104,18 @@ x_conversations() {
       || echo "  $(pick "(conversations could not be switched on: sudo procurator features on conversations, then on shared_recall)" \
         "(no se pudieron activar las conversaciones: sudo procurator features on conversations, y después on shared_recall)")"
   else
-    python3 "$f" off shared_recall >/dev/null 2>&1; python3 "$f" off conversations >/dev/null 2>&1
-    echo "  $(pick "conversations off (what they stored stays on the server)" \
-      "conversaciones desactivadas (lo que guardaron sigue en el servidor)")"
+    # 0.4.0 (Dec 22): a switch that cannot be turned off must not stop --undo or --remove half way (set -e ended the script here,
+    # after the files were gone and before the restart; the test met it as an ordinary user, where features.py asks for root).
+    local off_ok=1
+    python3 "$f" off shared_recall >/dev/null 2>&1 || off_ok=0
+    python3 "$f" off conversations >/dev/null 2>&1 || off_ok=0
+    if [[ $off_ok -eq 1 ]]; then
+      echo "  $(pick "conversations off (what they stored stays on the server)" \
+        "conversaciones desactivadas (lo que guardaron sigue en el servidor)")"
+    else
+      echo "  $(pick "(conversations could not be switched off: sudo procurator features off shared_recall, then off conversations)" \
+        "(no se pudieron desactivar las conversaciones: sudo procurator features off shared_recall, y después off conversations)")"
+    fi
   fi
 }
 

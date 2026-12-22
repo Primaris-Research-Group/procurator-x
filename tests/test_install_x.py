@@ -97,6 +97,23 @@ class InstallX(unittest.TestCase):
         lang.write_text('en\n')                                             # what the owner has chosen since wins
         self.assertIn('PROCURATOR-X is off this box.', run('--remove').stdout)
 
+    def test_remove_and_undo_finish_when_the_switches_cannot_be_turned_off(self):
+        """0.4.0 (Dec 22): `features.py off` refused (an ordinary user; a state folder that cannot be written) ended --remove under
+        set -e after the files were gone and before the restart and the last message. Both now finish and say what to run."""
+        if not (self.dest / 'integrations/web/features.py').exists():
+            self.skipTest('this PROCURATOR has no feature switches')
+        blocked = self.td / 'a-file'
+        blocked.write_text('not a folder\n')
+        env = {'PROCURATOR_STATE': str(blocked / 'state')}
+        for finish, last in (('--remove', 'PROCURATOR-X is off this box.'), ('--undo', None)):
+            self.assertEqual(self.run_x(env_extra=env).returncode, 0)
+            r = self.run_x(finish, env_extra=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('conversations could not be switched off: sudo procurator features off shared_recall', r.stdout)
+            if last:
+                self.assertIn(last, r.stdout)
+            self.assertFalse((self.dest / 'integrations/web/addons/x.json').exists(), finish + ' left the add-on in place')
+
     def test_every_message_is_written_twice(self):
         text = (X / 'install-x.sh').read_text().replace('\\\n', ' ')
         said = re.findall(r'(?<![\w-])(?:say|fail) "((?:\$\([^)]*\)|[^"\\]|\\.)*)"(\s+"((?:\$\([^)]*\)|[^"\\]|\\.)*)")?', text)
