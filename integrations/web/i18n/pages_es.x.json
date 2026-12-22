@@ -1,0 +1,408 @@
+{
+ "language": "es",
+ "about": "PROCURATOR-X pages in Spanish (page_i18n.py of PROCURATOR reads it beside its own)",
+ "text": {
+  "One decision waits for you.": "Una decisión espera su respuesta.",
+  "1 decision waits for you.": "1 decisión espera su respuesta.",
+  "Approved by you for this goal as it stands now.": "Aprobado por usted para este objetivo tal como está ahora.",
+  "Blocked: the lab, a timeout, the grader or the evidence failed, so there is no result. Not a product verdict.": "Bloqueado: falló el laboratorio, el tiempo, el evaluador o la evidencia, así que no hay resultado. No es un veredicto sobre el producto.",
+  "Comparison states": "Estados de la comparación",
+  "Discard this build? Nothing has run yet.": "¿Descartar este build? Todavía no se ha ejecutado nada.",
+  "Draft PRs": "PR en borrador",
+  "Expired: kept past its retention, so it no longer counts and its artifacts are gone.": "Vencido: pasó su tiempo de conservación, así que ya no cuenta y sus archivos se borraron.",
+  "Failed every time it gave a result: a reproducible failure.": "Falló cada vez que dio un resultado: un fallo reproducible.",
+  "Flaky: the same inputs both passed and failed. Every attempt is kept; none is picked.": "Inestable: con las mismas entradas pasó y falló. Se conservan todos los intentos; no se elige ninguno.",
+  "Passed on this revision.": "Pasó en esta revisión.",
+  "Pause this project? Nothing new is dispatched; running leases finish or expire.": "¿Pausar este proyecto? No se inicia nada nuevo; lo que está en marcha termina o vence.",
+  "Rejected: the evidence is malformed for its run and never counts.": "Rechazado: la evidencia no es válida para su ejecución y nunca cuenta.",
+  "Resume this project? Work can be dispatched again.": "¿Reanudar este proyecto? Se podrá iniciar trabajo de nuevo.",
+  "Stale: this evidence is for another revision or lab version, so it does not count.": "Desactualizado: esta evidencia es de otra revisión o versión del laboratorio, así que no cuenta.",
+  "Stop this build? The builder stops within about 30 seconds. Anything it already pushed, such as an open draft pull request, stays until you close it.": "¿Detener este build? La máquina se detiene en unos 30 segundos. Lo que ya subió, como un pull request en borrador, queda hasta que usted lo cierre.",
+  "Tasks": "Tareas",
+  "The goal changed since you approved it: nothing is claimed until you approve it again.": "El objetivo cambió desde que lo aprobó: no se toma ningún trabajo hasta que lo apruebe de nuevo.",
+  "(pinned)": "(fijado)",
+  "A test: Claude Code and a shell on the workbench box, in a session that stays open when you close the tab. It needs your passkey sign-in. What you run there skips build review; only the box's GitHub token and branch protection limit it. Turn it off on the droplet:": "Una prueba: Claude Code y una terminal en el servidor de trabajo, en una sesión que sigue abierta al cerrar la pestaña. Necesita iniciar sesión con su llave de acceso. Lo que ejecute allí no pasa por la revisión de builds; solo lo limitan el token de GitHub del servidor y la protección de ramas. Para apagarla, en el servidor:",
+  "Acceptance checks": "Comprobaciones de aceptación",
+  "Acting here needs a": "Para actuar aquí debe",
+  "Answering, steering and stopping need a": "Para responder, dirigir y detener debe",
+  "passkey sign-in": "iniciar sesión con su llave de acceso",
+  "sign in with a passkey": "iniciar sesión con una llave de acceso",
+  "Approving needs a passkey.": "Aprobar necesita una llave de acceso.",
+  "Action": "Acción",
+  "Agent summary": "Resumen del agente",
+  "All builds": "Todos los builds",
+  "Allow": "Permitir",
+  "Allowed paths": "Rutas permitidas",
+  "Another project": "Otro proyecto",
+  "Approve and queue": "Aprobar y poner en cola",
+  "Approve with your passkey": "Aprobar con su llave de acceso",
+  "Approved": "Aprobado",
+  "Attempts": "Intentos",
+  "Available": "Disponible",
+  "Base": "Base",
+  "Blocked by": "Bloqueado por",
+  "Blockers": "Impedimentos",
+  "Builder": "Máquina",
+  "builder": "máquina",
+  "Builds and master runs work. Not available in this preview: the lab (X-LAB: disposable labs, graded cases, lab repairs); parallel builders and the integration queue; multi-repository publishing; experiments; team schedules; model-designed scenarios. A master run whose plan asks for the lab hands off a draft that is NOT verified.": "Los builds y las ejecuciones maestras funcionan. No disponible en esta versión preliminar: el laboratorio (X-LAB: laboratorios desechables, casos evaluados, reparaciones); máquinas en paralelo y la cola de integración; publicación en varios repositorios; experimentos; horarios de equipo; escenarios diseñados por el modelo. Una ejecución maestra cuyo plan pida el laboratorio entrega un borrador NO verificado.",
+  "Case / value": "Caso / valor",
+  "Ceiling": "Tope",
+  "Change with your passkey": "Cambiar con su llave de acceso",
+  "Clean rigor passes": "Revisiones rigurosas limpias",
+  "Cleanup reserve": "Reserva para limpieza",
+  "Cleanup reserve (US$)": "Reserva para limpieza (US$)",
+  "Code builders": "Máquinas de builds",
+  "Created": "Creado",
+  "Cycles": "Ciclos",
+  "Duration": "Duración",
+  "Each case per run, then its observed values; unexpected ones are marked and link to the case, the revision, the trace and a replay.": "Cada caso por ejecución y luego sus valores observados; los inesperados se marcan y enlazan al caso, la revisión, el registro y una repetición.",
+  "Elapsed": "Transcurrido",
+  "Expires": "Vence",
+  "Failing": "Con fallo",
+  "Goal checks": "Comprobaciones de objetivos",
+  "Head": "Cabecera",
+  "Independent review": "Revisión independiente",
+  "Live log": "Registro en vivo",
+  "Master run": "Ejecución maestra",
+  "May change": "Puede cambiar",
+  "Message": "Mensaje",
+  "Name the repository (owner/name, one your builder allows) and the change you want. Say what \"done\" means, for example which tests must pass. The Composer asks for what is missing and saves a coding packet; on its page,": "Indique el repositorio (dueño/nombre, uno que su máquina permita) y el cambio que quiere. Diga qué significa \"terminado\", por ejemplo qué pruebas deben pasar. El Compositor pregunta lo que falte y guarda un paquete de código; en su página,",
+  "shows the exact plan and starting commit, and you approve it with your passkey. Never type passwords or keys here.": "muestra el plan exacto y el commit inicial, y usted lo aprueba con su llave de acceso. Nunca escriba contraseñas ni claves aquí.",
+  "Needs your answer": "Necesita su respuesta",
+  "New build": "Build nuevo",
+  "New ceiling (US$)": "Tope nuevo (US$)",
+  "No acceptance checks.": "Sin comprobaciones de aceptación.",
+  "No base run in this comparison yet.": "Todavía no hay ejecución base en esta comparación.",
+  "No repaired run in this comparison yet.": "Todavía no hay ejecución reparada en esta comparación.",
+  "No project with that id.": "No hay ningún proyecto con ese id.",
+  "No build with that id.": "No hay ningún build con ese id.",
+  "No builds yet.": "Todavía no hay builds.",
+  "No objectives yet.": "Todavía no hay objetivos intermedios.",
+  "No goals yet.": "Todavía no hay objetivos.",
+  "No tasks yet.": "Todavía no hay tareas.",
+  "No draft PR is enrolled for feedback.": "No hay ningún PR en borrador recibiendo comentarios.",
+  "Nothing waits for you.": "Nada espera su respuesta.",
+  "Not run: the packet had no acceptance items.": "No se ejecutó: el paquete no tenía comprobaciones.",
+  "Note for the agent": "Nota para el agente",
+  "Notes sent": "Notas enviadas",
+  "Nothing was tested.": "No se probó nada.",
+  "Objective": "Objetivo",
+  "Open terminal": "Abrir terminal",
+  "Owner": "Propietario",
+  "PROCURATOR-X 0.3.0, Preview 1.": "PROCURATOR-X 0.3.0, versión preliminar 1.",
+  "Pause the project": "Pausar el proyecto",
+  "Phase": "Fase",
+  "Plan digest": "Código del plan",
+  "Plan minutes": "Minutos del plan",
+  "Plan window": "Periodo del plan",
+  "Preview 1: lab runs, lab repairs, parallel builders, multi-repository publishing, experiments and schedules are not available in this preview. What this page shows comes only from your own project store.": "Versión preliminar 1: no están disponibles las ejecuciones y reparaciones de laboratorio, las máquinas en paralelo, la publicación en varios repositorios, los experimentos ni los horarios. Lo que muestra esta página viene solo de sus propios proyectos.",
+  "Project": "Proyecto",
+  "Projects": "Proyectos",
+  "Ready for your review on GitHub. Nothing is merged until you merge it.": "Listo para que lo revise en GitHub. Nada se fusiona hasta que usted lo haga.",
+  "Repaired": "Reparado",
+  "Repairs": "Reparaciones",
+  "Replay": "Repetición",
+  "Repo": "Repositorio",
+  "Repositories": "Repositorios",
+  "Repository": "Repositorio",
+  "Repository and change": "Repositorio y cambio",
+  "Reserved": "Reservado",
+  "Review before it runs": "Revisar antes de ejecutar",
+  "Review build": "Revisar build",
+  "Risks in this comparison": "Riesgos en esta comparación",
+  "Send answer": "Enviar respuesta",
+  "Send note": "Enviar nota",
+  "Spent": "Gastado",
+  "Started from": "Empezó desde",
+  "Starting commit unrecorded": "Commit inicial sin registrar",
+  "Starts from": "Empieza desde",
+  "Steer: a note goes to the next cycle. Pause, resume, answers and limits: /masterpause, /masterresume, /masteranswer, /masterextend in Telegram. Ledger and journal:": "Dirigir: una nota llega al próximo ciclo. Pausar, reanudar, respuestas y límites: /masterpause, /masterresume, /masteranswer, /masterextend en Telegram. Registro y diario:",
+  "Stop this build": "Detener este build",
+  "Task": "Tarea",
+  "Test output (tail)": "Salida de las pruebas (final)",
+  "Tests": "Pruebas",
+  "Text": "Texto",
+  "The review asked for changes.": "La revisión pidió cambios.",
+  "Time limit": "Límite de tiempo",
+  "Unavailable: no independent review ran for this build.": "No disponible: ninguna revisión independiente se ejecutó para este build.",
+  "Unresolved risks": "Riesgos sin resolver",
+  "Updated": "Actualizado",
+  "Verification": "Verificación",
+  "Workbench terminal": "Terminal del servidor de trabajo",
+  "Your answer": "Su respuesta",
+  "Your passkey confirms this exact plan and starting commit.": "Su llave de acceso confirma este plan exacto y su commit inicial.",
+  "Check": "Comprobación",
+  "Output": "Salida",
+  "Notes": "Notas",
+  "no trace": "sin registro",
+  "any file": "cualquier archivo",
+  "approval": "aprobación",
+  "approve": "aprobado",
+  "request changes": "pide cambios",
+  "awaiting approval": "esperando aprobación",
+  "back to the project": "volver al proyecto",
+  "build complete": "build terminado",
+  "build failed": "el build falló",
+  "building": "construyendo",
+  "setting up": "preparando",
+  "rigor pass": "revisión rigurosa",
+  "finishing": "terminando",
+  "stopping": "deteniéndose",
+  "draft pr open": "PR en borrador abierto",
+  "flaky": "inestable",
+  "needs your answer": "necesita su respuesta",
+  "needs your approval": "necesita su aprobación",
+  "not verified": "no verificado",
+  "on branch": "en la rama",
+  "main at": "main en",
+  "open": "abierto",
+  "parked": "en espera",
+  "passed ·": "pasó ·",
+  "rejected": "rechazado",
+  "requests": "solicitudes",
+  "scope": "alcance",
+  "items": "elementos",
+  "case": "caso",
+  "stale": "desactualizado",
+  "tests not run": "pruebas sin ejecutar",
+  "tests passed": "las pruebas pasaron",
+  "tests failed": "las pruebas fallaron",
+  "trace": "registro",
+  "verified": "verificado",
+  "· observe mode": "· modo de observación",
+  "queued": "en cola",
+  "preparing": "preparando",
+  "testing": "probando",
+  "pushing": "subiendo",
+  "the newest commit when it starts (not pinned)": "el commit más nuevo al empezar (sin fijar)",
+  "Waiting for the workbench to report the run's state.": "Esperando a que el servidor de trabajo informe el estado.",
+  "Stopped, but the builder had already opened the pull request before the stop reached it. It is not verified by this run.": "Detenido, pero la máquina ya había abierto el pull request antes de recibir la orden. Esta ejecución no lo verificó.",
+  "on the packet. You approve it here with your passkey.": "en el paquete. Usted lo aprueba aquí con su llave de acceso.",
+  "No builder reported the starting commit, so this build cannot be approved here. Update the builder to worker 1.7.0, or approve in Telegram.": "Ninguna máquina informó el commit inicial, así que este build no se puede aprobar aquí. Actualice la máquina al programa 1.7.0, o apruebe en Telegram.",
+  "A recovery-code sign-in can only add a passkey or revoke one.": "Con un código de recuperación solo se puede añadir o revocar una llave de acceso.",
+  "Done.": "Listo.",
+  "Open this page on the dashboard itself.": "Abra esta página en el propio panel.",
+  "Paused. Nothing new is dispatched.": "En pausa. No se inicia nada nuevo.",
+  "Resumed.": "Reanudado.",
+  "Reload the page and try again (missing revision).": "Recargue la página e inténtelo de nuevo (falta la revisión).",
+  "Reload the page and try again (missing request id).": "Recargue la página e inténtelo de nuevo (falta el id de la solicitud).",
+  "That passkey confirmation was for a different build or plan. Nothing was queued.": "Esa confirmación con llave de acceso era de otro build o plan. No se puso nada en cola.",
+  "That passkey confirmation was for a different project, revision or change. Nothing was changed.": "Esa confirmación con llave de acceso era de otro proyecto, revisión o cambio. No se cambió nada.",
+  "That request id was already used for a different action. Reload the page.": "Ese id de solicitud ya se usó para otra acción. Recargue la página.",
+  "That request id was already used for another change. Reload the page.": "Ese id de solicitud ya se usó para otro cambio. Recargue la página.",
+  "The build changed since this page loaded. Reload and review it again.": "El build cambió desde que se cargó esta página. Recargue y revíselo de nuevo.",
+  "The builder asked a newer question. Read it and answer again. The page will reload with the current state.": "La máquina hizo una pregunta más nueva. Léala y responda de nuevo. La página se recargará con el estado actual.",
+  "The project is paused: no replay is reserved until you resume it.": "El proyecto está en pausa: no se reserva ninguna repetición hasta que lo reanude.",
+  "You are signed out. Sign in again; your text on the page is kept.": "Su sesión está cerrada. Inicie sesión de nuevo; su texto se conserva en la página.",
+  "This build is no longer waiting for approval.": "Este build ya no espera aprobación.",
+  "No such run or case.": "No existe esa ejecución o caso.",
+  "Answer allow or decline.": "Responda permitir o rechazar.",
+  "The ceiling and cleanup reserve are amounts in US dollars.": "El tope y la reserva para limpieza son cantidades en dólares.",
+  "The build plan changed since you reviewed it. Nothing was queued; review it again. The page will reload with the current state.": "El plan del build cambió desde que lo revisó. No se puso nada en cola; revíselo de nuevo. La página se recargará con el estado actual.",
+  "Queued. No builder that allows this repo is online; it starts when one wakes (within 24 hours).": "En cola. No hay en línea ninguna máquina que permita este repositorio; empieza cuando una despierte (dentro de 24 horas).",
+  "Answer queued. The agent gets it within about 15 seconds.": "Respuesta en cola. El agente la recibe en unos 15 segundos.",
+  "Note queued. It reaches the agent with the builder's next report (about 15 seconds).": "Nota en cola. Llega al agente con el próximo informe de la máquina (unos 15 segundos).",
+  "Stopping. The builder confirms within about 30 seconds; nothing more is pushed.": "Deteniendo. La máquina lo confirma en unos 30 segundos; no se sube nada más."
+ },
+ "patterns": [
+  [
+   "Builds ({n})",
+   "Builds ({n})"
+  ],
+  [
+   "Cancel {t}? A running lease is ended.",
+   "¿Cancelar {t}? Se termina lo que esté en marcha."
+  ],
+  [
+   "Reserve one replay of {c} on {r}?",
+   "¿Reservar una repetición de {c} en {r}?"
+  ],
+  [
+   "{n} decisions wait for you.",
+   "{n} decisiones esperan su respuesta."
+  ],
+  [
+   "{n} fix round(s) were sent back to the agent.",
+   "{n} ronda(s) de corrección volvieron al agente."
+  ],
+  [
+   "{n} in a row",
+   "{n} seguidas"
+  ],
+  [
+   "{n} of {m} pass",
+   "{n} de {m} pasan"
+  ],
+  [
+   "{n} ({k} kept, {d} discarded)",
+   "{n} ({k} conservados, {d} descartados)"
+  ],
+  [
+   "{a} of {b} min of agent time",
+   "{a} de {b} min de trabajo del agente"
+  ],
+  [
+   "{n} bytes · kept until {t} ·",
+   "{n} bytes · se conserva hasta {t} ·"
+  ],
+  [
+   "Approve goal {g} as it stands now (revision {r}, allowed paths {p})? The goal changed since you approved it: nothing is claimed until you approve it again.",
+   "¿Aprobar el objetivo {g} tal como está ahora (revisión {r}, rutas permitidas {p})? El objetivo cambió desde que lo aprobó: no se toma ningún trabajo hasta que lo apruebe de nuevo."
+  ],
+  [
+   "Merge blocked by this run: not verified. The draft PR is there for you to read.",
+   "Esta ejecución impide la fusión: no verificado. El PR en borrador está ahí para que lo lea."
+  ],
+  [
+   "Merge blocked by this run: tests did not run. The draft PR is there for you to read.",
+   "Esta ejecución impide la fusión: las pruebas no se ejecutaron. El PR en borrador está ahí para que lo lea."
+  ],
+  [
+   "Merge blocked by this run: tests failed. The draft PR is there for you to read.",
+   "Esta ejecución impide la fusión: las pruebas fallaron. El PR en borrador está ahí para que lo lea."
+  ],
+  [
+   "Merge blocked by this run: {why}. The draft PR is there for you to read.",
+   "Esta ejecución impide la fusión: {why}. El PR en borrador está ahí para que lo lea."
+  ],
+  [
+   "No baseline: failures are not compared with the base commit · tested commit {c}",
+   "Sin referencia: los fallos no se comparan con el commit base · commit probado {c}"
+  ],
+  [
+   "Runs compared: {x}",
+   "Ejecuciones comparadas: {x}"
+  ],
+  [
+   "Screenshots in the PR: {n}",
+   "Capturas de pantalla en el PR: {n}"
+  ],
+  [
+   "Sleeping until {t}: {why}.",
+   "Durmiendo hasta {t}: {why}."
+  ],
+  [
+   "This artifact expired on {d} and is no longer kept.",
+   "Este archivo venció el {d} y ya no se conserva."
+  ],
+  [
+   "active · revision {n}",
+   "activo · revisión {n}"
+  ],
+  [
+   "paused · revision {n}",
+   "en pausa · revisión {n}"
+  ],
+  [
+   "· revision {n}",
+   "· revisión {n}"
+  ],
+  [
+   "expected {n}",
+   "esperado {n}"
+  ],
+  [
+   "goal {g} needs your approval",
+   "el objetivo {g} necesita su aprobación"
+  ],
+  [
+   "not verified: {n} blockers",
+   "no verificado: {n} impedimentos"
+  ],
+  [
+   "{c}: blocked in the {k} run.",
+   "{c}: bloqueado en la ejecución {k}."
+  ],
+  [
+   "{c}: expired in the {k} run.",
+   "{c}: vencido en la ejecución {k}."
+  ],
+  [
+   "{c}: rejected in the {k} run.",
+   "{c}: rechazado en la ejecución {k}."
+  ],
+  [
+   "{c}: stale in the {k} run.",
+   "{c}: desactualizado en la ejecución {k}."
+  ],
+  [
+   "{c}: flaky in the {k} run.",
+   "{c}: inestable en la ejecución {k}."
+  ],
+  [
+   "the test command saved on {m} for this repo (shown in the result)",
+   "el comando de pruebas guardado en {m} para este repositorio (aparece en el resultado)"
+  ],
+  [
+   "· Page {a} of {b}",
+   "· Página {a} de {b}"
+  ],
+  [
+   "{n} more (see ledger.json on the branch)",
+   "{n} más (vea ledger.json en la rama)"
+  ],
+  [
+   "by {who}. {what}",
+   "por {who}. {what}"
+  ],
+  [
+   "Budget set: ceiling {a}, cleanup reserve {b}.",
+   "Presupuesto definido: tope {a}, reserva para limpieza {b}."
+  ],
+  [
+   "Goal {g} approved as it stands now.",
+   "Objetivo {g} aprobado tal como está ahora."
+  ],
+  [
+   "Decision {d}: declined.",
+   "Decisión {d}: rechazada."
+  ],
+  [
+   "Decision {d}: allowed.",
+   "Decisión {d}: permitida."
+  ],
+  [
+   "{t} is cancelled.",
+   "{t} está cancelada."
+  ],
+  [
+   "One replay of {c} on {r} is reserved ({id}, up to {usd}). The lab controller runs it.",
+   "Se reservó una repetición de {c} en {r} ({id}, hasta {usd}). La ejecuta el controlador del laboratorio."
+  ],
+  [
+   "This replay is already reserved ({id}); nothing new was reserved.",
+   "Esta repetición ya está reservada ({id}); no se reservó nada nuevo."
+  ],
+  [
+   "The project changed since this page loaded (it is now at revision {n}). Refresh to see it before acting.",
+   "El proyecto cambió desde que se cargó esta página (ahora está en la revisión {n}). Actualice para verlo antes de actuar."
+  ],
+  [
+   "The project changed since this page loaded (it is now at revision {n}). Refresh to see it before acting. The page will reload with the current state.",
+   "El proyecto cambió desde que se cargó esta página (ahora está en la revisión {n}). Actualice para verlo antes de actuar. La página se recargará con el estado actual."
+  ],
+  [
+   "Queued. {who} picks it up within a minute.",
+   "En cola. {who} lo toma en un minuto."
+  ],
+  [
+   "{n} min",
+   "{n} min"
+  ]
+ ],
+ "html": [],
+ "js": {
+  " Sign in again": " Inicie sesión de nuevo",
+  "You are signed out. Your text is kept on this page.": "Su sesión está cerrada. Su texto se conserva en esta página.",
+  "This sign-in can read this build but not act on it.": "Con este inicio de sesión puede ver este build pero no actuar sobre él.",
+  "The builder asked a newer question. Your text is kept: read the question, change your answer if needed, and send it.": "La máquina hizo una pregunta más nueva. Su texto se conserva: lea la pregunta, cambie su respuesta si hace falta y envíela.",
+  "This build is now ": "Este build está ahora ",
+  ". Your text is kept; reload to see the full update.": ". Su texto se conserva; recargue para ver todo.",
+  ". Showing the last state; retrying.": ". Se muestra el último estado; reintentando.",
+  "). Showing the last state.": "). Se muestra el último estado.",
+  "Could not read the update at ": "No se pudo leer la actualización a las ",
+  ". Showing the last state.": ". Se muestra el último estado.",
+  "Stop this build?": "¿Detener este build?",
+  "Refresh": "Actualizar"
+ }
+}

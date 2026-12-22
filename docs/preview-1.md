@@ -1,14 +1,16 @@
-# PROCURATOR-X 0.3.1: Preview 1
+# PROCURATOR-X 0.3.2: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.1`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changes only how it is installed (below) |
-| PROCURATOR (Core) | `>=0.58.6 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
+| Version | PROCURATOR-X `0.3.2`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed and 0.3.2 adds Spanish (below) |
+| PROCURATOR (Core) | `>=0.58.8 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.2 (Spanish; builds and master runs are unchanged):** `install-x.sh`, the build and master-run messages in Telegram and the Builds and Projects pages are in the language PROCURATOR already has (`/language es`); nobody is asked again. It needs PROCURATOR 0.58.8 or newer (run its installer again first); on 0.58.6 or 0.58.7 stay on X 0.3.1. Still in English: the builder installers, the terminal page, a few rarely used parts of the Projects page, and what the coding agent itself writes. Not reviewed by a fluent reader yet, and not run on a real server.
 
 **New in 0.3.1 (installers only; builds and master runs are unchanged from 0.3.0):**
 - The workbench box and the WSL builder are registered with one line on the PROCURATOR droplet's console, `sudo procurator machine add NAME 'KEY' --builder` (Core 0.58.6). No second computer with root SSH is needed.

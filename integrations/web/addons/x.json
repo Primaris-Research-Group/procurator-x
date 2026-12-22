@@ -2,7 +2,7 @@
   "id": "x",
   "title": "PROCURATOR-X: code builds and master runs on your machines and workbench box (Claude Code on your plan)",
   "requires": {
-    "core": ">=0.58.6 <0.59.0",
+    "core": ">=0.58.8 <0.59.0",
     "layer_api": 1
   },
   "broker": {
@@ -43,6 +43,11 @@
   ],
   "files": [
     "integrations/web/addons/x.json",
+    "integrations/web/i18n/es.x.json",
+    "integrations/web/i18n/pages_es.x.json",
+    "integrations/web-plugin/i18n/es.x.json",
+    "integrations/web/test_x_pages_language.py",
+    "integrations/web-plugin/builds-language.test.mjs",
     "integrations/web/build_actions.py",
     "integrations/web/dashboard_builds.py",
     "integrations/web/test_dashboard_builds.py",
