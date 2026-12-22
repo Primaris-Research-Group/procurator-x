@@ -19,6 +19,7 @@
     "api": "build_api",
     "pages": "build_pages",
     "attention": "build_attention_li",
+    "conversation": "x_conversation_header",
     "js": "dashboard_builds:JS",
     "tabs": [
       {
@@ -51,6 +52,7 @@
     "integrations/web/build_actions.py",
     "integrations/web/dashboard_builds.py",
     "integrations/web/test_dashboard_builds.py",
+    "integrations/web/test_x_conversations_page.py",
     "integrations/web/connectors/builds.json",
     "integrations/web-plugin/builds.mjs",
     "integrations/web-plugin/builds.test.mjs",
