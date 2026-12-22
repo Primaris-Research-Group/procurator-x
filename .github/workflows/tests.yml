@@ -11,14 +11,14 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # 3b31504a is Core branch ma/03-shared-context (v0.4.0 MA-03 and MA-04, on MA-01 bcf1d4fd): shared context between the chat, X
-  # and the runs, /x, and the turn gate. Before it, bcf1d4fd (ma/01-conversations): Core release/0.58.6 plus the multi-agent switches, capability
+  # c7bbab0d is Core branch ma/03-shared-context (v0.4.0 MA-03 and MA-04, on MA-01 bcf1d4fd): shared context between the chat, X
+  # and the runs, /x, the turn gate and the two-agent end-to-end test. Before it, bcf1d4fd (ma/01-conversations): Core release/0.58.6 plus the multi-agent switches, capability
   # negotiation, the shared fixtures, the CI discovery check (MA-00, 1b8273d2) and conversations with context providers
   # (MA-01; run conversations and x.run_context need it). Before that the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
   # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
   # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
-  CORE_SHA: 3b31504aaf1ab2b0c55f66e90691ed074c9672e7
+  CORE_SHA: c7bbab0dff92430dbeb421dfb00e14ddf12b729e
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
@@ -93,7 +93,7 @@ jobs:
           python3 -m pip install "cryptography==50.0.0"
           python3 -c "import cryptography; print(cryptography.__version__)"
       - name: install-x.sh against a clean Core (install, undo, remove, refusal)
-        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 7 test_install_x test_multi_agent_fixture
+        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 8 test_install_x test_multi_agent_fixture
       - name: lay X over Core
         run: |
           python3 - <<'PY'
