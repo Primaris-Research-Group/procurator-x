@@ -55,6 +55,8 @@
     "integrations/web/test_x_conversations_page.py",
     "integrations/web/connectors/builds.json",
     "integrations/web-plugin/builds.mjs",
+    "integrations/web-plugin/controls.mjs",
+    "integrations/web-plugin/controls.test.mjs",
     "integrations/web-plugin/builds.test.mjs",
     "integrations/builder/worker.py",
     "integrations/builder/bundle.py",
@@ -132,7 +134,8 @@
   "conversation_roles": {
     "run": {
       "tools": [
-        "build_status"
+        "build_status",
+        "run_change_propose"
       ],
       "providers": [
         "x.run_context"
@@ -142,7 +145,8 @@
       "tools": [
         "build_status",
         "build_prepare",
-        "master_prepare"
+        "master_prepare",
+        "run_change_propose"
       ],
       "providers": [
         "x.run_context"

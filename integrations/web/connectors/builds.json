@@ -22,6 +22,9 @@
   },
   "master_prepare": {
    "risk": "draft"
+  },
+  "run_change_propose": {
+   "risk": "own_write"
   }
  },
  "actions": {},

@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
 // v0.4.0 (MA-02): one conversation per approved Master Run on Core's conversations (runagents.mjs).
 import {RunAgents, withRunAgents, RECONCILE_MS} from './runagents.mjs';
+import {Proposals, registerControls} from './controls.mjs';   // v0.4.0 MA-07: changes proposed in conversations
 let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
@@ -515,6 +516,15 @@ export class Builds {
       const out = this.note(r.id, b.text);
       return {ok: true, ...out, state: 'note_queued', message: 'Note queued. It reaches the agent with the builder\'s next report (about 15 seconds).'};
     }
+    if (kind === 'confirm') {
+      // v0.4.0 (MA-07): a change proposed in a conversation, confirmed on the dashboard with the owner's passkey session.
+      if (owner.method !== 'passkey') throw new Error('Confirming a change on the dashboard needs a passkey sign-in.');
+      const P = this.proposals ?? (this.proposals = new Proposals(this));
+      const p = P.read().items.find(x => x.op === String(b.op ?? ''));
+      if (!p || p.job !== r.id) throw new Error('That proposal is not for this run.');
+      const out = P.confirm(String(b.op ?? ''), String(b.code ?? ''), 'dashboard');
+      return {ok: true, ...out, message: out.already ? 'Already applied.' : 'Applied: queued for the builder.'};
+    }
     if (kind === 'cancel') {
       const out = this.cancel(r.id);
       return {ok: true, ...out, message: out.status === 'cancel_requested' ? 'Stopping. The builder confirms within about 30 seconds; nothing more is pushed.' : `Build ${out.id}: ${out.status.replace(/_/g, ' ')}.`};
@@ -693,6 +703,11 @@ export function registerBuilds(api, builds, ownerContext) {
     return [`Build ${r.id} · ${r.status.replace(/_/g, ' ')} · ${r.plan.repo} · ${r.plan.title}${r.plan.model ? ' · ' + r.plan.model : ''}`, ...(rep?.question ? ['', 'Waiting for you: ' + rep.question, `Answer: /buildnote ${r.id} …`] : []), '',
       ...(lines.length ? lines : ['No progress reported yet.']), ...(ACTIVE.includes(r.status) ? ['', `Steer: /buildnote ${r.id} <text> · Stop: /buildcancel ${r.id}`] : [])].join('\n');
   });
+  // v0.4.0 (MA-07): changes proposed in conversations, applied only on the owner's confirmation (controls.mjs).
+  const proposals = builds.proposals ?? (builds.proposals = new Proposals(builds));
+  registerControls(api, proposals, {cmd, notify: (t, k) => builds.notify(t, k),
+    scopeOf: k => { try { return globalThis[Symbol.for('procurator.convScope')]?.(k) ?? null; } catch { return null; } },
+    switchOn: async () => { try { return ((await builds.brokerCall?.('conv_status', {}))?.switches ?? []).includes('controls'); } catch { return false; } }});
   registerMasterCommands(cmd, builds);   // 0.2.0: /masterstatus, /masterpause, /masterresume, /mastercontinue, /masterextend, /masteranswer, /masterapprove, /masterredraft
   // 0.44.0: dashboard build actions (owner-checked by the dashboard) arrive over the broker's owner socket.
   const AKEY = Symbol.for('procurator.builds.actions');

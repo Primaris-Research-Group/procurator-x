@@ -268,6 +268,8 @@ class BuildViews(ProjectViews):
                 return self._act('answers', {'id': bid, 'question_id': str(body.get('question_id') or '')[:12], 'text': str(body.get('text') or '')[:2000]}, o, body)
             if verb == 'notes':
                 return self._act('notes', {'id': bid, 'text': str(body.get('text') or '')[:2000]}, o, body)
+            if verb == 'confirm':                        # v0.4.0 MA-07: a change a conversation proposed
+                return self._act('confirm', {'id': bid, 'op': str(body.get('op') or '')[:12], 'code': str(body.get('code') or '')[:12]}, o, body)
             if verb == 'cancel':
                 return self._act('cancel', {'id': bid, **({'expected_status': str(body['expected_status'])[:20]} if body.get('expected_status') else {})}, o, body)
             raise ValueError('Not found.')
@@ -428,7 +430,7 @@ class BuildViews(ProjectViews):
                 '<p id="b-msg" class="msg" role="status" aria-live="polite" tabindex="-1" hidden></p>%s'
                 '%s<section class="card wide"><div class="row"><h2 class="inline">%s %s</h2>%s</div>%s<div class="actions">%s</div>%s%s</section>'
                 '%s<section class="card wide"><h2>Details</h2>%s<h2 style="margin-top:12px">Agent summary</h2><pre>%s</pre><h2>Test output (tail)</h2><pre>%s</pre></section></div>') % (
-            esc(b['id']), esc(b['status']), esc(int(b['updated'])), first, self.master_html(b), 'Master run' if b.get('kind') == 'master' else 'Build', esc(b['id'][:8]),
+            esc(b['id']), esc(b['status']), esc(int(b['updated'])), first + self.proposals_html(b, can_act), self.master_html(b), 'Master run' if b.get('kind') == 'master' else 'Build', esc(b['id'][:8]),
             self.stage_chips(b), late, stop, steer, self.merge_line(b), live, meta,
             esc(b['summary'] or '(none)'), esc(b['log_tail'] or '(none)'))
 
@@ -445,6 +447,25 @@ class BuildViews(ProjectViews):
             return ('%s/conversations/run/%s' % (D().ROOT, job)) if ID.match(str(job)) and c.find_thread(c.box_owner, 'run', job) else ''
         except Exception:
             return ''
+
+    def proposals_html(self, b, can_act):
+        """v0.4.0 MA-07: changes a conversation proposed for this run and not yet applied (the plugin's proposals.json,
+        read only). Confirming needs the passkey session, like every other change on this page."""
+        j = self.read_json(self.state / 'procurator-build' / 'proposals.json', {}) or {}
+        now_ms = self.now() * 1000
+        rows = [p for p in (j.get('items') if isinstance(j.get('items'), list) else []) if isinstance(p, dict) and p.get('job') == b['id']
+                and p.get('state') == 'proposed' and float(p.get('expires') or 0) > now_ms]
+        if not rows:
+            return ''
+        what = {'note': 'Send the agent this note', 'answer': 'Answer its question', 'pause': 'Pause when the current cycle ends',
+                'resume': 'Resume', 'cancel': 'Stop the run'}
+        items = ''.join('<li><b>%s</b>%s <span class="sub">(%s, proposed in the %s conversation)</span> %s</li>' % (
+            esc(what.get(p.get('kind'), str(p.get('kind')))), (': "%s"' % esc(p.get('text'))) if p.get('text') else '', esc(p.get('op')), esc(p.get('from') or ''),
+            ('<button class="small" data-act="1" data-build-act="confirm" data-build="%s" data-op="%s" data-code="%s" data-confirm="Apply this change to the run?">Confirm</button>'
+             % (esc(b['id']), esc(p.get('op')), esc(p.get('code')))) if can_act else '') for p in rows[-5:])
+        return ('<section class="card wide" aria-labelledby="px-h"><h2 id="px-h">Proposed in a conversation</h2><ul>%s</ul>'
+                '<p class="sub">Nothing changes until you confirm, here with your passkey or with the /xconfirm line in Telegram.%s</p></section>') % (
+                    items, '' if can_act else ' Confirming here needs a <a href="%s/signin">passkey sign-in</a>.' % D().ROOT)
 
     def x_conversation_header(self, t, sid=None):
         """Above a conversation on Core's dashboard (addons.py, dashboard.conversation). A run: what its own agent sees now, from
@@ -593,7 +614,7 @@ const fn=$('#b-note');if(fn)fn.addEventListener('submit',async e=>{e.preventDefa
  const o=await act('notes',{text:t.value});if(o&&o.kind==='ok'){forget(t);t.value='';}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button[data-build-act]');if(!b||b.disabled)return;
  if(!confirm(b.dataset.confirm||'Stop this build?'))return;
- const o=await act(b.dataset.buildAct,b.dataset.status?{expected_status:b.dataset.status}:{});
+ const o=await act(b.dataset.buildAct,b.dataset.op?{op:b.dataset.op,code:b.dataset.code}:b.dataset.status?{expected_status:b.dataset.status}:{});
  if(o&&(o.kind==='ok'||o.kind==='conflict'))setTimeout(()=>{if(!typing())location.reload();else snapshot();},1200);});
 // approve: the passkey confirms this exact plan and commit; a definite failure gives the button back for a fresh attempt
 const ap=$('#b-approve');if(ap)ap.addEventListener('click',async()=>{if(ap.disabled||st.busy)return;ap.disabled=true;
