@@ -11,7 +11,8 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # 0effdd8c is Core branch ma/06-progress-email (v0.4.0 MA-06, on MA-05 72178591): the progress email (progress_drafts.py, the
+  # 226b32da is Core branch ma/07-controls (v0.4.0 MA-07, on MA-06 0effdd8c): conv_status names the switches that are on
+  # (this add-on gates its proposals on controls) and the manual documents /xconfirm. Before it, 0effdd8c is Core branch ma/06-progress-email (v0.4.0 MA-06, on MA-05 72178591): the progress email (progress_drafts.py, the
   # mail binding and the check before /mailsend), which reads this add-on's material block. Before it, 72178591 is Core branch ma/05-dashboard-conversations (v0.4.0 MA-05, on MA-03 7c4190e7): the X and run conversations on the
   # dashboard (the posts queue, the pages, the dashboard.conversation hook X fills). Before it, 7c4190e7 is Core branch ma/03-shared-context (v0.4.0 MA-03 and MA-04, on MA-01 dfda826c): shared context between the
   # chat, X and the runs, /x, the turn gate, the two-agent end-to-end test and the manual topic; under it MA-01's
@@ -20,7 +21,7 @@ env:
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
   # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
   # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
-  CORE_SHA: 0effdd8c004b4ee269b5af8b852a7898aae98c88
+  CORE_SHA: 226b32da0c181f11707c0a30d62788b4bac7738e
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
