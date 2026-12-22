@@ -7,9 +7,14 @@
 //
 // Out of the builder's path: nothing here runs inside approve() or a claim. An approval schedules enrollment and returns; a
 // failure is retried by the next reconcile (at start, then every five minutes), which also enrolls runs approved while the
-// gateway was down. It calls only conv_status and conv_thread_ensure: it never creates, approves, steers or cancels a build.
+// gateway was down. It calls only conv_status, conv_thread_ensure and, for a run that ended, conv_session_bind and
+// conv_shared_save (MA-03: the run's outcome, once): it never creates, approves, steers or cancels a build.
 // On a Core without conversations, or with them off, it does nothing.
+import fs from 'node:fs';
+import path from 'node:path';
 const ID = /^[a-f0-9]{16}$/;
+const FINAL = new Set(['done', 'failed', 'cancelled']);
+const PR = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,7}$/;
 const SKIP = new Set(['pending', 'rejected', 'expired']);
 export const RECONCILE_MS = 5 * 60000;
 
@@ -58,7 +63,29 @@ export class RunAgents {
       if (!this.eligible(r) || this.enrolled.has(r.id)) continue;
       try { if (await this.enroll(r)) n++; } catch { failed++; }
     }
-    return {on: true, enrolled: n, failed, home: this.home};
+    const published = await this.publishOutcomes();
+    return {on: true, enrolled: n, failed, home: this.home, published};
+  }
+  // MA-03: a run that ended tells the owner's other conversations how, once, as an outcome fact of its own run (its session
+  // saves it, so it is scoped to that run and its project). Facts only: nothing here touches the build.
+  outcomesFile() { return this.builds.dir ? path.join(this.builds.dir, 'conv-outcomes.json') : null; }
+  readPublished() { try { return new Set(JSON.parse(fs.readFileSync(this.outcomesFile(), 'utf8'))); } catch { return new Set(); } }
+  async publishOutcomes() {
+    const file = this.outcomesFile(); if (!file) return 0;
+    const done = this.readPublished(); let n = 0;
+    for (const r of this.builds.read().jobs || []) {
+      if (!this.eligible(r) || !FINAL.has(r.status) || done.has(r.id) || !this.enrolled.has(r.id)) continue;
+      const rep = (() => { try { return this.builds.report?.(r.id) || {}; } catch { return {}; } })();
+      const pr = PR.test(String(rep.pr_url || '')) ? ' Draft PR: ' + rep.pr_url + '.' : '';
+      const text = `Master Run ${r.id} (${String(r.plan.title || '').slice(0, 120)}) ended: ${r.status}.${pr}`.slice(0, 400);
+      try {
+        const s = await this.call('conv_session_bind', {thread: this.enrolled.get(r.id)}, true);
+        const out = await this.call('conv_shared_save', {session: s.session_key, kind: 'outcome', text}, false);
+        if (out?.saved) { done.add(r.id); n++; }
+      } catch { }
+    }
+    if (n) { try { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify([...done].slice(-500)), {mode: 0o600}); fs.renameSync(tmp, file); } catch { } }
+    return n;
   }
 }
 

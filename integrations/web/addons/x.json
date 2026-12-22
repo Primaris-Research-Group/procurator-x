@@ -138,7 +138,9 @@
     },
     "x": {
       "tools": [
-        "build_status"
+        "build_status",
+        "build_prepare",
+        "master_prepare"
       ],
       "providers": [
         "x.run_context"

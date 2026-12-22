@@ -89,6 +89,27 @@ print('  %d PROCURATOR-X tool names out of the tool contracts (%s)' % (len(gone)
 PY
 }
 
+# v0.4.0 (MA-03): PROCURATOR-X brings its own conversation and one per Master Run, sharing context with the owner's chat. On a
+# PROCURATOR that has them (Core's features.py lists conversations and shared_recall as built), installing X switches both
+# on; --undo and --remove switch them off again (the conversations stay stored). An older PROCURATOR: nothing to switch.
+x_conversations() {
+  local f="$DEST/integrations/web/features.py" want="$1" built
+  [[ -f "$f" ]] || return 0
+  built="$(python3 "$f" list 2>/dev/null || true)"
+  grep -Eq '^conversations +(on|off) ' <<<"$built" && grep -Eq '^shared_recall +(on|off) ' <<<"$built" || return 0
+  if [[ "$want" == on ]]; then
+    python3 "$f" on conversations >/dev/null && python3 "$f" on shared_recall >/dev/null \
+      && echo "  $(pick "conversations on: talk to PROCURATOR-X with /x in Telegram; it shares decisions with your chat" \
+        "conversaciones activadas: hable con PROCURATOR-X con /x en Telegram; comparte las decisiones con su chat")" \
+      || echo "  $(pick "(conversations could not be switched on: sudo procurator features on conversations, then on shared_recall)" \
+        "(no se pudieron activar las conversaciones: sudo procurator features on conversations, y después on shared_recall)")"
+  else
+    python3 "$f" off shared_recall >/dev/null 2>&1; python3 "$f" off conversations >/dev/null 2>&1
+    echo "  $(pick "conversations off (what they stored stays on the server)" \
+      "conversaciones desactivadas (lo que guardaron sigue en el servidor)")"
+  fi
+}
+
 if [[ "$MODE" == undo ]]; then
   last="$(ls -1d "$BACKUPS"/x-* 2>/dev/null | grep -v '\.undone$' | sort | tail -1 || true)"
   [[ -n "$last" && -f "$last/added.txt" ]] || fail "No PROCURATOR-X install to undo on this box ($BACKUPS)." \
@@ -114,6 +135,7 @@ print('  %d removed, %d put back' % (len(added), n))
 PY
   mv "$last" "$last.undone"
   forget_x_tools
+  [[ -f "$DEST/integrations/web/addons/x.json" ]] || x_conversations off
   restart
   say "Undone. PROCURATOR runs as it did before that install." \
   "Deshecho. PROCURATOR funciona como antes de esa instalación."
@@ -137,6 +159,7 @@ for f in m['files']:
 print('  %d files removed' % gone)
 PY
   forget_x_tools
+  x_conversations off
   restart
   say "PROCURATOR-X is off this box. Builds you ran stay in their pull requests; builders on your machines can be uninstalled there." \
   "PROCURATOR-X ya no está en este servidor. Los builds que ejecutó siguen en sus pull requests; las máquinas de builds se desinstalan en cada computadora."
@@ -190,6 +213,7 @@ PY
 
 say "Restarting PROCURATOR with the add-on (its installer, in place)" \
   "Reiniciando PROCURATOR con el complemento (con su propio instalador)"
+x_conversations on
 restart
 say "PROCURATOR-X is installed. Next: set up a builder on your Mac or PC (README, 'Builders'). To go back: sudo bash install-x.sh --undo" \
   "PROCURATOR-X está instalado. Siguiente: configure una máquina de builds en su Mac o PC (README, 'Builders'). Para volver atrás: sudo bash install-x.sh --undo"

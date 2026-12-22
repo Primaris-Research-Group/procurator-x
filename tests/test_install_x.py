@@ -28,10 +28,42 @@ class InstallX(unittest.TestCase):
         self.inst.write_text('INSTALL_DIR=%s\nDOMAIN=\nTIMEZONE=\n' % self.dest)
         self.files = json.loads((X / 'integrations/web/addons/x.json').read_text())['files']
 
-    def run_x(self, *args):
+    def run_x(self, *args, env_extra=None):
         env = dict(os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst),
-                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'))
+                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_STATE=str(self.td / 'no-state'),
+                   PROCURATOR_LANG_FILE=str(self.td / 'no-language'))
+        env.update(env_extra or {})
         return subprocess.run(['bash', str(X / 'install-x.sh')] + list(args), env=env, capture_output=True, text=True)
+
+    def test_installing_x_switches_its_conversations_on_and_removing_it_switches_them_off(self):
+        """v0.4.0 MA-03: with a PROCURATOR that has conversations, the X install turns on conversations and shared_recall (two
+        agents sharing context); --remove turns them off. An older PROCURATOR has nothing to switch and installs as before."""
+        feats = self.dest / 'integrations/web/features.py'
+        state = self.td / 'state'
+        state.mkdir()
+        env = dict(os.environ, PROCURATOR_STATE=str(state))
+        listing = subprocess.run(['python3', str(feats), 'list'], capture_output=True, text=True, env=env).stdout if feats.exists() else ''
+        has = bool(re.search(r'^shared_recall +(on|off) ', listing, re.M))
+        r = self.run_x(env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        on = json.loads((state / 'features.json').read_text())['on'] if (state / 'features.json').exists() else {}
+        if not has:
+            self.assertEqual(on, {}, 'a PROCURATOR without conversations: nothing switched')
+            return
+        self.assertEqual(on, {'conversations': True, 'shared_recall': True})
+        self.assertIn('/x in Telegram', r.stdout)
+        r = self.run_x('--remove', env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads((state / 'features.json').read_text())['on'], {})
+        # 0.3.2 meets MA-03: on a Spanish server the conversation lines are in Spanish too.
+        self.inst.write_text(self.inst.read_text() + 'PROCURATOR_LANGUAGE=es\n')
+        r = self.run_x(env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('conversaciones activadas: hable con PROCURATOR-X con /x en Telegram', r.stdout)
+        self.assertNotIn('/x in Telegram', r.stdout)
+        r = self.run_x('--remove', env_extra={'PROCURATOR_STATE': str(state)})
+        self.assertIn('conversaciones desactivadas', r.stdout)
+        self.assertNotIn('conversations off', r.stdout)
 
     def test_undo_and_remove_take_x_tools_out_of_the_tool_contracts(self):
         """0.3.1: the PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and

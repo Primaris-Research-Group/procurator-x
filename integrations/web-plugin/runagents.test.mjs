@@ -3,6 +3,9 @@
 // gets its own; nothing here starts, approves or steers a build. Synthetic records.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {RunAgents, withRunAgents} from './runagents.mjs';
 
 const RUN_A = 'a1b2c3d4e5f60718', RUN_B = '0f1e2d3c4b5a6978', LEGACY = '9a8b7c6d5e4f3021';
@@ -10,11 +13,11 @@ const job = (id, status = 'queued', kind = 'master', extra = {}) => ({id, status
 
 // Core's store, as far as this module sees it: one thread per (role, job), whatever the number of calls.
 function core({on = true, failFirst = 0} = {}) {
-  const threads = new Map(), calls = [];
+  const threads = new Map(), calls = [], saves = [];
   let fails = failFirst;
   const call = async (action, args, privileged) => {
     calls.push(action);
-    assert.equal(privileged, true);
+    if (action !== 'conv_shared_save') assert.equal(privileged, true);
     if (action === 'conv_status') { if (on === 'old') throw new Error('Unknown action conv_status'); return {on}; }
     if (action === 'conv_thread_ensure') {
       if (fails > 0) { fails--; throw new Error('broker busy'); }
@@ -22,9 +25,11 @@ function core({on = true, failFirst = 0} = {}) {
       if (!threads.has(k)) threads.set(k, {id: (threads.size + 1).toString(16).padStart(16, '0'), role: args.role, job_key: args.job || ''});
       return threads.get(k);
     }
+    if (action === 'conv_session_bind') return {session_key: 'agent:main:conv-' + args.thread, generation: 1};
+    if (action === 'conv_shared_save') { saves.push({...args, privileged}); return {saved: true, id: 'F' + saves.length, kind: args.kind}; }
     throw new Error('not allowed here: ' + action);
   };
-  return {call, threads, calls};
+  return {call, threads, calls, saves};
 }
 const store = jobs => ({read: () => ({jobs}), approve: id => ({id, status: 'queued'})});
 const tick = () => new Promise(r => setTimeout(r, 5));
@@ -80,9 +85,30 @@ test('on a Core without conversations, or with them off, it does nothing', async
   }
 });
 
+test('a run that ended tells the other conversations how, once, from its own conversation', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ra-'));
+  const c = core(), jobs = [job(RUN_A, 'running')];
+  const b = {...store(jobs), dir, report: id => ({pr_url: 'https://github.com/example-org/atlas-installer/pull/7'})};
+  const a = new RunAgents({builds: b, call: c.call, log: () => {}});
+  await a.reconcile();
+  assert.equal(c.saves.length, 0, 'still running: nothing to tell');
+  jobs[0].status = 'done';
+  await a.reconcile(); await a.reconcile();
+  assert.equal(c.saves.length, 1, 'once');
+  assert.equal(c.saves[0].kind, 'outcome');
+  assert.equal(c.saves[0].privileged, false, 'saved as the run conversation, through the same path as its tools');
+  assert.match(c.saves[0].session, /^agent:main:conv-/);
+  assert.match(c.saves[0].text, /ended: done\. Draft PR: https:\/\/github\.com\/example-org\/atlas-installer\/pull\/7/);
+  const again = new RunAgents({builds: b, call: c.call, log: () => {}});   // a restarted gateway
+  await again.reconcile();
+  assert.equal(c.saves.length, 1, 'not again after a restart');
+});
+
 test('a new thread never starts, approves or steers a job', async () => {
   const c = core();
   const a = new RunAgents({builds: store([job(RUN_A), job(RUN_B)]), call: c.call, log: () => {}});
   await a.reconcile();
-  assert.deepEqual([...new Set(c.calls)].sort(), ['conv_status', 'conv_thread_ensure']);
+  const allowed = new Set(['conv_status', 'conv_thread_ensure', 'conv_session_bind', 'conv_shared_save']);
+  assert.ok(c.calls.every(x => allowed.has(x)), c.calls.join(','));
+  assert.ok(!c.calls.some(x => /build|master|approve|cancel/.test(x)));
 });
