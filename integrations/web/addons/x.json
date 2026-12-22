@@ -118,6 +118,31 @@
     "integrations/web-plugin/master.mjs",
     "integrations/builder/master.py",
     "integrations/builder/install-server.sh.in",
-    "integrations/builder/dist/install-procurator-builder-server.sh"
-  ]
+    "integrations/builder/dist/install-procurator-builder-server.sh",
+    "integrations/web/run_context.py",
+    "integrations/web/test_run_context.py",
+    "integrations/web-plugin/runagents.mjs",
+    "integrations/web-plugin/runagents.test.mjs"
+  ],
+  "context_providers": {
+    "x.run_context": "run_context:read"
+  },
+  "conversation_roles": {
+    "run": {
+      "tools": [
+        "build_status"
+      ],
+      "providers": [
+        "x.run_context"
+      ]
+    },
+    "x": {
+      "tools": [
+        "build_status"
+      ],
+      "providers": [
+        "x.run_context"
+      ]
+    }
+  }
 }

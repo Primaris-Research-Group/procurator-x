@@ -15,6 +15,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 // PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
 import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
+// v0.4.0 (MA-02): one conversation per approved Master Run on Core's conversations (runagents.mjs).
+import {RunAgents, withRunAgents, RECONCILE_MS} from './runagents.mjs';
 let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
@@ -714,6 +716,13 @@ export const addon = Object.freeze({
    buildStore.brokerCall=(action,args)=>broker(action,args,true);   // 0.44.0: dashboard build actions arrive over the owner socket
    buildStore.orchestrate=args=>broker('master_orchestrate',args,true);   // X 0.2.0: a master run's orchestrator, on this droplet's own API key
    const builds=registerBuilds(api,buildStore,ownerContext);
+   // v0.4.0 (MA-02): after an approval is saved, the run's conversation is created or found (never inside the approval or a
+   // claim); a reconcile at start and every five minutes catches runs approved while this was down. A Core without
+   // conversations, or with them off: nothing happens.
+   const runAgents=new RunAgents({builds,call:broker});withRunAgents(builds,runAgents);
+   const RKEY=Symbol.for('procurator.x.runagents');if(globalThis[RKEY])clearInterval(globalThis[RKEY]);
+   setTimeout(()=>void runAgents.reconcile().catch(()=>{}),5000).unref?.();
+   globalThis[RKEY]=setInterval(()=>void runAgents.reconcile().catch(()=>{}),RECONCILE_MS);globalThis[RKEY].unref?.();
    // A finished build (Nov 6): its coding-agent cost goes to the usage meter and to its packet's budget; the PR becomes step evidence.
    builds.onFinish=async(r,rep)=>{
     try{meter.addBuild(rep.cost_usd,r.mission||null);}catch{}
