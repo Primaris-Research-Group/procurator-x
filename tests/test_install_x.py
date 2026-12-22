@@ -65,6 +65,83 @@ class InstallX(unittest.TestCase):
         self.assertIn('conversaciones desactivadas', r.stdout)
         self.assertNotIn('conversations off', r.stdout)
 
+    def switches(self, state):
+        """The switches that are on in this state folder; None when this PROCURATOR has no conversations to switch."""
+        feats = self.dest / 'integrations/web/features.py'
+        if not feats.exists():
+            return None
+        out = subprocess.run(['python3', str(feats), 'list'], capture_output=True, text=True, env=dict(os.environ, PROCURATOR_STATE=str(state))).stdout
+        return {l.split()[0] for l in out.splitlines() if l.split()[1:2] == ['on']} if re.search(r'^shared_recall +(on|off) ', out, re.M) else None
+
+    def test_removing_x_turns_off_what_needs_its_conversations_too(self):
+        """0.4.0 (Dec 22): features.py refuses to turn a switch off while another one needs it. With the progress email or the run
+        controls on, --remove and --undo left all of them on. They go off in the order that is accepted: what needs, then what is needed."""
+        state = self.td / 'state'
+        if self.switches(state) is None:
+            self.skipTest('this PROCURATOR has no feature switches')
+        feats, env = str(self.dest / 'integrations/web/features.py'), {'PROCURATOR_STATE': str(state)}
+        for finish in ('--remove', '--undo'):
+            with self.subTest(finish):
+                self.assertEqual(self.run_x(env_extra=env).returncode, 0)
+                for name in ('progress_drafts', 'controls'):
+                    subprocess.run(['python3', feats, 'on', name], check=True, capture_output=True, env=dict(os.environ, **env))
+                self.assertEqual(self.switches(state), {'conversations', 'shared_recall', 'progress_drafts', 'controls'})
+                r = self.run_x(finish, env_extra=env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.switches(state), set(), r.stdout)
+                self.assertIn('conversations off', r.stdout)
+
+    def test_an_update_from_an_x_without_conversations_and_back(self):
+        """0.4.0 (Dec 22): 0.3.4 -> 0.4.0 in place, then --undo: the files, the tool contracts and the switches are 0.3.4's again.
+        --undo used to leave both agents switched on (an X was still installed) and 0.4.0's own tool in the tool contracts.
+        Undoing a second install of an X that has conversations leaves them on."""
+        state = self.td / 'state'
+        if self.switches(state) is None:
+            self.skipTest('this PROCURATOR has no feature switches')
+        env = {'PROCURATOR_STATE': str(state)}
+        old = self.td / 'older-x'                                          # this X as it was before conversations: no roles, no tool, no module
+        shutil.copytree(X, old, ignore=shutil.ignore_patterns('.git', 'node_modules', '__pycache__'))
+        man, con = old / 'integrations/web/addons/x.json', old / 'integrations/web/connectors/builds.json'
+        m = json.loads(man.read_text())
+        for k in ('conversation_roles', 'context_providers'):
+            del m[k]
+        m['files'] = [f for f in m['files'] if 'controls' not in f and 'run_context' not in f]
+        man.write_text(json.dumps(m, indent=1))
+        c = json.loads(con.read_text()); del c['tools']['run_change_propose']; con.write_text(json.dumps(c, indent=1))
+        sh = old / 'install-x.sh'; self.assertIn('\nx_conversations on\n', sh.read_text())
+        sh.write_text(sh.read_text().replace('\nx_conversations on\n', '\n'))
+        contract = self.dest / 'integrations/web-plugin/openclaw.plugin.json'
+
+        def restart():                                                     # what the installer's restart does to the files
+            g = subprocess.run(['python3', str(self.dest / 'integrations/web/addons.py'), 'generate'], capture_output=True, text=True, cwd=self.dest)
+            self.assertEqual(g.returncode, 0, g.stdout + g.stderr)
+
+        def tree():
+            return {str(p.relative_to(self.dest)): p.read_bytes() for p in self.dest.rglob('*') if p.is_file() and '__pycache__' not in p.parts}
+        r = subprocess.run(['bash', str(sh)], capture_output=True, text=True, env=dict(
+            os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst), PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'),
+            PROCURATOR_LANG_FILE=str(self.td / 'no-language'), **env))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        restart()
+        self.assertEqual(self.switches(state), set(), 'the older X switches nothing on')
+        before = tree()
+        r = self.run_x(env_extra=env); restart()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.switches(state), {'conversations', 'shared_recall'})
+        self.assertIn('"run_change_propose"', contract.read_text())
+        self.assertEqual(self.run_x(env_extra=env).returncode, 0)          # the same X once more, and back: still an X with conversations
+        r = self.run_x('--undo', env_extra=env); restart()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.switches(state), {'conversations', 'shared_recall'}, 'one install back is this X again')
+        self.assertIn('"run_change_propose"', contract.read_text())
+        r = self.run_x('--undo', env_extra=env); restart()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.switches(state), set(), 'the older X has no conversations')
+        self.assertNotIn('"run_change_propose"', contract.read_text())
+        after = tree()
+        self.assertEqual(sorted(set(before) ^ set(after)), [])
+        self.assertEqual([f for f in before if before[f] != after[f]], [])
+
     def test_undo_and_remove_take_x_tools_out_of_the_tool_contracts(self):
         """0.3.1: the PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and
         never takes a name out. The install gate found openclaw.plugin.json different after --undo. Both --undo and --remove
@@ -86,7 +163,7 @@ class InstallX(unittest.TestCase):
         """0.3.2: nobody is asked twice: the language file the web broker keeps, else what was chosen while installing."""
         lang = self.td / 'language'
         run = lambda *a: subprocess.run(['bash', str(X / 'install-x.sh')] + list(a), capture_output=True, text=True, env=dict(
-            os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst), PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_LANG_FILE=str(lang)))
+            os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst), PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_LANG_FILE=str(lang), PROCURATOR_STATE=str(self.td / 'no-state')))
         self.assertIn('STOP:\033[0m PROCURATOR-X is not installed on this box.', run('--remove').stderr)
         self.inst.write_text(self.inst.read_text() + 'PROCURATOR_LANGUAGE=es\n')
         self.assertIn('ALTO:\033[0m PROCURATOR-X no está instalado en este servidor.', run('--remove').stderr)
@@ -180,7 +257,7 @@ class InstallX(unittest.TestCase):
         man = xcopy / 'integrations/web/addons/x.json'
         m = json.loads(man.read_text()); m['capabilities'] = {'requires': ['conversations.v9']}; man.write_text(json.dumps(m))
         env = dict(os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst),
-                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'))
+                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_STATE=str(self.td / 'no-state'))
         r = subprocess.run(['bash', str(xcopy / 'install-x.sh')], env=env, capture_output=True, text=True)
         knows = 'core_capabilities' in (self.dest / 'integrations/web/addons.py').read_text()
         if knows:

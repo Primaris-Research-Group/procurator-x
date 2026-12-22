@@ -68,21 +68,25 @@ restart() {
 
 # The PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and never takes a name
 # out again. Once the X files are gone, X's names come out too, so --undo and --remove leave openclaw.plugin.json as the release
-# has it (0.3.1: the install gate found it different after --undo). While X is installed it does nothing; a name the release
-# itself declares is never taken out; the file is written in the generator's own format, in place.
+# has it (0.3.1: the install gate found it different after --undo). An X that is still installed (--undo of an update, 0.4.0) keeps
+# its own names; a name the release itself declares is never taken out; the file is written in the generator's own format, in place.
 forget_x_tools() {
   python3 - "$HERE" "$DEST" <<'PY'
 import json, os, subprocess, sys
 here, dest = sys.argv[1:3]
-if os.path.isfile(os.path.join(dest, 'integrations/web/addons/x.json')):
-    sys.exit(0)
-names = set()
-m = json.load(open(os.path.join(here, 'integrations/web/addons/x.json')))
-for c in m.get('connectors') or []:
+def x_tools(root):
+    out = set()
     try:
-        names |= set(json.load(open(os.path.join(here, 'integrations/web/connectors', c)))['tools'])
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+        m = json.load(open(os.path.join(root, 'integrations/web/addons/x.json')))
+    except (OSError, ValueError):
+        return out
+    for c in m.get('connectors') or []:
+        try:
+            out |= set(json.load(open(os.path.join(root, 'integrations/web/connectors', c)))['tools'])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return out
+names = x_tools(here) - x_tools(dest)
 try:
     shown = subprocess.run(['git', '-C', dest, 'show', 'HEAD:integrations/web-plugin/openclaw.plugin.json'], capture_output=True, text=True, check=True).stdout
     names -= set(json.loads(shown).get('contracts', {}).get('tools') or [])
@@ -103,7 +107,11 @@ PY
 
 # v0.4.0 (MA-03): PROCURATOR-X brings its own conversation and one per Master Run, sharing context with the owner's chat. On a
 # PROCURATOR that has them (Core's features.py lists conversations and shared_recall as built), installing X switches both
-# on; --undo and --remove switch them off again (the conversations stay stored). An older PROCURATOR: nothing to switch.
+# on; --remove, and --undo back to no X or to an X without conversations (0.3.x), switch them off again (the conversations stay
+# stored). An older PROCURATOR: nothing to switch.
+x_has_conversations() {
+  python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("conversation_roles") else 1)' "$DEST/integrations/web/addons/x.json" 2>/dev/null
+}
 x_conversations() {
   local f="$DEST/integrations/web/features.py" want="$1" built
   [[ -f "$f" ]] || return 0
@@ -118,15 +126,18 @@ x_conversations() {
   else
     # 0.4.0 (Dec 22): a switch that cannot be turned off must not stop --undo or --remove half way (set -e ended the script here,
     # after the files were gone and before the restart; the test met it as an ordinary user, where features.py asks for root).
-    local off_ok=1
-    python3 "$f" off shared_recall >/dev/null 2>&1 || off_ok=0
-    python3 "$f" off conversations >/dev/null 2>&1 || off_ok=0
+    # features.py also refuses to turn a switch off while another one needs it (the progress email, the run controls), so whatever
+    # is on goes off in the reverse of the order it lists them: what needs first, then what is needed.
+    local off_ok=1 name
+    for name in $(awk '$2 == "on" && $1 != "shared_recall" && $1 != "conversations" {print $1}' <<<"$built" | tac) shared_recall conversations; do
+      python3 "$f" off "$name" >/dev/null 2>&1 || off_ok=0
+    done
     if [[ $off_ok -eq 1 ]]; then
       echo "  $(pick "conversations off (what they stored stays on the server)" \
         "conversaciones desactivadas (lo que guardaron sigue en el servidor)")"
     else
-      echo "  $(pick "(conversations could not be switched off: sudo procurator features off shared_recall, then off conversations)" \
-        "(no se pudieron desactivar las conversaciones: sudo procurator features off shared_recall, y después off conversations)")"
+      echo "  $(pick "(conversations could not be switched off: sudo procurator features off shared_recall, then off conversations; sudo procurator features lists any other that needs them)" \
+        "(no se pudieron desactivar las conversaciones: sudo procurator features off shared_recall, y después off conversations; sudo procurator features muestra si otra las necesita)")"
     fi
   fi
 }
@@ -156,7 +167,7 @@ print('  %d removed, %d put back' % (len(added), n))
 PY
   mv "$last" "$last.undone"
   forget_x_tools
-  [[ -f "$DEST/integrations/web/addons/x.json" ]] || x_conversations off
+  x_has_conversations || x_conversations off
   restart
   say "Undone. PROCURATOR runs as it did before that install." \
   "Deshecho. PROCURATOR funciona como antes de esa instalación."

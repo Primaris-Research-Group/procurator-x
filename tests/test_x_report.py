@@ -89,7 +89,7 @@ class Redaction(unittest.TestCase):
         self.assertIn('nothing is printed', r.stderr)
 
     def test_control_clean_text_passes_unchanged(self):
-        text = 'PROCURATOR-X report 0.3.4\nThis box: none\nmemory: 7.8Gi total\n'
+        text = 'PROCURATOR-X report 0.4.0\nThis box: none\nmemory: 7.8Gi total\n'
         self.assertEqual(redact(text).stdout, text)
 
 

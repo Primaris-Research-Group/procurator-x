@@ -8,7 +8,8 @@
 # addon checks: install-x.sh exits 0; EDITION=x; Core's addons.py check and list; the plugin registry and tool contracts
 # carry the builds module; the gateway healthy again and the dashboard answering; --undo puts every file under the install's
 # code folders back byte for byte; --remove does too and leaves PROCURATOR standard and healthy; a second install works; with X on, a
-# builder registered from the console gets no "not installed" note.
+# builder registered from the console gets no "not installed" note. 0.4.0: installing switches conversations and shared_recall on, --undo and
+# --remove switch every agent switch off, and an update from the previous X in place works and is undone byte for byte.
 # workbench checks: the installer exits 0 and prints the one-line registration for the server console; the user procurator
 # exists without sudo; the service is enabled; an API key put in the service manager's environment does not reach the
 # builder; worker.py check names worker 1.8.1; the box's rules (subscription_only, require_protected); x-report.sh on the
@@ -24,6 +25,7 @@ ok()  { N=$((N+1)); printf '  ok    %2d  %s\n' "$N" "$1"; }
 bad() { N=$((N+1)); FAILS=$((FAILS+1)); printf '  FAIL  %2d  %s\n' "$N" "$1"; [[ -z "${2:-}" ]] || printf '            %s\n' "$2"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1" "${3:-}"; fi; }
 tailof() { tail -n "${2:-4}" "$1" 2>/dev/null | tr '\n' ' ' | cut -c1-300; }
+PREVIOUS_X=0.3.4   # the release this one updates in place (X 5)
 WORKER_VERSION="$(sed -n "s/^VERSION = '\([^']*\)'.*/\1/p" "$X/integrations/builder/worker.py" | head -n 1)"
 
 healthy() { # the gateway reports healthy within five minutes
@@ -38,6 +40,7 @@ snapshot() { # sha256 of every file in the install's code folders (state, caches
   sudo bash -c "cd '$DEST' && find integrations bin config -type f ! -path '*/__pycache__/*' ! -path '*/node_modules/*' ! -name '*.pyc' -print0 | sort -z | xargs -0 sha256sum" > "$1"
 }
 edition() { sudo grep '^EDITION=' /etc/procurator/instance.env | cut -d= -f2-; }
+switches() { sudo procurator features list 2>/dev/null | awk '$2 == "on" {print $1}' | sort | tr '\n' ' ' | sed 's/ $//'; }   # the switches that are on
 
 if [[ "$MODE" == addon ]]; then
   # /etc/procurator is root's alone (mode 700), so the runner's own user sees nothing there: ask as root.
@@ -62,20 +65,27 @@ PY"
   check "the gateway is healthy again" "healthy"
   check "the dashboard answers for the Builds page (sign-in asked, not an error)" "code=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:3343/assistant/dashboard/builds); [[ \$code == 401 || \$code == 302 || \$code == 303 || \$code == 200 ]]"
 
+  check "installing it switched two agents on: conversations and shared_recall, and nothing else" "[[ \"\$(switches)\" == 'conversations shared_recall' ]]" "on: $(switches)"
+  check "the dashboard answers for the Conversations page" "code=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:3343/assistant/dashboard/conversations); [[ \$code == 401 || \$code == 302 || \$code == 303 || \$code == 200 ]]"
+
   echo "== X 2. --undo puts every file back"
   (cd "$X" && sudo bash install-x.sh --undo) > "$LOGS/undo.log" 2>&1; RC=$?
   check "install-x.sh --undo exits 0" "[[ $RC -eq 0 ]]" "exit $RC: $(tailof "$LOGS/undo.log")"
   snapshot "$LOGS/after-undo.sha256"
   check "every file in the install's code folders is as before, byte for byte" "diff -q '$LOGS/before.sha256' '$LOGS/after-undo.sha256' >/dev/null" "$(diff "$LOGS/before.sha256" "$LOGS/after-undo.sha256" | head -n 6 | tr '\n' ' ' | cut -c1-300)"
   check "EDITION back to standard" "[[ \"\$(edition)\" == standard ]]" "EDITION=$(edition)"
+  check "--undo switched every agent switch off" "[[ -z \"\$(switches)\" ]]" "on: $(switches)"
 
   echo "== X 3. install, --remove, install again"
   (cd "$X" && sudo bash install-x.sh) > "$LOGS/install-x-2.log" 2>&1; RC=$?
   check "a second install exits 0" "[[ $RC -eq 0 && \"\$(edition)\" == x ]]" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/install-x-2.log")"
+  sudo procurator features on progress_drafts >/dev/null 2>&1; sudo procurator features on controls >/dev/null 2>&1   # the two an owner may add
+  check "control: the progress email and the run controls can be switched on" "[[ \"\$(switches)\" == 'controls conversations progress_drafts shared_recall' ]]" "on: $(switches)"
   (cd "$X" && sudo bash install-x.sh --remove) > "$LOGS/remove.log" 2>&1; RC=$?
   check "install-x.sh --remove exits 0 and PROCURATOR is standard" "[[ $RC -eq 0 && \"\$(edition)\" == standard ]] && ! sudo test -f '$DEST/integrations/web/addons/x.json'" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/remove.log")"
   snapshot "$LOGS/after-remove.sha256"
   check "--remove leaves every file in the install's code folders as before the add-on, byte for byte" "diff -q '$LOGS/before.sha256' '$LOGS/after-remove.sha256' >/dev/null" "$(diff "$LOGS/before.sha256" "$LOGS/after-remove.sha256" | head -n 6 | tr '\n' ' ' | cut -c1-300)"
+  check "--remove switched every agent switch off, the added ones too" "[[ -z \"\$(switches)\" ]]" "on: $(switches)"
   check "PROCURATOR stays healthy without the add-on" "healthy && sudo python3 '$DEST/integrations/web/addons.py' check >/dev/null"
   (cd "$X" && sudo bash install-x.sh) > "$LOGS/install-x-3.log" 2>&1; RC=$?
   check "installing again after --remove works" "[[ $RC -eq 0 && \"\$(edition)\" == x ]] && healthy" "exit $RC, EDITION=$(edition): $(tailof "$LOGS/install-x-3.log")"
@@ -87,6 +97,25 @@ PY"
   check "machine add --builder registers it, with no 'not installed' note, and sees its check-in" "grep -q 'Registered builder \"xgate\"' '$LOGS/builder.txt' && ! grep -q 'not installed on this server' '$LOGS/builder.txt' && grep -q 'Gate workbench checked in' '$LOGS/builder.txt'" "$(tailof "$LOGS/builder.txt" 5)"
   check "x-report.sh on the PROCURATOR box: edition, the builder, no key" "sudo bash '$X/x-report.sh' > '$LOGS/report.txt' 2>&1 && grep -q 'This box: procurator' '$LOGS/report.txt' && grep -q 'EDITION=x' '$LOGS/report.txt' && grep -q '^xgate · Gate workbench' '$LOGS/report.txt' && ! grep -q 'AAAAC3NzaC1lZDI1NTE5' '$LOGS/report.txt'" "$(tailof "$LOGS/report.txt" 6)"
   sudo procurator machine remove xgate --builder >/dev/null 2>&1
+
+  echo "== X 5. an update from the previous X in place, and back"
+  # The newest commit in this history that is the previous release, as a tester's clone of its tag would be. It has to be there:
+  # the workflow checks out the whole history.
+  PREV="$(git -C "$X" rev-list HEAD -- RELEASE.json | while read -r c; do [[ "$(git -C "$X" show "$c:RELEASE.json" | sed -n 's/^  "version": "\(.*\)",$/\1/p')" == "$PREVIOUS_X" ]] && { echo "$c"; break; }; done)"
+  check "X $PREVIOUS_X is in this checkout's history" "[[ -n '$PREV' ]]"
+  if [[ -n "$PREV" ]]; then
+    rm -rf /var/tmp/x-previous; mkdir -p /var/tmp/x-previous; git -C "$X" archive "$PREV" | tar -x -C /var/tmp/x-previous
+    (cd "$X" && sudo bash install-x.sh --remove) > "$LOGS/remove-2.log" 2>&1
+    (cd /var/tmp/x-previous && sudo bash install-x.sh) > "$LOGS/previous.log" 2>&1; RC=$?
+    check "X $PREVIOUS_X installs, with every agent switch off" "[[ $RC -eq 0 && \"\$(edition)\" == x && -z \"\$(switches)\" ]] && healthy" "exit $RC, EDITION=$(edition), on: $(switches): $(tailof "$LOGS/previous.log")"
+    snapshot "$LOGS/previous.sha256"
+    (cd "$X" && sudo bash install-x.sh) > "$LOGS/update.log" 2>&1; RC=$?
+    check "this X installs over it and switches two agents on" "[[ $RC -eq 0 && \"\$(switches)\" == 'conversations shared_recall' ]] && healthy" "exit $RC, on: $(switches): $(tailof "$LOGS/update.log")"
+    (cd "$X" && sudo bash install-x.sh --undo) > "$LOGS/undo-update.log" 2>&1; RC=$?
+    snapshot "$LOGS/after-undo-update.sha256"
+    check "--undo is X $PREVIOUS_X again, byte for byte" "[[ $RC -eq 0 && \"\$(edition)\" == x ]] && diff -q '$LOGS/previous.sha256' '$LOGS/after-undo-update.sha256' >/dev/null" "exit $RC: $(diff "$LOGS/previous.sha256" "$LOGS/after-undo-update.sha256" | head -n 6 | tr '\n' ' ' | cut -c1-300)"
+    check "with every agent switch off and the gateway healthy" "[[ -z \"\$(switches)\" ]] && healthy" "on: $(switches)"
+  fi
 
 elif [[ "$MODE" == workbench ]]; then
   ! sudo test -f /etc/procurator/instance.env || { echo "GATE REFUSED: PROCURATOR is installed here; the workbench gate needs a machine without it."; exit 2; }

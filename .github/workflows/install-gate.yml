@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-        with: {path: x, persist-credentials: false}
+        with: {path: x, persist-credentials: false, fetch-depth: 0}   # the whole history: the gate updates from the previous X
       - name: Core at the pinned commit
         uses: actions/checkout@v4
         with: {repository: '${{ github.repository_owner }}/procurator-core', ref: '${{ env.CORE_SHA }}', path: core, persist-credentials: false}

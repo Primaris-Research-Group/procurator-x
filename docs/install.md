@@ -19,19 +19,23 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.4 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.4.0 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
 PROCURATOR first says whether it takes this release, then the script saves what it replaces, copies the add-on's files and restarts PROCURATOR. The dashboard shows a **Builds** tab. It all speaks the language your server already has, English or Spanish (`/language es` in Telegram changes it). `sudo bash install-x.sh --undo` puts back what was there; `--remove` takes the add-on off.
+
+The install also switches on two agents with shared context: `/x hello` in Telegram is answered by **PROCURATOR-X:**, and the dashboard shows **Conversations** (`docs/two-agents.md`, with how to switch it off).
+
+**Coming from X 0.3.4:** in the same clone, `git fetch --tags && git checkout v0.4.0 && sudo bash install-x.sh`. To go back to 0.3.4, run `sudo bash install-x.sh --undo` from that same 0.4.0 checkout: it puts 0.3.4's files back and switches the conversations off. Do not install 0.3.4 over 0.4.0 instead: 0.3.4 does not know the switches and leaves them on.
 
 ## 2. The workbench box
 
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.4/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.4.0/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.4.0/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```

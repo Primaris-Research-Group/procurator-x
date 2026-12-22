@@ -8,7 +8,7 @@
 # What it collects:
 #   both boxes      the system (Ubuntu release, memory, disk, uptime) and this script's version
 #   PROCURATOR box  procurator version, the edition and install folder (instance.env: those two lines only), PROCURATOR-X's
-#                   manifest range, procurator status, procurator doctor, procurator machine list, each builder's last check-in
+#                   manifest range, procurator status, features (which switches are on), doctor and machine list, each builder's last check-in
 #   workbench box   the procurator-builder service (enabled, active, restarts), worker.py check as the user procurator, the
 #                   box's rules from config.json (never its contents), whether an API key is in the service's environment
 #                   (yes or no), whether the user procurator can use sudo, and the service's warnings and errors
@@ -17,7 +17,7 @@
 # public addresses <ip>, phone numbers <phone>, long tokens in links [hidden]. If a key-shaped string still got through, it
 # prints nothing and says so. Read the report before you send it.
 set -uo pipefail
-VERSION=0.3.4
+VERSION=0.4.0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 read -r -d '' REDACT <<'PY'
@@ -106,6 +106,7 @@ report() {
       echo "PROCURATOR-X: not installed on this box"
     fi
     run "procurator status" procurator status
+    run "procurator features" procurator features list
     run "procurator machine list" procurator machine list
     section "builders (last check-in)"
     python3 - "$dest/state/procurator-build/builders" <<'PYB' 2>&1

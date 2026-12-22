@@ -1,18 +1,26 @@
-# PROCURATOR-X 0.3.4: Preview 1
+# PROCURATOR-X 0.4.0: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.4`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo and 0.3.4 PROCURATOR 0.59 (below) |
+| Version | PROCURATOR-X `0.4.0`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59 and 0.4.0 two agents (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
 
+**New in 0.4.0 (two agents with shared context; how builds and master runs work is unchanged):**
+- PROCURATOR-X is a second agent beside your PROCURATOR chat: `/x MESSAGE` in Telegram, or **Conversations** on the dashboard. Both are the same conversation.
+- Every approved master run gets a conversation of its own, earlier ones included: `/xrun ID MESSAGE`. `/xrun` alone lists them. It answers from the builder's own reports and says when a report is late.
+- The conversations share facts: a preference you give your chat is known to PROCURATOR-X, and a decision you make with PROCURATOR-X is known to your chat. `/shared` lists them; `/shared forget F12` deletes one everywhere.
+- Installing it switches on conversations and shared context. `install-x.sh --undo` and `--remove` switch them off, with anything that needs them.
+- Off until you switch them on, on the server's console: update emails about a run (`sudo procurator features on progress_drafts`), and changes to a run proposed in its conversation and confirmed by you (`sudo procurator features on controls`).
+- Not run on a real server yet, and its Spanish has not been reviewed by a fluent reader. No Telegram topics: use `/x`, `/xrun` or the dashboard.
+
 **New in 0.3.4 (PROCURATOR 0.59; builds, master runs and how it looks are unchanged from 0.3.3):**
 - It works with PROCURATOR 0.59.0 and later 0.59 releases. Run PROCURATOR's installer again first, then this one. On PROCURATOR 0.58.8 or 0.58.9, stay on X 0.3.3.
-- PROCURATOR 0.59.0 carries its side of two agents with shared context, switched off. This release does not switch it on; X 0.4 does.
+- PROCURATOR 0.59.0 carries its side of two agents with shared context, switched off. 0.3.4 does not switch it on; 0.4.0 does.
 
 **New in 0.3.3 (how it looks; builds and master runs are unchanged):**
 - Every PROCURATOR-X page on the dashboard opens with its own logo and wordmark, then the page's name: the build's or the project's title instead of a bare list of cards. The design is the website's, on PROCURATOR 0.58.8 and on 0.58.9, which brings the same look to the rest of the dashboard.
@@ -41,6 +49,7 @@ Preview 1 is for testers and developers who want to run real builds on their own
   - A verdict is bound to the commit that was tested.
   - A missing measurement or an empty review is never a pass.
 - **The project review page** on the Builds tab. It is read-only, and only for projects you created in your own project store.
+- **Two agents with shared context** (`docs/two-agents.md`): PROCURATOR-X's own conversation and one per master run, in Telegram and on the dashboard. Tested with a stand-in model only.
 - **The dashboard terminal** to the workbench box (`x-terminal.sh`). It is a test, off by default.
 
 ## What is off
@@ -71,7 +80,7 @@ These ship as code and are tested, but nothing in this release starts them. The 
 
 ## What comes next
 
-Version 0.4 makes PROCURATOR-X a second agent beside your PROCURATOR chat, gives each master run a conversation of its own, and lets them share your decisions. It is **not in this release**, and none of its commands work here: `docs/two-agents.md`.
+Closing, correcting and recovering a conversation, and a Telegram topic for PROCURATOR-X and for each run. Neither is in this release.
 
 ## Report a problem
 
