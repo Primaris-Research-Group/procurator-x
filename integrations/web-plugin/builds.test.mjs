@@ -128,7 +128,7 @@ test('tools are main-agent only; commands are owner-only and plain text', async 
   const tools = [], commands = [];
   registerBuilds({registerTool: (f, o) => tools.push([f, o]), registerCommand: c => commands.push(c)}, builds, ctx => { if (!ctx.owner) throw new Error('Only the owner.'); });
   clearInterval(globalThis[Symbol.for('procurator.builds.sweep')]);
-  assert.deepEqual(tools.map(([, o]) => o.name), ['build_prepare', 'build_status', 'build_cancel', 'master_prepare']);
+  assert.deepEqual(tools.map(([, o]) => o.name), ['build_prepare', 'build_status', 'build_cancel', 'master_prepare', 'run_change_propose']);   // v0.4.0 MA-07
   assert.equal(tools[0][0]({agentId: 'phone'}), undefined);
   const prep = tools[0][0]({agentId: 'main'});
   const out = JSON.parse((await prep.execute('x', args)).content[0].text);
@@ -144,7 +144,7 @@ test('tools are main-agent only; commands are owner-only and plain text', async 
   assert.match(st, /Mac \(mac\): online/); assert.match(st, new RegExp(out.id + ' · queued · example-user/demo'));
   assert.ok(!/`/.test(st));
   assert.deepEqual(commands.map(c => c.name), ['buildapprove', 'buildcancel', 'buildstatus', 'buildreview', 'buildfrom', 'buildnote', 'buildlog',
-    'masterstatus', 'masterpause', 'masterresume', 'mastercontinue', 'masterextend', 'masteranswer', 'masterapprove', 'masterredraft']);
+    'xconfirm', 'xproposals', 'masterstatus', 'masterpause', 'masterresume', 'mastercontinue', 'masterextend', 'masteranswer', 'masterapprove', 'masterredraft']);
 });
 
 test('two builders: the review names who can run it; a named builder is respected', async () => {

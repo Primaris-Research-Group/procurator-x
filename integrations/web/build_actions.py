@@ -8,7 +8,7 @@ validation and queue code Telegram uses, and returns a receipt (`build_action_do
   * Every action carries the browser's request id. A repeated click returns the first receipt; the same id with a
     different body is refused.
   * Kinds: prepare (a saved coding packet), approve (build id + plan digest + starting commit + passkey proof),
-    notes, answers (names the open question id), cancel. Anything else is refused here and again in the plugin.
+    notes, answers (names the open question id), cancel, confirm (v0.4.0 MA-07: a change a conversation proposed; op + code). Anything else is refused here and again in the plugin.
   * An action nobody picked up within two minutes is answered "the assistant is not running" instead of hanging;
     it is never run late.
 Stored in the dashboard's sqlite file (table build_actions); receipts are kept 7 days.
@@ -18,7 +18,7 @@ import re
 import threading
 import time
 
-KINDS = ('prepare', 'approve', 'notes', 'answers', 'cancel')
+KINDS = ('prepare', 'approve', 'notes', 'answers', 'cancel', 'confirm')   # v0.4.0 MA-07: confirm a proposed change
 PICKUP_S = 120
 REDELIVER_S = 30
 KEEP_S = 7 * 86400

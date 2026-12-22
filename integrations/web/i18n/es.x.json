@@ -33,7 +33,11 @@
   "Only the owner can act on builds.": "Solo el propietario puede actuar sobre los builds.",
   "Five builds are already pending or running; finish or cancel one first.": "Ya hay cinco builds pendientes o en marcha; termine o cancele uno primero.",
   "No builder set up yet: install a workbench box (or a Windows PC or Mac builder) and register it with sudo procurator machine add NAME KEY --builder.": "Todavía no hay ninguna máquina de builds: instale un servidor de trabajo (o prepare una PC con Windows o una Mac) y regístrela con sudo procurator machine add NOMBRE CLAVE --builder.",
-  "Code builds are part of PROCURATOR-X, the developer edition.": "Los builds de código son parte de PROCURATOR-X, la edición para desarrolladores."
+  "Code builds are part of PROCURATOR-X, the developer edition.": "Los builds de código son parte de PROCURATOR-X, la edición para desarrolladores.",
+  "Nothing changes unless you send this ENTIRE line within 30 minutes:": "No cambia nada a menos que envíe esta línea COMPLETA en los próximos 30 minutos:",
+  "Ignore this message to drop it. To change what the run is approved to do, start a new plan review instead.": "Ignore este mensaje para descartarlo. Para cambiar lo que la ejecución tiene aprobado hacer, inicie en su lugar una nueva revisión del plan.",
+  "Send the entire line from the CHANGE REVIEW message: /xconfirm OP CODE": "Envíe la línea completa del mensaje REVISIÓN DE CAMBIO: /xconfirm OP CÓDIGO",
+  "No changes have been proposed in conversations.": "No se ha propuesto ningún cambio en las conversaciones."
  },
  "heads": {
   "BUILD REVIEW": "REVISIÓN DE BUILD",
@@ -41,7 +45,8 @@
   "BUILD FAILED": "EL BUILD FALLÓ",
   "BUILD QUESTION": "PREGUNTA DEL BUILD",
   "MASTER RUN REVIEW": "REVISIÓN DE EJECUCIÓN MAESTRA",
-  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA"
+  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA",
+  "CHANGE REVIEW": "REVISIÓN DE CAMBIO"
  },
  "labels": {
   "Repo": "Repositorio",
@@ -54,7 +59,11 @@
   "Last test output": "Última salida de las pruebas",
   "Answer": "Responder",
   "Waiting for you": "Esperando su respuesta",
-  "Answer with": "Responda con"
+  "Answer with": "Responda con",
+  "Run": "Ejecución",
+  "Proposed in": "Propuesto en",
+  "Change": "Cambio",
+  "Effect": "Efecto"
  },
  "items": {
   "adversarial tests": "pruebas adversariales"
@@ -463,6 +472,62 @@
   [
    "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model, {rest*, }. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified.",
    "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio, una revisión de todos los cambios por otro modelo, {rest}. El plan pide el laboratorio, que no está disponible en esta versión preliminar: esta ejecución entrega un borrador NO verificado."
+  ],
+  [
+   "Change: send the agent this note: \"{t}\"",
+   "Cambio: enviar al agente esta nota: \"{t}\""
+  ],
+  [
+   "Change: answer the builder's open question with: \"{t}\"",
+   "Cambio: responder la pregunta abierta de la máquina con: \"{t}\""
+  ],
+  [
+   "Change: pause the master run when the current cycle ends",
+   "Cambio: pausar la ejecución maestra al terminar el ciclo actual"
+  ],
+  [
+   "Change: resume the paused master run",
+   "Cambio: reanudar la ejecución maestra pausada"
+  ],
+  [
+   "Change: stop the run (anything already pushed stays until you close it)",
+   "Cambio: detener la ejecución (lo que ya se subió queda hasta que usted lo cierre)"
+  ],
+  [
+   "Effect: The agent reads it with the builder's next report (about 15 seconds). The plan, its checks and its limits do not change.",
+   "Efecto: El agente la lee con el siguiente informe de la máquina (unos 15 segundos). El plan, sus comprobaciones y sus límites no cambian."
+  ],
+  [
+   "Effect: The builder continues with this answer to the question it asked. The plan does not change.",
+   "Efecto: La máquina continúa con esta respuesta a la pregunta que hizo. El plan no cambia."
+  ],
+  [
+   "Effect: No new cycle starts until you resume; nothing is lost.",
+   "Efecto: No empieza ningún ciclo nuevo hasta que la reanude; no se pierde nada."
+  ],
+  [
+   "Effect: Cycles start again within the plan's limits.",
+   "Efecto: Los ciclos vuelven a empezar dentro de los límites del plan."
+  ],
+  [
+   "Effect: The builder stops within about 30 seconds and pushes nothing more.",
+   "Efecto: La máquina se detiene en unos 30 segundos y no sube nada más."
+  ],
+  [
+   "Proposed in: the {who} conversation",
+   "Propuesto en: la conversación {who}"
+  ],
+  [
+   "Proposal {op} was already applied ({st}).",
+   "La propuesta {op} ya se aplicó ({st})."
+  ],
+  [
+   "Applied: proposal {op} is queued for run {job}. The agent gets it with the builder's next report.",
+   "Aplicado: la propuesta {op} está en cola para la ejecución {job}. El agente la recibe con el siguiente informe de la máquina."
+  ],
+  [
+   "Applied: proposal {op} is queued for run {job}.",
+   "Aplicado: la propuesta {op} está en cola para la ejecución {job}."
   ]
  ]
 }

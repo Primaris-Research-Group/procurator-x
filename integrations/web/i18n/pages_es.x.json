@@ -219,7 +219,17 @@
   "not working now": "sin trabajar ahora",
   "Open agent": "Abrir agente",
   "Talk to PROCURATOR-X": "Hablar con PROCURATOR-X",
-  "no report from the builder yet": "todavía no hay informe de la máquina"
+  "no report from the builder yet": "todavía no hay informe de la máquina",
+  "Proposed in a conversation": "Propuesto en una conversación",
+  "Confirm": "Confirmar",
+  "Apply this change to the run?": "¿Aplicar este cambio a la ejecución?",
+  "Send the agent this note": "Enviar al agente esta nota",
+  "Answer its question": "Responder su pregunta",
+  "Pause when the current cycle ends": "Pausar al terminar el ciclo actual",
+  "Resume": "Reanudar",
+  "Stop the run": "Detener la ejecución",
+  "Nothing changes until you confirm, here with your passkey or with the /xconfirm line in Telegram.": "No cambia nada hasta que usted confirme, aquí con su llave de acceso o con la línea /xconfirm en Telegram.",
+  "Confirming here needs a": "Para confirmar aquí necesita"
  },
  "patterns": [
   [
@@ -429,6 +439,10 @@
   [
    "{n} more objectives are not listed (ledger.json on the branch)",
    "{n} objetivos más no aparecen (ledger.json en la rama)"
+  ],
+  [
+   "({op}, proposed in the {who} conversation)",
+   "({op}, propuesto en la conversación {who})"
   ]
  ],
  "html": [],
