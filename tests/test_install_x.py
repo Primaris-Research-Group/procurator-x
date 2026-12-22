@@ -115,5 +115,26 @@ class InstallX(unittest.TestCase):
         self.assertFalse((self.td / 'backups').exists())
 
 
+    def test_a_core_without_a_capability_the_add_on_needs_is_left_untouched(self):
+        """v0.4.0 MA-00: a manifest that needs a Core capability this Core lacks is refused before anything is copied. A Core
+        from before capabilities (0.58.6 and older) ignores the key, which is why such a release also narrows its range."""
+        xcopy = self.td / 'x'
+        shutil.copytree(X, xcopy, ignore=shutil.ignore_patterns('.git', 'node_modules', '__pycache__'))
+        man = xcopy / 'integrations/web/addons/x.json'
+        m = json.loads(man.read_text()); m['capabilities'] = {'requires': ['conversations.v9']}; man.write_text(json.dumps(m))
+        env = dict(os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst),
+                   PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'))
+        r = subprocess.run(['bash', str(xcopy / 'install-x.sh')], env=env, capture_output=True, text=True)
+        knows = 'core_capabilities' in (self.dest / 'integrations/web/addons.py').read_text()
+        if knows:
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn('needs PROCURATOR capability conversations.v9', r.stderr)
+            self.assertIn('upgrade PROCURATOR', r.stderr)
+            for f in self.files:
+                self.assertFalse((self.dest / f).exists(), f)
+            self.assertFalse((self.td / 'backups').exists())
+        else:
+            self.assertEqual(r.returncode, 0, 'a Core from before capabilities ignores the key: ' + r.stdout + r.stderr)
+
 if __name__ == '__main__':
     unittest.main()

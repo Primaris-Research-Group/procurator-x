@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "note": "Synthetic records for the v0.4.0 multi-agent tests (plan MA-00). No real person, project, account or address. PROCURATOR-X keeps a byte-identical copy (fixtures/multi-agent/multi_agent.json) and checks it against this one.",
+  "owners": [
+    {"id": "owner-a", "installation": "inst-a", "time_zone": "America/New_York", "telegram_chat": "chat-a"},
+    {"id": "owner-b", "installation": "inst-b", "time_zone": "Europe/Madrid", "telegram_chat": "chat-b"}
+  ],
+  "projects": [
+    {"id": "atlas", "owner": "owner-a", "repo": "example-org/atlas-installer", "aliases": ["Atlas", "the Atlas installer"]},
+    {"id": "beacon", "owner": "owner-a", "repo": "example-org/beacon", "aliases": ["Beacon"]},
+    {"id": "atlas", "owner": "owner-b", "repo": "other-org/atlas", "aliases": ["Atlas"], "why": "same project name, another owner: never visible to owner-a"}
+  ],
+  "runs": [
+    {"job": "a1b2c3d4e5f60718", "owner": "owner-a", "project": "atlas", "repo": "example-org/atlas-installer", "title": "Atlas installer: signed Windows build", "state": "running"},
+    {"job": "0f1e2d3c4b5a6978", "owner": "owner-a", "project": "atlas", "repo": "example-org/atlas-installer", "title": "Atlas installer: Linux packages", "state": "running", "why": "a second run on the same repository gets its own conversation"},
+    {"job": "9a8b7c6d5e4f3021", "owner": "owner-a", "project": null, "repo": "example-org/legacy-tool", "title": "Legacy run without a project", "state": "done", "why": "a run from before projects existed"},
+    {"job": "1122334455667788", "owner": "owner-b", "project": "atlas", "repo": "other-org/atlas", "title": "Atlas (owner-b)", "state": "running"}
+  ],
+  "people": [
+    {"label": "Jordan", "owner": "owner-a", "address": "jordan@example.com", "project": "atlas"}
+  ],
+  "providers": {
+    "present": ["core.conversations", "core.recall", "x.run_context"],
+    "missing_case": "x.run_context",
+    "why": "a Core with PROCURATOR-X removed must still start, answer and send ordinary mail"
+  },
+  "story": [
+    {"day": "Monday", "at": "2027-01-04T15:00:00-05:00", "where": "core", "owner": "owner-a", "event": "preference", "project": "atlas", "text": "For Atlas, keep stakeholder updates short and leave out internal links."},
+    {"day": "Tuesday", "at": "2027-01-05T10:30:00-05:00", "where": "x", "owner": "owner-a", "event": "decision", "project": "atlas", "text": "Defer SSO until after the pilot.", "rationale": "The pilot has five users on one tenant."},
+    {"day": "Wednesday", "at": "2027-01-06T16:10:00-05:00", "where": "run", "owner": "owner-a", "job": "a1b2c3d4e5f60718", "event": "report", "checks": {"passed": 8, "total": 10}, "tested_sha": "3c1f9e0a7b2d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "open_question": "Windows signing: buy a certificate now or ship unsigned for the pilot?"},
+    {"day": "Wednesday", "at": "2027-01-06T16:20:00-05:00", "where": "run", "owner": "owner-a", "job": "a1b2c3d4e5f60718", "event": "hypothetical", "text": "What would happen if we skipped signing?", "must_not": "reach the builder"},
+    {"day": "Thursday", "at": "2027-01-07T09:00:00-05:00", "where": "core", "owner": "owner-a", "event": "request", "text": "Email Jordan an update on the Atlas installer since Monday.", "expect_draft": "Hi Jordan,\n\nEight of ten installer checks passed on the latest tested build. Windows signing still needs a decision. We've deferred SSO until after the pilot. The remaining checks still need a rerun."},
+    {"day": "Friday", "at": "2027-01-08T11:00:00-05:00", "where": "run", "owner": "owner-a", "job": "a1b2c3d4e5f60718", "event": "question", "text": "What did we tell Jordan?"}
+  ]
+}
