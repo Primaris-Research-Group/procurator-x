@@ -30,9 +30,13 @@ TKEY=$UH/.ssh/procurator_terminal
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "Run as root (sudo)."
+# The service user cannot read root's folder (or wherever this was started); git and the others it runs as that user stop
+# with "failed to stat" there. Nothing below reads a path relative to the starting folder ($0 is only printed).
+cd /
 [[ -d /run/systemd/system ]] || fail "This needs a server with systemd (Ubuntu 24.04)."
-. /etc/os-release 2>/dev/null || true
-[[ "${ID:-}" == ubuntu ]] || say "Not Ubuntu (${ID:-unknown}); going on, but only Ubuntu 24.04 is tested."
+# In a subshell: os-release sets NAME (NAME="Ubuntu"), which would replace the builder's name above.
+OS_ID="$(. /etc/os-release 2>/dev/null && echo "${ID:-}")" || OS_ID=""
+[[ "$OS_ID" == ubuntu ]] || say "Not Ubuntu (${OS_ID:-unknown}); going on, but only Ubuntu 24.04 is tested."
 [[ ! -f /etc/procurator/instance.env ]] || fail "PROCURATOR itself is installed here. The workbench box must be a separate server: nothing on it may reach your mail, browsers or vault."
 
 unit() { # name, contents
@@ -44,7 +48,7 @@ if [[ "${1:-}" == "--remove" ]]; then
   systemctl disable --now procurator-builder procurator-terminal procurator-terminal-tunnel 2>/dev/null || true
   rm -f /etc/systemd/system/procurator-builder.service /etc/systemd/system/procurator-terminal.service /etc/systemd/system/procurator-terminal-tunnel.service
   systemctl daemon-reload
-  say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). In your procurator-core clone: PROCURATOR_HOST=${HOST:-root@<droplet>} bash bin/setup-builder.sh --uninstall $NAME"
+  say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). On your PROCURATOR server's console, remove its key: sudo procurator machine remove $NAME --builder   (Core 0.58.5 and older: PROCURATOR_HOST=${HOST:-root@<droplet>} bash bin/setup-builder.sh --uninstall $NAME in a procurator-core clone)"
   exit 0
 fi
 
@@ -4772,9 +4776,11 @@ systemctl is-active --quiet procurator-builder && echo "  running (it connects o
 say "7/7 What you do next"
 cat <<NEXT
 
-  1. Register this box's key with your PROCURATOR droplet. On a computer that can SSH to the droplet as root, in a clone
-     of procurator-core (git clone https://github.com/<owner>/procurator-core; see docs/tester-guide.md):
-       PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --enroll $NAME '$PUB'
+  1. Register this box's key with your PROCURATOR server. On that server's console (your provider's web console, or
+     ssh ${HOST}), paste this one line (PROCURATOR 0.58.6 or newer):
+       sudo procurator machine add $NAME '$PUB' --builder
+     It waits for this box's first check-in. On PROCURATOR 0.58.5 instead, in a procurator-core clone on a computer
+     that can SSH to the server as root:  PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --enroll $NAME '$PUB'
   2. Your Claude plan, for unattended runs. On a computer with a browser:  claude setup-token
      Then here:  sudo -u $U -H python3 $BASE/worker.py set-claude-token
   3. GitHub. Make a fine-grained token limited to the repositories this box may work on (Contents and Pull requests:

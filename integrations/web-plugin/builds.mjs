@@ -162,7 +162,7 @@ export function validatePlan(a, builders) {
   const repo = String(args.repo ?? '').trim();
   if (!REPO.test(repo)) throw new Error('repo must be "owner/name" on GitHub.');
   const list = builders ?? [];
-  if (!list.length) throw new Error('No builder has checked in yet. The owner sets one up once: bin/setup-builder.sh on their Mac, or the WSL installer on their Windows PC.');
+  if (!list.length) throw new Error('No builder has checked in yet. The owner sets one up once: the workbench box installer (or the WSL installer on a Windows PC, or bin/setup-builder.sh on a Mac), then registers it on the server with the line it prints (sudo procurator machine add NAME KEY --builder).');
   const target = args.builder == null || args.builder === '' ? 'any' : String(args.builder).trim().toLowerCase();
   if (target !== 'any' && !NAME.test(target)) throw new Error('builder must be "any" or a builder name (' + list.map(b => b.name).join(', ') + ').');
   const pool = target === 'any' ? list : list.filter(b => b.name === target);
@@ -452,7 +452,7 @@ export class Builds {
   status(id) {
     const j = this.read();
     const builders = this.builders().map(b => ({name: b.name, label: b.label, online: b.online, last_seen: b.last_seen, repos: b.repos, agents: Object.keys(AGENTS).filter(k => b.agents[k]), busy_with: b.busy}));
-    const note = builders.length ? undefined : 'No builder set up yet (bin/setup-builder.sh on the Mac, or the WSL installer on the Windows PC).';
+    const note = builders.length ? undefined : 'No builder set up yet: install a workbench box (or a Windows PC or Mac builder) and register it with sudo procurator machine add NAME KEY --builder.';
     if (id) return {build: this.view(this.find(j, id)), builders, note};
     return {builders, note, builds: j.jobs.slice(-10).reverse().map(r => this.view(r))};
   }

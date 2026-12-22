@@ -66,7 +66,7 @@ def entry_points():
 
 class Release(unittest.TestCase):
     def test_the_release_and_the_manifest_say_the_same_thing(self):
-        self.assertEqual((RELEASE['version'], RELEASE['channel']), ('0.3.0', 'preview'))
+        self.assertEqual((RELEASE['version'], RELEASE['channel']), ('0.3.1', 'preview'))
         self.assertEqual(RELEASE['requires']['procurator'], MANIFEST['requires']['core'])
         self.assertEqual(RELEASE['requires']['layer_api'], MANIFEST['requires']['layer_api'])
         self.assertEqual(tuple(RELEASE['preview']['off']), OFF)
@@ -86,14 +86,15 @@ class Release(unittest.TestCase):
 
     def test_the_docs_describe_this_preview(self):
         doc = (X / 'docs' / 'preview-1.md').read_text()
-        for want in ('0.3.0', 'What works', 'What is off', 'Known limits', 'Report a problem', 'install-x.sh --undo', MANIFEST['requires']['core']):
+        for want in ('0.3.1', 'What works', 'What is off', 'Known limits', 'Report a problem', 'install-x.sh --undo', MANIFEST['requires']['core']):
             self.assertIn(want, doc)
         guide = (X / 'docs' / 'tester-guide.md').read_text()
-        for want in ('install-procurator-builder-server.sh', 'setup-builder.sh --enroll', 'claude setup-token', 'add-repo', 'protected', 'install-x.sh --undo'):
+        for want in ('install-procurator-builder-server.sh', 'sudo procurator machine add workbench', '--builder', 'SHA256SUMS.txt', 'claude setup-token',
+                     'add-repo', 'protected', 'install-x.sh --undo', 'x-report.sh'):
             self.assertIn(want, guide)
         readme = (X / 'README.md').read_text()
         self.assertIn('docs/preview-1.md', readme)
-        self.assertIn('--branch v0.3.0', readme)
+        self.assertIn('--branch v%s' % RELEASE['version'], readme)
         for f in (X / 'README.md', BUILDER / 'README.md', X / 'docs' / 'master-runs.md', BUILDER / 'install-server.sh.in', BUILDER / 'install-wsl.sh.in'):
             self.assertNotRegex(f.read_text(), r'deploy[- ]folder', '%s still sends testers to the owner\'s deploy folder' % f.name)
 

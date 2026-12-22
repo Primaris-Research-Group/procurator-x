@@ -129,8 +129,14 @@ The BUILD REVIEW shows which machines can run the build and whether they are onl
 
 ## Setup
 
-`bin/setup-builder.sh` is PROCURATOR Core's: run it from a clone of procurator-core on a computer that can SSH to your
-PROCURATOR droplet as root, with `PROCURATOR_HOST=root@<your droplet>` set (or in that clone's `config/local.env`).
+A builder is registered on the PROCURATOR server with one line on its console, which each installer prints
+(PROCURATOR 0.58.6 or newer): `sudo procurator machine add NAME 'ssh-ed25519 …' --builder`. It writes one restricted key
+line (the relay in builder mode; no shell, no forwarding) and waits for the builder's first check-in.
+`sudo procurator machine list` shows builders; `sudo procurator machine remove NAME --builder` removes one.
+
+The Mac builder still uses `bin/setup-builder.sh`, PROCURATOR Core's: run it from a clone of procurator-core on a computer
+that can SSH to your PROCURATOR droplet as root, with `PROCURATOR_HOST=root@<your droplet>` set (or in that clone's
+`config/local.env`). On PROCURATOR 0.58.5, `bin/setup-builder.sh --enroll NAME 'KEY'` registers the other builders the same way.
 
 **Mac** (in your procurator-core clone):
 ```
@@ -142,13 +148,14 @@ python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test "npm test"
 1. If WSL isn't installed yet, open PowerShell as Administrator and run `wsl --install -d Ubuntu`, restart the PC, then open Ubuntu and create your Linux user.
 2. Inside Ubuntu, install Claude Code and/or Codex and sign in. Also run `gh auth login` and set `git config --global user.name` and `user.email`.
 3. Inside Ubuntu, run `bash /mnt/c/Users/<you>/Downloads/install-procurator-builder-wsl.sh`. It prints a command.
-4. In your procurator-core clone, run the printed command: `PROCURATOR_HOST=root@<droplet> bash bin/setup-builder.sh --enroll windows 'ssh-ed25519 …'`. It waits for the PC's first check-in.
+4. On the PROCURATOR server's console, paste the printed line: `sudo procurator machine add windows 'ssh-ed25519 …' --builder`. It waits for the PC's first check-in.
 5. Inside Ubuntu, allow repos: `python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test "npm test"`.
 
 **Droplet side** (once): on the PROCURATOR droplet, `sudo bash install-x.sh` from a checkout of this repository (see the README).
 
 **Remove:**
-- Windows: inside Ubuntu, `bash install-procurator-builder-wsl.sh --remove`; then in your procurator-core clone, `bash bin/setup-builder.sh --uninstall windows`.
+- Windows: inside Ubuntu, `bash install-procurator-builder-wsl.sh --remove`; then on the server's console, `sudo procurator machine remove windows --builder`.
+- Workbench box: on the box, `sudo bash install-procurator-builder-server.sh --remove`; then on the server's console, `sudo procurator machine remove workbench --builder`.
 - Mac: `bash bin/setup-builder.sh --uninstall`.
 
 ## Tests

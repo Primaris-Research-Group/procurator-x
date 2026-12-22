@@ -1,14 +1,20 @@
-# PROCURATOR-X 0.3.0: Preview 1
+# PROCURATOR-X 0.3.1: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.0`, channel `preview` |
-| PROCURATOR (Core) | `>=0.58.5 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.1` (in both installers under `integrations/builder/dist/`) |
-| Set up | `docs/tester-guide.md` (the PROCURATOR droplet, the workbench box, a test repository) |
+| Version | PROCURATOR-X `0.3.1`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changes only how it is installed (below) |
+| PROCURATOR (Core) | `>=0.58.6 <0.59.0`, layer interface 1. Core 0.59 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
+| Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.1 (installers only; builds and master runs are unchanged from 0.3.0):**
+- The workbench box and the WSL builder are registered with one line on the PROCURATOR droplet's console, `sudo procurator machine add NAME 'KEY' --builder` (Core 0.58.6). No second computer with root SSH is needed.
+- Each `v*` tag publishes the two builder installers, a source archive and `SHA256SUMS.txt` as release assets.
+- An install gate in CI installs Core at its pinned commit, then the add-on (install, undo byte for byte, remove, reinstall), and on another new machine the workbench box (no sudo for its user, no API key, refused on a PROCURATOR box, removed).
+- `x-report.sh` collects what a tester sends back, without keys, tokens, mail or transcripts.
 
 ## What works
 
@@ -38,7 +44,7 @@ These ship as code and are tested, but nothing in this release starts them. The 
 ## Known limits
 
 - **Untested on tester boxes.** The live gates (A4: four fixture builds; G1–G7: master runs) have not yet been run on a tester's box with this exact release. The first wave of testers is that test.
-- **Registering a workbench box takes a second computer.** You run Core's `bin/setup-builder.sh --enroll` from a clone of procurator-core on a computer that can SSH to your PROCURATOR droplet as root. A one-line command on the droplet is planned for Core 0.58.6.
+- **Registering a workbench box needs PROCURATOR 0.58.6.** 0.3.1 registers the box with one line on the droplet's console, `sudo procurator machine add workbench 'KEY' --builder`, which Core 0.58.6 adds. On Core 0.58.5, use X 0.3.0 and Core's `bin/setup-builder.sh --enroll` from a procurator-core clone on a computer with root SSH to the droplet.
 - **Protected branches.** The workbench box only works on repositories whose default branch is protected. On GitHub's free plan that means a **public** test repository.
 - **Where the check mapping shows.** The mapping from acceptance item to script, with each script's digest, is in the pull request only. The dashboard shows each check's outcome.
 - **Updating a box.** Re-run its installer. A build that started under an older worker and resumes under 1.8.1 reports its checks missing until the agent moves them into the build's folder. It is never verified by mistake.
@@ -51,7 +57,7 @@ These ship as code and are tested, but nothing in this release starts them. The 
 ## Report a problem
 
 Open an issue on the procurator-x repository with:
-- the version line from `RELEASE.json`;
+- the version line from `RELEASE.json`, or better the output of `sudo bash x-report.sh` on each box (it hides keys and tokens; read it first);
 - the output of `python3 ~/Procurator/builder/worker.py check` on the builder (as the `procurator` user on a workbench box);
 - the build or master run id;
 - the pull request link, if there is one;
@@ -67,5 +73,5 @@ Open an issue on the procurator-x repository with:
 - **The add-on**, on the PROCURATOR droplet:
   - `sudo bash install-x.sh --undo` puts back what the install replaced;
   - `sudo bash install-x.sh --remove` takes the add-on off. PROCURATOR keeps working.
-- **The workbench box:** `sudo bash install-procurator-builder-server.sh --remove`. Then, in your procurator-core clone, `bash bin/setup-builder.sh --uninstall <name>` removes the box's key from the droplet.
+- **The workbench box:** `sudo bash install-procurator-builder-server.sh --remove`. Then, on the droplet, `sudo procurator machine remove <name> --builder` removes the box's key.
 - **The dashboard terminal:** on the droplet, `sudo bash x-terminal.sh off`.

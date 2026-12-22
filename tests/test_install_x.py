@@ -32,6 +32,23 @@ class InstallX(unittest.TestCase):
                    PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'))
         return subprocess.run(['bash', str(X / 'install-x.sh')] + list(args), env=env, capture_output=True, text=True)
 
+    def test_undo_and_remove_take_x_tools_out_of_the_tool_contracts(self):
+        """0.3.1: the PROCURATOR installer declares an add-on's tools in the plugin's tool contracts (addons.py generate) and
+        never takes a name out. The install gate found openclaw.plugin.json different after --undo. Both --undo and --remove
+        now leave it byte for byte as the release has it."""
+        contract = self.dest / 'integrations/web-plugin/openclaw.plugin.json'
+        original = contract.read_bytes()
+        gen = lambda: subprocess.run(['python3', str(self.dest / 'integrations/web/addons.py'), 'generate'], capture_output=True, text=True, cwd=self.dest)
+        for finish in ('--undo', '--remove'):
+            self.assertEqual(self.run_x().returncode, 0)
+            g = gen()                                                      # what the installer's restart does
+            self.assertEqual(g.returncode, 0, g.stdout + g.stderr)
+            self.assertIn('"build_prepare"', contract.read_text())
+            r = self.run_x(finish)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            gen()                                                          # the restart again, with X gone
+            self.assertEqual(contract.read_bytes(), original, finish + ' left X tool names in the tool contracts')
+
     def test_install_undo_remove(self):
         self.assertFalse((self.dest / 'integrations/web/addons/x.json').exists(), 'core alone carries no X file')
         before = (self.dest / 'integrations/web-plugin/package.json').read_bytes()

@@ -1,0 +1,65 @@
+name: install-gate
+# PROCURATOR-X 0.3.1 (installer plan I5): the add-on and the workbench box installed the way a new user installs them, each on a
+# machine nobody has prepared. A hosted runner is a new Ubuntu 24.04 machine, which is what a new server is.
+#   addon      Core's own fresh-install gate (bin/install-gate.sh at the pinned Core commit: the piped installer, setup link,
+#              healthy gateway, server commands, builder registration), then install-x.sh: install, undo byte for byte,
+#              install, remove, install again, a builder registered with X on, x-report.sh (.github/ci/install-gate-x.sh addon)
+#   workbench  the workbench box installer on another new machine (.github/ci/install-gate-x.sh workbench)
+# Not yet in the tests workflow's `required` job: these run on their own workflow. Add both as required checks in the branch
+# protection rule once they have passed on main.
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  # The same pinned Core commit as the tests workflow (.github/ci/test_release_assets.py checks they agree).
+  CORE_SHA: b0bad7192f3593457b1c475f40031b967f8ffb64
+jobs:
+  addon:
+    name: add-on on a new PROCURATOR server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: x, persist-credentials: false}
+      - name: Core at the pinned commit
+        uses: actions/checkout@v4
+        with: {repository: '${{ github.repository_owner }}/procurator-core', ref: '${{ env.CORE_SHA }}', path: core, persist-credentials: false}
+      - name: room for the gateway image (the installer wants 15 GB free)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h / | tail -n 1
+      - name: Core installed the way a new user installs it (Core's own gate)
+        working-directory: core
+        run: |
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          git checkout -q -B gate-under-test
+          sudo git config --system --add safe.directory '*'
+          bash bin/install-gate.sh --here --repo "$GITHUB_WORKSPACE/core" --branch gate-under-test
+      - name: the add-on on that server
+        run: bash x/.github/ci/install-gate-x.sh addon
+      - name: the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-gate-addon-logs
+          path: |
+            /var/tmp/procurator-gate/*.log
+            /var/tmp/procurator-x-gate/*
+          if-no-files-found: ignore
+
+  workbench:
+    name: workbench box on a new server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: the workbench box installer, refusal and removal
+        run: bash .github/ci/install-gate-x.sh workbench
+      - name: the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: install-gate-workbench-logs, path: /var/tmp/procurator-x-gate/*, if-no-files-found: ignore}

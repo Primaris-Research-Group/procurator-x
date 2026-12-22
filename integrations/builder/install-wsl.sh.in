@@ -29,7 +29,7 @@ if [ "${1:-}" = "--remove" ]; then
   $PS "Unregister-ScheduledTask -TaskName '$TASK' -Confirm:\$false -ErrorAction SilentlyContinue" || true
   SU=$($PS "[Environment]::GetFolderPath('Startup')" 2>/dev/null | tr -d '\r') && [ -n "$SU" ] && rm -f "$(wslpath -u "$SU")/PROCURATOR builder.vbs" 2>/dev/null || true
   pkill -f "$BASE/worker.py run" 2>/dev/null || true
-  echo "Builder stopped and the Windows task removed. In your procurator-core clone run: PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --uninstall $NAME   (removes this PC's droplet key)"
+  echo "Builder stopped and the Windows task removed. On your PROCURATOR server's console, remove this PC's key: sudo procurator machine remove $NAME --builder   (PROCURATOR 0.58.5: PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --uninstall $NAME in a procurator-core clone)"
   exit 0
 fi
 
@@ -121,9 +121,12 @@ $PS "powercfg /change standby-timeout-ac 0" >/dev/null 2>&1 && echo "  sleep whi
 sleep 5
 pgrep -f "$BASE/worker.py run" >/dev/null && echo "  builder is running" || echo "  builder is not running yet; it starts at your next Windows sign-in (or run the nohup command above)"
 
-echo "5/5 Register this PC (once). On a computer that can SSH to your PROCURATOR droplet as root, in a clone of procurator-core, run:"
+echo "5/5 Register this PC (once). On your PROCURATOR server's console (PROCURATOR 0.58.6 or newer), paste this one line:"
 echo
-echo "  PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --enroll $NAME '$PUB'"
+echo "  sudo procurator machine add $NAME '$PUB' --builder"
+echo
+echo "(PROCURATOR 0.58.5: in a procurator-core clone on a computer that can SSH to the server as root, run"
+echo "  PROCURATOR_HOST=$HOST bash bin/setup-builder.sh --enroll $NAME '$PUB')"
 echo
 echo "The builder here connects by itself within 30 seconds after that."
 echo "Then allow repos on this PC:  python3 ~/Procurator/builder/worker.py add-repo OWNER/NAME --test \"npm test\""

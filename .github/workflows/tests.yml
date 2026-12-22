@@ -11,10 +11,11 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # 0cb3c8c6 is Core release/0.58.5 (22bd0f0) plus the two Core commits X 0.2.0 needs (master_orchestrate is
-  # owner-only; Core's tests know X 0.2.0's range and plugin files), branch compat/x-0.2.0-on-0.58.5. No released
-  # Core passes the overlay without them: main (0.58.3), release/0.58.4 and release/0.58.5 each fail three checks.
-  CORE_SHA: 0cb3c8c68a323bb103713e50277c917ab57747ed
+  # b0bad719 is Core release/0.58.6, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
+  # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
+  # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
+  # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
+  CORE_SHA: b0bad7192f3593457b1c475f40031b967f8ffb64
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
@@ -35,6 +36,8 @@ jobs:
         run: |
           bash -n install-x.sh
           bash -n x-terminal.sh
+          bash -n x-report.sh
+          bash -n .github/ci/install-gate-x.sh
           bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
           bash -n integrations/builder/dist/install-procurator-builder-server.sh
           python3 integrations/builder/bundle.py
@@ -43,12 +46,12 @@ jobs:
       - name: no Python bytecode in the repository
         run: test -z "$(git ls-files -- '*__pycache__*' '*.py[cod]')"
       - name: the CI helper's own tests
-        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 9 test_suites
+        run: python3 .github/ci/suites.py run --name ci-helper --dir .github/ci --min 18 test_suites test_release_assets
       - name: the fixture repository's own tests
         run: python3 .github/ci/suites.py run --name fixture-repo --dir fixtures/x-fixture-repo --discover tests --min 3
       - name: X's suites that need no Core
         run: |
-          python3 .github/ci/suites.py run --name x-tests --dir tests --min 38 test_scorecard test_lab_example test_preview_gate
+          python3 .github/ci/suites.py run --name x-tests --dir tests --min 49 test_scorecard test_lab_example test_preview_gate test_x_report test_builder_installers
           python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
             test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
             test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator
@@ -84,7 +87,7 @@ jobs:
           python3 -m pip install "cryptography==50.0.0"
           python3 -c "import cryptography; print(cryptography.__version__)"
       - name: install-x.sh against a clean Core (install, undo, remove, refusal)
-        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 2 test_install_x
+        run: PROCURATOR_CORE_DIR="$GITHUB_WORKSPACE/core" python3 x/.github/ci/suites.py run --name install-x --dir x/tests --no-skips --min 3 test_install_x
       - name: lay X over Core
         run: |
           python3 - <<'PY'
