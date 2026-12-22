@@ -1,0 +1,468 @@
+{
+ "language": "es",
+ "about": "PROCURATOR-X words, read beside es.json by i18n.py and i18n.mjs of PROCURATOR 0.58.8 or later",
+ "lines": {
+  "While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.": "Mientras trabaja: una línea por día; un objetivo en espera le pregunta (/masteranswer); /masterpause, /masterresume y /buildnote la dirigen; /buildcancel la detiene.",
+  "Before the PR opens: its acceptance checks run, the tests run, and a second agent reviews the diff; failures go back to it first.": "Antes de abrir el PR: se ejecutan sus comprobaciones de aceptación y las pruebas, y un segundo agente revisa los cambios; si algo falla, vuelve primero al agente.",
+  "Before the PR opens: its acceptance checks run, the tests run, and no second agent reviews it (review: off).": "Antes de abrir el PR: se ejecutan sus comprobaciones de aceptación y las pruebas; ningún segundo agente lo revisa (review: off).",
+  "Files it may change: any file in the repo": "Archivos que puede cambiar: cualquiera del repositorio",
+  "Approve within 30 minutes with the entire plain-text line:": "Apruebe dentro de 30 minutos enviando la línea completa:",
+  "Goal checks: none in the plan. The planner drafts them first and you approve them (/masterapprove) before any work starts.": "Comprobaciones: el plan no trae ninguna. El planificador las redacta primero y usted las aprueba (/masterapprove) antes de empezar.",
+  "Objectives: the planner drafts the ledger.": "Objetivos intermedios: los redacta el planificador.",
+  "Tests: none configured for this repo": "Pruebas: no hay ninguna configurada para este repositorio",
+  "Review it on GitHub; nothing is merged or deployed until you do it.": "Revíselo en GitHub; nada se fusiona ni se despliega hasta que usted lo haga.",
+  "No reason given.": "No se indicó el motivo.",
+  "Nothing was pushed to GitHub.": "No se subió nada a GitHub.",
+  "No builds yet.": "Todavía no hay builds.",
+  "No progress reported yet.": "Todavía no hay avances.",
+  "(It waits up to the builder's limit, then uses its judgement.)": "(Espera hasta el límite de la máquina y luego decide por su cuenta.)",
+  "The run goes on with the other objectives meanwhile.": "Mientras tanto, la ejecución sigue con los demás objetivos.",
+  "Send the entire line from the BUILD REVIEW message: /buildapprove ID CODE": "Envíe la línea completa del mensaje REVISIÓN DE BUILD: /buildapprove ID CÓDIGO",
+  "Use: /buildnote ID your message — the id is in the build messages; the text reaches the coding agent as your instruction.": "Use: /buildnote ID su mensaje — el id está en los mensajes del build; el texto llega al agente como instrucción suya.",
+  "Write the message after the id: /buildnote ID what you want the agent to do or know.": "Escriba el mensaje después del id: /buildnote ID lo que quiere que el agente haga o sepa.",
+  "Use: /buildfrom SLUG — the packet name the Composer gave you (letters, digits, hyphens).": "Use: /buildfrom NOMBRE — el nombre del paquete que le dio el Compositor (letras, números, guiones).",
+  "Use: /masterextend ID cycles 50 or /masterextend ID days 7": "Use: /masterextend ID cycles 50 o /masterextend ID days 7",
+  "Use: /masteranswer ID OBJECTIVE your answer — the objective id is in the question (o1, k3, r5…).": "Use: /masteranswer ID OBJETIVO su respuesta — el id del objetivo está en la pregunta (o1, k3, r5…).",
+  "Send the entire line from the master run's message: /masterapprove ID DIGEST": "Envíe la línea completa del mensaje de la ejecución maestra: /masterapprove ID CÓDIGO",
+  "Use: /masterredraft ID what to change in the checks": "Use: /masterredraft ID qué cambiar en las comprobaciones",
+  "No build with that id.": "No hay ningún build con ese id.",
+  "The approval code does not match this build packet. Nothing was queued.": "El código de aprobación no corresponde a este build. No se puso nada en cola.",
+  "That build review expired; ask the assistant to prepare it again.": "Esa revisión venció; pida al asistente que la prepare de nuevo.",
+  "That build review is no longer pending; prepare it again.": "Esa revisión ya no está pendiente; pida que se prepare de nuevo.",
+  "The starting commit changed since you reviewed this build. Review it again.": "El commit inicial cambió desde que revisó este build. Revíselo de nuevo.",
+  "Only the owner can act on builds.": "Solo el propietario puede actuar sobre los builds.",
+  "Five builds are already pending or running; finish or cancel one first.": "Ya hay cinco builds pendientes o en marcha; termine o cancele uno primero.",
+  "No builder set up yet: install a workbench box (or a Windows PC or Mac builder) and register it with sudo procurator machine add NAME KEY --builder.": "Todavía no hay ninguna máquina de builds: instale un servidor de trabajo (o prepare una PC con Windows o una Mac) y regístrela con sudo procurator machine add NOMBRE CLAVE --builder.",
+  "Code builds are part of PROCURATOR-X, the developer edition.": "Los builds de código son parte de PROCURATOR-X, la edición para desarrolladores."
+ },
+ "heads": {
+  "BUILD REVIEW": "REVISIÓN DE BUILD",
+  "BUILD READY": "BUILD LISTO",
+  "BUILD FAILED": "EL BUILD FALLÓ",
+  "BUILD QUESTION": "PREGUNTA DEL BUILD",
+  "MASTER RUN REVIEW": "REVISIÓN DE EJECUCIÓN MAESTRA",
+  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA"
+ },
+ "labels": {
+  "Repo": "Repositorio",
+  "Runs on": "Se ejecuta en",
+  "Goals": "Objetivos",
+  "Done when": "Terminado cuando",
+  "PR": "PR",
+  "Draft pull request": "Pull request en borrador",
+  "A draft pull request exists": "Existe un pull request en borrador",
+  "Last test output": "Última salida de las pruebas",
+  "Answer": "Responder",
+  "Waiting for you": "Esperando su respuesta",
+  "Answer with": "Responda con"
+ },
+ "items": {
+  "adversarial tests": "pruebas adversariales"
+ },
+ "patterns": [
+  [
+   "Repo: {repo} (from {base} at {sha}) · {agent} · reviewed by the other agent",
+   "Repositorio: {repo} (desde {base} en {sha}) · {agent} · lo revisa el otro agente"
+  ],
+  [
+   "Repo: {repo} (from {base} at {sha}) · {agent} · no independent review",
+   "Repositorio: {repo} (desde {base} en {sha}) · {agent} · sin revisión independiente"
+  ],
+  [
+   "Repo: {repo} (from {base} at {sha}) · {agent} · reviewed by {who}",
+   "Repositorio: {repo} (desde {base} en {sha}) · {agent} · lo revisa {who}"
+  ],
+  [
+   "Repo: {repo} (from {base}, newest commit when it starts) · {agent} · reviewed by the other agent",
+   "Repositorio: {repo} (desde {base}, el commit más nuevo al empezar) · {agent} · lo revisa el otro agente"
+  ],
+  [
+   "Repo: {repo} (from {base}, newest commit when it starts) · {agent} · no independent review",
+   "Repositorio: {repo} (desde {base}, el commit más nuevo al empezar) · {agent} · sin revisión independiente"
+  ],
+  [
+   "Repo: {repo} (from {base}, newest commit when it starts) · {agent} · reviewed by {who}",
+   "Repositorio: {repo} (desde {base}, el commit más nuevo al empezar) · {agent} · lo revisa {who}"
+  ],
+  [
+   "Repo: {repo} (from {base} at {sha}) · Claude Code on your plan",
+   "Repositorio: {repo} (desde {base} en {sha}) · Claude Code con su plan"
+  ],
+  [
+   "Repo: {repo} (from {base} at {sha}) · Claude Code on your plan ({model})",
+   "Repositorio: {repo} (desde {base} en {sha}) · Claude Code con su plan ({model})"
+  ],
+  [
+   "Repo: {repo} (from {base}, newest commit when it starts) · Claude Code on your plan",
+   "Repositorio: {repo} (desde {base}, el commit más nuevo al empezar) · Claude Code con su plan"
+  ],
+  [
+   "Repo: {repo} (from {base}, newest commit when it starts) · Claude Code on your plan ({model})",
+   "Repositorio: {repo} (desde {base}, el commit más nuevo al empezar) · Claude Code con su plan ({model})"
+  ],
+  [
+   "Files it may change: {paths}",
+   "Archivos que puede cambiar: {paths}"
+  ],
+  [
+   "Time limit: {n} min",
+   "Límite de tiempo: {n} min"
+  ],
+  [
+   "While it works: I message you its progress; /buildnote {id} <text> steers it, and if it needs a decision it stops and asks you.",
+   "Mientras trabaja: le envío los avances; /buildnote {id} <texto> lo dirige, y si necesita una decisión se detiene y le pregunta."
+  ],
+  [
+   "What happens: the builder clones the repo into a fresh folder, runs {agent} with your own subscription on branch {branch}, runs the test command saved in that machine's builder settings, and opens a DRAFT pull request for you to review. Nothing is merged or deployed, and secrets are blocked from the change.",
+   "Qué ocurre: la máquina clona el repositorio en una carpeta nueva, ejecuta {agent} con la suscripción de usted en la rama {branch}, ejecuta el comando de pruebas guardado en esa máquina y abre un pull request EN BORRADOR para que usted lo revise. Nada se fusiona ni se despliega, y el cambio no puede llevar secretos."
+  ],
+  [
+   "Goal checks (yours, frozen from approval): {names}",
+   "Comprobaciones (suyas, fijas desde la aprobación): {names}"
+  ],
+  [
+   "Objectives: {n} from the plan",
+   "Objetivos intermedios: {n} del plan"
+  ],
+  [
+   "May change: any file · Never: {never}",
+   "Puede cambiar: cualquier archivo · Nunca: {never}"
+  ],
+  [
+   "May change: {paths} · Never: {never}",
+   "Puede cambiar: {paths} · Nunca: {never}"
+  ],
+  [
+   "Pace: at most {share} of each {h}-hour window of your plan; sleeps at your plan's limit until it resets.",
+   "Ritmo: como máximo el {share} de cada periodo de {h} horas de su plan; al llegar al límite de su plan, duerme hasta que se renueve."
+  ],
+  [
+   "Pace: at most {share} of each {h}-hour window of your plan, quiet {q}; sleeps at your plan's limit until it resets.",
+   "Ritmo: como máximo el {share} de cada periodo de {h} horas de su plan, en silencio de {q}; al llegar al límite de su plan, duerme hasta que se renueve."
+  ],
+  [
+   "Limits: {c} cycles, {d} days, {a} attempts per objective, stops after {s} cycles without progress; {m} min per cycle.",
+   "Límites: {c} ciclos, {d} días, {a} intentos por objetivo, se detiene tras {s} ciclos sin avance; {m} min por ciclo."
+  ],
+  [
+   "What happens: each cycle is a fresh Claude Code session on branch {branch}; a cycle that breaks a passing check or a test, edits a frozen path or weakens tests is thrown away. At the end: ONE draft pull request with the report. Nothing is merged or deployed.",
+   "Qué ocurre: cada ciclo es una sesión nueva de Claude Code en la rama {branch}; se descarta el ciclo que rompa una comprobación o una prueba que ya pasaba, edite una ruta protegida o debilite las pruebas. Al final: UN solo pull request en borrador con el informe. Nada se fusiona ni se despliega."
+  ],
+  [
+   "Build {id} started on {on}: {agent} is working on {repo} (“{title}”). I'll message you when the pull request is ready. Stop it: /buildcancel {id2}",
+   "El build {id} empezó en {on}: {agent} está trabajando en {repo} (“{title}”). Le aviso cuando el pull request esté listo. Para detenerlo: /buildcancel {id2}"
+  ],
+  [
+   "Build {id} · {agent} on {repo}:",
+   "Build {id} · {agent} en {repo}:"
+  ],
+  [
+   "Steer: /buildnote {id} <text> · Log: /buildlog {id2}",
+   "Dirigir: /buildnote {id} <texto> · Registro: /buildlog {id2}"
+  ],
+  [
+   "Steer: /buildnote {id} <text> · Stop: /buildcancel {id2}",
+   "Dirigir: /buildnote {id} <texto> · Detener: /buildcancel {id2}"
+  ],
+  [
+   "{agent} needs your decision:",
+   "{agent} necesita su decisión:"
+  ],
+  [
+   "Answer with: /buildnote {id} your answer",
+   "Responda con: /buildnote {id} su respuesta"
+  ],
+  [
+   "Build {id} stopped. Nothing was pushed.",
+   "El build {id} se detuvo. No se subió nada."
+  ],
+  [
+   "Build {id} stopped, but the builder had already opened {url} before the stop reached it. It is NOT verified by this run; close it on GitHub if you do not want it.",
+   "El build {id} se detuvo, pero la máquina ya había abierto {url} antes de recibir la orden. Esta ejecución NO lo verificó; ciérrelo en GitHub si no lo quiere."
+  ],
+  [
+   "Build {id} expired: no builder picked it up within 24 hours. Ask me to prepare it again when one is online.",
+   "El build {id} venció: ninguna máquina lo tomó en 24 horas. Pídame que lo prepare de nuevo cuando haya una en línea."
+  ],
+  [
+   "Build {id} is approved, but no builder that allows {repo} is online ({who}). It starts as soon as one is awake; it expires after 24 hours.",
+   "El build {id} está aprobado, pero ninguna máquina que permite {repo} está en línea ({who}). Empieza en cuanto una despierte; vence a las 24 horas."
+  ],
+  [
+   "Branch {b} may have been pushed without a pull request. Details: /buildstatus {id}",
+   "Puede que la rama {b} se haya subido sin pull request. Detalles: /buildstatus {id}"
+  ],
+  [
+   "Nothing was pushed to GitHub. Details: /buildstatus {id}",
+   "No se subió nada a GitHub. Detalles: /buildstatus {id}"
+  ],
+  [
+   "A draft pull request exists: {url} Details: /buildstatus {id}",
+   "Existe un pull request en borrador: {url} Detalles: /buildstatus {id}"
+  ],
+  [
+   "{title} ({repo}, built on your {on})",
+   "{title} ({repo}, hecho en su {on})"
+  ],
+  [
+   "Tests: passed ({n} tests) ({cmd})",
+   "Pruebas: pasaron ({n} pruebas) ({cmd})"
+  ],
+  [
+   "Tests: passed ({x})",
+   "Pruebas: pasaron ({x})"
+  ],
+  [
+   "Tests: could not run ({cmd})",
+   "Pruebas: no se pudieron ejecutar ({cmd})"
+  ],
+  [
+   "Tests: TIMED OUT ({cmd})",
+   "Pruebas: SE AGOTÓ EL TIEMPO ({cmd})"
+  ],
+  [
+   "Tests: FAILED (see the PR before merging) ({cmd})",
+   "Pruebas: FALLARON (vea el PR antes de fusionar) ({cmd})"
+  ],
+  [
+   "Tests: FAILED — {why}",
+   "Pruebas: FALLARON — {why}"
+  ],
+  [
+   "Tests: STALE — the pull request moved past the tested commit {c}; these results are for older code",
+   "Pruebas: DESACTUALIZADAS — el pull request avanzó después del commit probado {c}; estos resultados son de código anterior"
+  ],
+  [
+   "Changed: {n} file(s), {rest} of usage",
+   "Cambios: {n} archivo(s), {rest} de uso"
+  ],
+  [
+   "Changed: {n} file(s), {a} lines, {rest}",
+   "Cambios: {n} archivo(s), {a} líneas, {rest}"
+  ],
+  [
+   "Changed: {n} file(s), {a} lines, {rest} of usage",
+   "Cambios: {n} archivo(s), {a} líneas, {rest} de uso"
+  ],
+  [
+   "Changed: {n} file(s)",
+   "Cambios: {n} archivo(s)"
+  ],
+  [
+   "Acceptance: {a} checks passed",
+   "Aceptación: {a} comprobaciones pasaron"
+  ],
+  [
+   "Acceptance: {a} checks passed — {rest}",
+   "Aceptación: {a} comprobaciones pasaron — {rest}"
+  ],
+  [
+   "Review ({who}): approve",
+   "Revisión ({who}): aprobado"
+  ],
+  [
+   "Review ({who}): approve — {why}",
+   "Revisión ({who}): aprobado — {why}"
+  ],
+  [
+   "Review ({who}): request changes",
+   "Revisión ({who}): pide cambios"
+  ],
+  [
+   "Review ({who}): request changes — {why}",
+   "Revisión ({who}): pide cambios — {why}"
+  ],
+  [
+   "Screenshots: {n} in the PR",
+   "Capturas de pantalla: {n} en el PR"
+  ],
+  [
+   "{n} fix round(s) were sent back to {agent}",
+   "{n} ronda(s) de corrección volvieron a {agent}"
+  ],
+  [
+   "Verification: verified — the tests passed at this commit",
+   "Verificación: verificado — las pruebas pasaron en este commit"
+  ],
+  [
+   "Verification: verified — the tests passed at this commit, every acceptance check passed",
+   "Verificación: verificado — las pruebas pasaron en este commit y pasaron todas las comprobaciones de aceptación"
+  ],
+  [
+   "Verification: verified — the tests passed at this commit and the review approved",
+   "Verificación: verificado — las pruebas pasaron en este commit y la revisión lo aprobó"
+  ],
+  [
+   "Verification: verified — the tests passed at this commit, every acceptance check passed and the review approved",
+   "Verificación: verificado — las pruebas pasaron en este commit, pasaron todas las comprobaciones de aceptación y la revisión lo aprobó"
+  ],
+  [
+   "Verification: NOT VERIFIED — {why}",
+   "Verificación: NO VERIFICADO — {why}"
+  ],
+  [
+   "Build {id} merged ({title}, {repo}).",
+   "El build {id} se fusionó ({title}, {repo})."
+  ],
+  [
+   "Build {id} merged ({title}, {repo}). Packet {m}: the step waiting on this merge can start at its next work session.",
+   "El build {id} se fusionó ({title}, {repo}). Paquete {m}: el paso que esperaba esta fusión puede empezar en su próxima sesión."
+  ],
+  [
+   "Build {id}'s pull request was closed without merging ({title}).",
+   "El pull request del build {id} se cerró sin fusionar ({title})."
+  ],
+  [
+   "Build {id}'s pull request was closed without merging ({title}). Packet {m} steps waiting on it stay blocked; revise the packet or ask me to retry.",
+   "El pull request del build {id} se cerró sin fusionar ({title}). Los pasos del paquete {m} que lo esperaban siguen bloqueados; revise el paquete o pídame que lo intente de nuevo."
+  ],
+  [
+   "Build {id} approved and queued. {who} picks it up within a minute; I'll message you when it starts and when the pull request is ready. Stop it: /buildcancel {id2}",
+   "Build {id} aprobado y en cola. {who} lo toma en un minuto; le aviso cuando empiece y cuando el pull request esté listo. Para detenerlo: /buildcancel {id2}"
+  ],
+  [
+   "Build {id} approved and queued. No builder that allows this repo is online right now; it starts when one wakes (within 24 hours). Stop it: /buildcancel {id2}",
+   "Build {id} aprobado y en cola. Ahora no hay en línea ninguna máquina que permita este repositorio; empieza cuando una despierte (dentro de 24 horas). Para detenerlo: /buildcancel {id2}"
+  ],
+  [
+   "Stopping build {id}: the builder stops it within about 30 seconds; nothing is pushed.",
+   "Deteniendo el build {id}: la máquina lo detiene en unos 30 segundos; no se sube nada."
+  ],
+  [
+   "BUILD REVIEW sent for packet {p} (build {id}). Approve it with the line in that message.",
+   "Se envió la REVISIÓN DE BUILD del paquete {p} (build {id}). Apruébelo con la línea de ese mensaje."
+  ],
+  [
+   "Answer sent to build {id}; the agent continues with it within about 15 seconds.",
+   "Respuesta enviada al build {id}; el agente sigue con ella en unos 15 segundos."
+  ],
+  [
+   "Note queued for build {id}; the agent gets it within about 15 seconds, as \"OWNER: …\".",
+   "Nota en cola para el build {id}; el agente la recibe en unos 15 segundos, como \"OWNER: …\"."
+  ],
+  [
+   "Build {id} is not a master run.",
+   "El build {id} no es una ejecución maestra."
+  ],
+  [
+   "No BUILD.md saved for \"{n}\". Save the coding packet in the Composer first (dashboard › Compose), or paste the BUILD.md here.",
+   "No hay un BUILD.md guardado para \"{n}\". Primero guarde el paquete de código en el Compositor (panel › Componer), o pegue aquí el BUILD.md."
+  ],
+  [
+   "{who}: online · repos: {r} · agents: {a}",
+   "{who}: en línea · repositorios: {r} · agentes: {a}"
+  ],
+  [
+   "{who}: online · repos: {r} · agents: {a} · working on {b}",
+   "{who}: en línea · repositorios: {r} · agentes: {a} · trabajando en {b}"
+  ],
+  [
+   "{who}: offline, last seen {t} · repos: {r} · agents: {a}",
+   "{who}: sin conexión, vista por última vez {t} · repositorios: {r} · agentes: {a}"
+  ],
+  [
+   "MASTER RUN {id} needs you ({title}):",
+   "LA EJECUCIÓN MAESTRA {id} le necesita ({title}):"
+  ],
+  [
+   "Answer: /masteranswer {id} {o} <your answer>",
+   "Responder: /masteranswer {id} {o} <su respuesta>"
+  ],
+  [
+   "Answer: /masteranswer {id} <objective> <answer> · Status: /masterstatus {id2}",
+   "Responder: /masteranswer {id} <objetivo> <respuesta> · Estado: /masterstatus {id2}"
+  ],
+  [
+   "Reminder: master run {id} ({title}) has {n} parked objective(s): {list}.",
+   "Recordatorio: la ejecución maestra {id} ({title}) tiene {n} objetivo(s) en espera: {list}."
+  ],
+  [
+   "Master run {id} · {title} — the day:",
+   "Ejecución maestra {id} · {title} — el día:"
+  ],
+  [
+   "Master run {id} ({title}): {st}. No state from the box yet.",
+   "Ejecución maestra {id} ({title}): {st}. Todavía no hay noticias del servidor de trabajo."
+  ],
+  [
+   "Plan window: {a} of {b} min of agent time",
+   "Periodo del plan: {a} de {b} min de trabajo del agente"
+  ],
+  [
+   "Plan window: {a} of {b} min of agent time · sleeping until {t}: {why}",
+   "Periodo del plan: {a} de {b} min de trabajo del agente · durmiendo hasta {t}: {why}"
+  ],
+  [
+   "{phase} · cycle {c} ({k} kept, {d} discarded) · goal checks {g} · clean rigor passes {r}",
+   "{phase} · ciclo {c} ({k} conservados, {d} descartados) · comprobaciones {g} · revisiones rigurosas limpias {r}"
+  ],
+  [
+   "… and {n} more (ledger.json on the branch)",
+   "… y {n} más (ledger.json en la rama)"
+  ],
+  [
+   "Pausing master run {id}; the box reads it within a minute.",
+   "Pausando la ejecución maestra {id}; el servidor de trabajo lo lee en un minuto."
+  ],
+  [
+   "Resuming master run {id}; the box reads it within a minute.",
+   "Reanudando la ejecución maestra {id}; el servidor de trabajo lo lee en un minuto."
+  ],
+  [
+   "Continuing master run {id}; the box reads it within a minute.",
+   "Continuando la ejecución maestra {id}; el servidor de trabajo lo lee en un minuto."
+  ],
+  [
+   "Master run {id}: {n} more cycles.",
+   "Ejecución maestra {id}: {n} ciclos más."
+  ],
+  [
+   "Master run {id}: {n} more days.",
+   "Ejecución maestra {id}: {n} días más."
+  ],
+  [
+   "Answer for {o} sent to master run {id}; it picks the objective up again.",
+   "Respuesta para {o} enviada a la ejecución maestra {id}; retoma el objetivo."
+  ],
+  [
+   "Goal checks {d} approved for master run {id}. If they changed since you read them, it asks again.",
+   "Comprobaciones {d} aprobadas para la ejecución maestra {id}. Si cambiaron desde que las leyó, vuelve a preguntar."
+  ],
+  [
+   "Master run {id}: the planner drafts the checks again with your note.",
+   "Ejecución maestra {id}: el planificador redacta de nuevo las comprobaciones con su nota."
+  ],
+  [
+   "Runs on: {x} (online)",
+   "Se ejecuta en: {x} (en línea)"
+  ],
+  [
+   "Runs on: {x} (offline, last seen {t})",
+   "Se ejecuta en: {x} (sin conexión, vista por última vez {t})"
+  ],
+  [
+   "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model.",
+   "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio y una revisión de todos los cambios por otro modelo."
+  ],
+  [
+   "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model, {rest*, }.",
+   "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio, una revisión de todos los cambios por otro modelo, {rest}."
+  ],
+  [
+   "coverage ≥ {n}",
+   "cobertura ≥ {n}"
+  ],
+  [
+   "mutation score ≥ {n}",
+   "puntuación de mutación ≥ {n}"
+  ],
+  [
+   "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified.",
+   "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio y una revisión de todos los cambios por otro modelo. El plan pide el laboratorio, que no está disponible en esta versión preliminar: esta ejecución entrega un borrador NO verificado."
+  ],
+  [
+   "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model, {rest*, }. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified.",
+   "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio, una revisión de todos los cambios por otro modelo, {rest}. El plan pide el laboratorio, que no está disponible en esta versión preliminar: esta ejecución entrega un borrador NO verificado."
+  ]
+ ]
+}

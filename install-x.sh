@@ -16,8 +16,14 @@
 #      EDITION=x, regenerates the add-on list and the connector policy, checks them, and restarts the services.
 # It never asks for or prints a secret. The builder worker for your Mac or PC is set up separately (README).
 set -euo pipefail
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-fail() { printf '\033[1;31mSTOP:\033[0m %s\n' "$*" >&2; exit 1; }
+# 0.3.2: every message is written twice, English then Spanish, and the one for this server's language is shown. The language is the
+# one PROCURATOR already has (nobody is asked twice): /run/procurator-web/language, else PROCURATOR_LANGUAGE in instance.env.
+INSTANCE="${PROCURATOR_INSTANCE_ENV:-/etc/procurator/instance.env}"
+XLANG="$(head -c 8 "${PROCURATOR_LANG_FILE:-/run/procurator-web/language}" 2>/dev/null | tr -dc 'a-z' || true)"
+[[ -n "$XLANG" ]] || XLANG="$(grep '^PROCURATOR_LANGUAGE=' "$INSTANCE" 2>/dev/null | cut -d= -f2- || true)"
+pick() { if [[ "$XLANG" == es && -n "${2:-}" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say()  { printf '\033[1;34m==>\033[0m %s\n' "$(pick "$@")"; }
+fail() { printf '\033[1;31m%s\033[0m %s\n' "$(pick STOP: ALTO:)" "$(pick "$@")" >&2; exit 1; }
 
 MODE=install
 case "${1:-}" in
@@ -25,17 +31,20 @@ case "${1:-}" in
   --undo) MODE=undo ;;
   --remove) MODE=remove ;;
   -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
-  *) fail "Unknown option $1 (use --undo or --remove, or nothing to install)." ;;
+  *) fail "Unknown option $1 (use --undo or --remove, or nothing to install)." \
+  "Opción desconocida: $1 (use --undo o --remove, o nada para instalar)." ;;
 esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUPS="${PROCURATOR_ADDON_BACKUPS:-/var/lib/procurator/addon-backups}"
-INSTANCE="${PROCURATOR_INSTANCE_ENV:-/etc/procurator/instance.env}"
-[[ $EUID -eq 0 || -n "${PROCURATOR_INSTALL_X_TEST:-}" ]] || fail "Run as root (sudo)."
-[[ -f "$INSTANCE" ]] || fail "PROCURATOR is not installed on this box. Install it first (bin/install.sh in the procurator-core repository), then run this again."
+[[ $EUID -eq 0 || -n "${PROCURATOR_INSTALL_X_TEST:-}" ]] || fail "Run as root (sudo)." \
+  "Ejecútelo como root (sudo)."
+[[ -f "$INSTANCE" ]] || fail "PROCURATOR is not installed on this box. Install it first (bin/install.sh in the procurator-core repository), then run this again." \
+  "PROCURATOR no está instalado en este servidor. Instálelo primero (bin/install.sh, del repositorio procurator-core) y ejecute esto de nuevo."
 get() { grep "^$1=" "$INSTANCE" | cut -d= -f2- || true; }
 DEST="$(get INSTALL_DIR)"; DOMAIN="$(get DOMAIN)"; TZ_NAME="$(get TIMEZONE)"
-[[ -n "$DEST" && -f "$DEST/integrations/web-plugin/package.json" ]] || fail "Cannot find the PROCURATOR install directory (INSTALL_DIR in $INSTANCE)."
+[[ -n "$DEST" && -f "$DEST/integrations/web-plugin/package.json" ]] || fail "Cannot find the PROCURATOR install directory (INSTALL_DIR in $INSTANCE)." \
+  "No se encuentra la carpeta de instalación de PROCURATOR (INSTALL_DIR en $INSTANCE)."
 
 restart() {
   if [[ -n "${PROCURATOR_INSTALL_X_TEST:-}" ]]; then echo "  (test: the PROCURATOR installer would run here)"; return 0; fi
@@ -100,8 +109,10 @@ x_conversations() {
 
 if [[ "$MODE" == undo ]]; then
   last="$(ls -1d "$BACKUPS"/x-* 2>/dev/null | grep -v '\.undone$' | sort | tail -1 || true)"
-  [[ -n "$last" && -f "$last/added.txt" ]] || fail "No PROCURATOR-X install to undo on this box ($BACKUPS)."
-  say "Putting back what the install of $(basename "$last") changed"
+  [[ -n "$last" && -f "$last/added.txt" ]] || fail "No PROCURATOR-X install to undo on this box ($BACKUPS)." \
+  "No hay ninguna instalación de PROCURATOR-X que deshacer en este servidor ($BACKUPS)."
+  say "Putting back what the install of $(basename "$last") changed" \
+  "Deshaciendo lo que cambió la instalación $(basename "$last")"
   python3 - "$last" "$DEST" <<'PY'
 import os, shutil, sys
 saved, dest = sys.argv[1:3]
@@ -123,13 +134,16 @@ PY
   forget_x_tools
   [[ -f "$DEST/integrations/web/addons/x.json" ]] || x_conversations off
   restart
-  say "Undone. PROCURATOR runs as it did before that install."
+  say "Undone. PROCURATOR runs as it did before that install." \
+  "Deshecho. PROCURATOR funciona como antes de esa instalación."
   exit 0
 fi
 
 if [[ "$MODE" == remove ]]; then
-  [[ -f "$DEST/integrations/web/addons/x.json" ]] || fail "PROCURATOR-X is not installed on this box."
-  say "Taking PROCURATOR-X off this box"
+  [[ -f "$DEST/integrations/web/addons/x.json" ]] || fail "PROCURATOR-X is not installed on this box." \
+  "PROCURATOR-X no está instalado en este servidor."
+  say "Taking PROCURATOR-X off this box" \
+  "Quitando PROCURATOR-X de este servidor"
   python3 - "$DEST" <<'PY'
 import json, os, sys
 dest = sys.argv[1]
@@ -144,20 +158,25 @@ PY
   forget_x_tools
   x_conversations off
   restart
-  say "PROCURATOR-X is off this box. Builds you ran stay in their pull requests; builders on your machines can be uninstalled there."
+  say "PROCURATOR-X is off this box. Builds you ran stay in their pull requests; builders on your machines can be uninstalled there." \
+  "PROCURATOR-X ya no está en este servidor. Los builds que ejecutó siguen en sus pull requests; las máquinas de builds se desinstalan en cada computadora."
   exit 0
 fi
 
-[[ -f "$HERE/integrations/web/addons/x.json" ]] || fail "Run this from a checkout of the procurator-x repository."
-[[ -f "$DEST/integrations/web/addons.py" ]] || fail "This PROCURATOR has no add-on support. Upgrade it first."
+[[ -f "$HERE/integrations/web/addons/x.json" ]] || fail "Run this from a checkout of the procurator-x repository." \
+  "Ejecute esto desde una copia del repositorio procurator-x."
+[[ -f "$DEST/integrations/web/addons.py" ]] || fail "This PROCURATOR has no add-on support. Upgrade it first." \
+  "Este PROCURATOR no admite complementos. Actualícelo primero."
 rc=0; answer="$(python3 "$DEST/integrations/web/addons.py" accepts "$HERE/integrations/web/addons/x.json" 2>&1)" || rc=$?
-[[ $rc -ne 2 ]] || fail "This PROCURATOR is too old to check add-ons (its addons.py has no 'accepts'). Upgrade it first."
+[[ $rc -ne 2 ]] || fail "This PROCURATOR is too old to check add-ons (its addons.py has no 'accepts'). Upgrade it first." \
+  "Este PROCURATOR es demasiado antiguo para comprobar complementos (su addons.py no tiene 'accepts'). Actualícelo primero."
 [[ $rc -eq 0 ]] || fail "$answer"
 echo "  $answer"
 
 STAMP="$(date -u +%Y%m%d-%H%M%S-%N)"   # two installs in one second keep two backups
 SAVE="$BACKUPS/x-$STAMP"
-say "Saving what this install replaces in $SAVE"
+say "Saving what this install replaces in $SAVE" \
+  "Guardando lo que esta instalación reemplaza en $SAVE"
 mkdir -p "$SAVE/files"; chmod 700 "$BACKUPS" "$SAVE" 2>/dev/null || true
 python3 - "$HERE" "$DEST" "$SAVE" <<'PY'
 import json, os, shutil, sys
@@ -177,7 +196,8 @@ open(os.path.join(save, 'added.txt'), 'w').write(''.join(f + '\n' for f in added
 print('  %d saved, %d new' % (kept, len(added)))
 PY
 
-say "Copying PROCURATOR-X into $DEST"
+say "Copying PROCURATOR-X into $DEST" \
+  "Copiando PROCURATOR-X en $DEST"
 python3 - "$HERE" "$DEST" <<'PY'
 import json, os, shutil, sys
 here, dest = sys.argv[1:3]
@@ -188,7 +208,9 @@ for f in m['files']:
 print('  %d files' % len(m['files']))
 PY
 
-say "Restarting PROCURATOR with the add-on (its installer, in place)"
+say "Restarting PROCURATOR with the add-on (its installer, in place)" \
+  "Reiniciando PROCURATOR con el complemento (con su propio instalador)"
 x_conversations on
 restart
-say "PROCURATOR-X is installed. Next: set up a builder on your Mac or PC (README, 'Builders'). To go back: sudo bash install-x.sh --undo"
+say "PROCURATOR-X is installed. Next: set up a builder on your Mac or PC (README, 'Builders'). To go back: sudo bash install-x.sh --undo" \
+  "PROCURATOR-X está instalado. Siguiente: configure una máquina de builds en su Mac o PC (README, 'Builders'). Para volver atrás: sudo bash install-x.sh --undo"
