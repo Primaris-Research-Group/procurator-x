@@ -6,6 +6,7 @@ PROCURATOR_INSTALL_X_TEST makes the script skip the root check and the restart.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -48,6 +49,30 @@ class InstallX(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             gen()                                                          # the restart again, with X gone
             self.assertEqual(contract.read_bytes(), original, finish + ' left X tool names in the tool contracts')
+
+    def test_it_speaks_the_language_the_box_has(self):
+        """0.3.2: nobody is asked twice: the language file the web broker keeps, else what was chosen while installing."""
+        lang = self.td / 'language'
+        run = lambda *a: subprocess.run(['bash', str(X / 'install-x.sh')] + list(a), capture_output=True, text=True, env=dict(
+            os.environ, PROCURATOR_INSTALL_X_TEST='1', PROCURATOR_INSTANCE_ENV=str(self.inst), PROCURATOR_ADDON_BACKUPS=str(self.td / 'backups'), PROCURATOR_LANG_FILE=str(lang)))
+        self.assertIn('STOP:\033[0m PROCURATOR-X is not installed on this box.', run('--remove').stderr)
+        self.inst.write_text(self.inst.read_text() + 'PROCURATOR_LANGUAGE=es\n')
+        self.assertIn('ALTO:\033[0m PROCURATOR-X no está instalado en este servidor.', run('--remove').stderr)
+        r = run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('PROCURATOR-X está instalado.', r.stdout)
+        self.assertNotIn('PROCURATOR-X is installed', r.stdout)
+        lang.write_text('en\n')                                             # what the owner has chosen since wins
+        self.assertIn('PROCURATOR-X is off this box.', run('--remove').stdout)
+
+    def test_every_message_is_written_twice(self):
+        text = (X / 'install-x.sh').read_text().replace('\\\n', ' ')
+        said = re.findall(r'(?<![\w-])(?:say|fail) "((?:\$\([^)]*\)|[^"\\]|\\.)*)"(\s+"((?:\$\([^)]*\)|[^"\\]|\\.)*)")?', text)
+        said = [x for x in said if x[0] != '$answer']                        # Core's own answer, as Core wrote it
+        self.assertGreater(len(said), 16)
+        for en, second, es in said:
+            self.assertTrue(second, 'no Spanish: ' + en[:80])
+            self.assertEqual(sorted(re.findall(r'\$\{?[A-Za-z_1]+', en)), sorted(re.findall(r'\$\{?[A-Za-z_1]+', es)), en[:80])
 
     def test_install_undo_remove(self):
         self.assertFalse((self.dest / 'integrations/web/addons/x.json').exists(), 'core alone carries no X file')
