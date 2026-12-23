@@ -11,15 +11,15 @@ env:
   # The Core commit X is tested against: reviewed, compatible and pinned (S00). Changing it is a reviewed one-line change.
   # Core is public, so it is checked out with no secret. If the commit cannot be fetched, the checkout fails, and with it
   # the required check: missing Core never reads as a pass.
-  # b5e203b5 is Core release/0.59.0 (its release branch on Dec 22, before the Spanish vault work joins it; the final commit replaces it here and in
-  # install-gate.yml). It carries the Core side of two agents with shared context (MA-00 to MA-08 part 1: conversations with context
+  # 781a6768 is Core release/0.59.0 (Dec 22: the Spanish vault and the fix for adding a computer are in it; the commit to be tagged v0.59.0; the same
+  # pin is in install-gate.yml). It carries the Core side of two agents with shared context (MA-00 to MA-08 part 1: conversations with context
   # providers, shared recall, the turn gate, the dashboard's conversations, the progress email, the controls switch and the manual), every
   # switch off; X 0.4.0 is what turns conversations and shared_recall on. X 0.3.4 has the same pin. Before 0.3.4 the pin was a24390ce,
   # the commit tagged v0.58.8: it reads an add-on's own Spanish words (i18n/es.x.json, i18n/pages_es.x.json), which X 0.3.2 brings. Before 0.3.2 the pin was b0bad719, the commit tagged v0.58.6: 0.58.5 with hotfixes 1-5 and mail release Part A (what the owner's server runs),
   # the two Core commits X needs (master_orchestrate is owner-only; Core's tests know X's range and plugin files, from
   # compat/x-0.2.0-on-0.58.5, 0cb3c8c6), and `procurator machine add NAME KEY --builder` (X 0.3.1 registers builders
   # with it). Before 0.3.1 the pin was 0cb3c8c6 (Core release/0.58.5 plus those two commits).
-  CORE_SHA: b5e203b5848a32b3ec8768a13d7469431be02604
+  CORE_SHA: 781a6768d207b6303962e3da2ebc9537a3f557d5
   # The browser lane's pinned driver. Playwright installs the Chromium build made for exactly this version.
   PLAYWRIGHT_VERSION: '1.63.0'
   # The CommonJS lane (S00-B): the Node driver Core's gateway image ships, its Chromium, and the pdf.js the runner reads
