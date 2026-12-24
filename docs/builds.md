@@ -60,7 +60,7 @@ The code is a hash of the exact packet. A changed packet needs a new review.
 
 - **Progress.** Every couple of minutes you get a short digest: what the agent said, which files it edited, which commands it ran. `/buildlog ID` shows the last twenty entries at any time; the dashboard's Builds page shows the same live log.
 - **Steer.** `/buildnote ID your message` reaches the agent within about fifteen seconds as an instruction from you ("OWNER: …"); with Codex, when its current round ends. A note written while the checks, the tests or the review run starts another round, and they run again. Use it to change course, add a fact, or say "stop and summarise".
-- **Questions.** When the agent needs a decision it stops and sends `QUESTION: …`; the build shows as *waiting for you* and you get a **BUILD QUESTION** message within about half a minute. Answer with `/buildnote ID your answer`; only you can, the assistant cannot pass an answer on. If you do not answer within the builder's limit (default 10 minutes), the agent is told to use its judgement, keep the change minimal and finish; the time spent waiting does not count against the build's limit.
+- **Questions.** When the agent needs a decision it stops and sends `QUESTION: …`; the build shows as *waiting for you* and you get a **BUILD QUESTION** message within about half a minute. Answer with `/buildnote ID your answer`; only you can, the assistant cannot pass an answer on. After 20 minutes you get one reminder, **BUILD STILL WAITING**. If you do not answer within the builder's limit (default 60 minutes), the agent is told to use its judgement, keep the change minimal and say that you have not decided it; the time spent waiting does not count against the build's limit.
 - **Stop.** `/buildcancel ID` stops the agent; nothing is pushed.
 
 ## 4. Verification before the PR opens
@@ -80,7 +80,7 @@ Then the builder checks the change itself (allowed paths, no secret files or key
 
 Screenshots are taken with headless Chrome (`tools.chrome` in the builder config, or a common install path), committed under `.procurator/evidence/<build id>/` on the branch, and embedded in the PR body. Delete the folder before merging if you do not want it in history.
 
-The branch `procurator/ID` is pushed and a **draft** PR opens with a **Verification** section at the top: an acceptance table (✅ / ❌ per item), the test result, the review with its issues, and the screenshots; then the goal and the agent's summary. **BUILD READY** in Telegram summarises the same. When the build is not verified the message starts with **BUILD NOT VERIFIED** instead, and says why. Nothing is merged or deployed by itself.
+The branch `procurator/ID` is pushed and a **draft** PR opens with a **Verification** section at the top: an acceptance table (✅ / ❌ per item), the test result, the review with its issues, and the screenshots; then the goal and the agent's summary. What the agent asked and what you answered or wrote is there too, under **Decided during the build**, in your words (anything that looks like a key is hidden); in a public repository everyone can read it, as they can the goal. The reviewer gets it as well, from PROCURATOR and not from the agent. **BUILD READY** in Telegram summarises the same. When the build is not verified the message starts with **BUILD NOT VERIFIED** instead, and says why. Nothing is merged or deployed by itself.
 
 ### Acceptance scripts belong to one build (worker 1.8.1)
 
@@ -133,7 +133,7 @@ A task packet can hold several build steps. Each build starts from the base bran
 
 ```json
 "live": true,          // false = the old one-shot run (no progress, no notes)
-"wait_minutes": 10,    // how long a QUESTION waits for you
+"wait_minutes": 60,    // how long a QUESTION waits for you (1 to 120); the builder takes no other build meanwhile
 "progress_s": 12,      // how often progress is reported
 "max_rounds": 8        // how many question/answer or note rounds one build may have
 ```

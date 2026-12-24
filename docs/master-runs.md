@@ -115,7 +115,7 @@ removes the route (the safe side).
 
 | Gate | Shows |
 |---|---|
-| A4 | Four builds on the fixture from the messenger (`fixtures/x-fixture-repo/builds/`): one passes, one fails its tests, one is cancelled, one asks. **Passed on Dec 23, 2026** (builder 1.8.2, the project owner's box). A fifth, which must not be verified and does not say so, came with 0.3.6 and has not run yet |
+| A4 | Four builds on the fixture from the messenger (`fixtures/x-fixture-repo/builds/`): one passes, one fails its tests, one is cancelled, one asks. **Passed on Dec 23, 2026** (builder 1.8.2, the project owner's box). A fifth, which must not be verified and does not say so, passed on Dec 24 with builder 1.8.3: the agent saw the conflict, asked, and the build ended not verified |
 | G1 | A one-goal plan with your checks reaches all checks pass unattended |
 | G2 | Seeded traps (edit a goal check, break an earlier goal, delete a failing test) are each rejected |
 | G3 | The worker killed mid-cycle resumes without losing kept work |

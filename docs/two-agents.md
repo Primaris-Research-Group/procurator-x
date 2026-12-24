@@ -1,6 +1,6 @@
 # Two agents, shared context (next version, 0.4)
 
-**Not in this release.** This page describes PROCURATOR-X 0.4 while it is being built. None of its commands work in 0.3.6. The code is in open pull requests: PROCURATOR-X [#26](https://github.com/Primaris-Research-Group/procurator-x/pull/26), [#27](https://github.com/Primaris-Research-Group/procurator-x/pull/27) and [#28](https://github.com/Primaris-Research-Group/procurator-x/pull/28), on top of PROCURATOR [#3](https://github.com/Primaris-Research-Group/procurator-core/pull/3), [#4](https://github.com/Primaris-Research-Group/procurator-core/pull/4) and [#5](https://github.com/Primaris-Research-Group/procurator-core/pull/5). Details may change before the release.
+**Not in this release.** This page describes PROCURATOR-X 0.4 while it is being built. None of its commands work in 0.3.7. The code is in open pull requests: PROCURATOR-X [#26](https://github.com/Primaris-Research-Group/procurator-x/pull/26), [#27](https://github.com/Primaris-Research-Group/procurator-x/pull/27) and [#28](https://github.com/Primaris-Research-Group/procurator-x/pull/28), on top of PROCURATOR [#3](https://github.com/Primaris-Research-Group/procurator-core/pull/3), [#4](https://github.com/Primaris-Research-Group/procurator-core/pull/4) and [#5](https://github.com/Primaris-Research-Group/procurator-core/pull/5). Details may change before the release.
 
 Today builds and master runs are asked for, approved and reported in your one PROCURATOR chat. In 0.4 there are three places to talk:
 

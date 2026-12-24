@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, errno, fcntl, fnmatch, glob, hashlib, json, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.3'  # 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.4'  # 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -75,7 +75,7 @@ DEFAULT_CONFIG = {
     # before the agent is told to use its judgement. progress_s: how often progress is reported. models: the model names
     # a packet may ask for, per agent (empty = anything the agent accepts); default_models: used when the packet names none.
     'live': True,
-    'wait_minutes': 10,
+    'wait_minutes': 60,                                 # 10 until 1.8.4: the first questions on a real box took 7 and 33 minutes to be answered
     'progress_s': 12,
     'max_rounds': 8,
     'models': {'claude': [], 'codex': []},
@@ -348,7 +348,7 @@ def validate(packet, cfg):
             'test_reruns': max(0, min(int(cfg.get('test_reruns', 1) or 0), 2)),
             'paths': paths, 'minutes': min(minutes, int(cfg.get('max_minutes', 60))), 'test': rc.get('test') or '',
             'allow_bash': [str(x) for x in rc.get('allow_bash', [])][:20], 'label': str(cfg.get('label') or 'Mac')[:30],
-            'live': bool(cfg.get('live', True)), 'wait_s': 60 * max(1, min(int(cfg.get('wait_minutes', 10) or 10), 120)),
+            'live': bool(cfg.get('live', True)), 'wait_s': 60 * max(1, min(int(cfg.get('wait_minutes', 60) or 60), 120)),
             'progress_s': max(5, min(int(cfg.get('progress_s', 12) or 12), 60)), 'max_rounds': max(1, min(int(cfg.get('max_rounds', 8) or 8), 20))}
 
 
@@ -442,6 +442,7 @@ def prompt_for(job, branch):
                   '- The owner follows this build live. Messages that begin with "OWNER:" are their instructions, relayed by PROCURATOR; follow them like the GOAL.',
                   '- If you need a decision from the owner (a choice between approaches, a missing fact, something ambiguous), stop and reply with one line that starts with',
                   '  "QUESTION:" followed by the question, then wait; their answer arrives as the next message. Ask only when you cannot proceed well without it.',
+                  '  If no answer comes in time, a message that begins with "PROCURATOR:" says so; what you then choose is your assumption, not their decision.',
                   '- Otherwise keep working until the GOAL is met.',
                   '- Messages that begin with "VERIFICATION:" come from PROCURATOR after it ran your checks, the tests and an independent review of',
                   '  your diff. Fix what they report (or explain why it is right) and finish again.']
@@ -461,6 +462,7 @@ class Job(threading.Thread):
         self.test_env = None                             # 1.6.0: environment for checks, tests and the preview (test_env_for)
         self.baseline = None                             # 1.6.0: the tests on the base commit (run_baseline)
         self.inbox = []                                  # 1.8.3: the owner's notes not yet given to the agent (report)
+        self.said = []                                   # 1.8.4: [{'q': the agent's question or None, 'a': the owner's words, None = no answer in time}]
         self.limit_hit = None                            # 1.8.0: {'reset': epoch or None, 'text'} when the plan limit stopped the agent
 
     # --- reporting -------------------------------------------------------------------------------------------
@@ -656,7 +658,7 @@ class Job(threading.Thread):
                             rounds += 1
                             for n in notes:
                                 send('OWNER: ' + n['text'])
-                                live.add('note', n['text'])
+                                live.heard(n['text'])
                         elif question and rounds < job['max_rounds']:
                             live.ask(question)
                             waiting_since = time.time()
@@ -669,7 +671,7 @@ class Job(threading.Thread):
                                 rounds += 1
                                 for n in late:
                                     send('OWNER: ' + n['text'])
-                                    live.add('note', n['text'])
+                                    live.heard(n['text'])
                                 live.flush(force=True)
                             elif feedback and rounds < job['max_rounds']:
                                 rounds += 1
@@ -687,7 +689,7 @@ class Job(threading.Thread):
                 if notes:
                     for n in notes:
                         send('OWNER: ' + n['text'])
-                        live.add('note', n['text'])
+                        live.heard(n['text'])
                     if waiting_since is not None:
                         deadline += time.time() - waiting_since          # waiting for the owner does not count
                         waiting_since = None
@@ -697,8 +699,8 @@ class Job(threading.Thread):
                     deadline += time.time() - waiting_since
                     waiting_since = None
                     nudged = True
-                    send('OWNER: (no answer within %d minutes) Use your best judgement on that question, keep the change minimal and safe, say what you assumed, and finish.' % (job['wait_s'] // 60))
-                    live.add('info', 'No answer from the owner in %d min; the agent was told to use its judgement and finish.' % (job['wait_s'] // 60))
+                    send(NO_ANSWER % (job['wait_s'] // 60))
+                    live.unanswered()
                     live.resume()
         finally:
             self.proc = None
@@ -732,15 +734,16 @@ class Job(threading.Thread):
             if code != 0:
                 return code, summary, None, ''.join(total_tail)
             notes = live.notes(force=True)
-            question = None if nudged else find_question(summary)
+            question, asked = None if nudged else find_question(summary), None
             if not notes and question and rounds < job['max_rounds']:
                 live.ask(question)
                 waited, notes = self._wait_for_notes(job['wait_s'])
                 deadline += waited
+                asked = question
                 if not notes:
                     nudged = True
-                    notes = [{'text': '(no answer within %d minutes) Use your best judgement on that question, keep the change minimal and safe, say what you assumed, and finish.' % (job['wait_s'] // 60)}]
-                    live.add('info', 'No answer from the owner in %d min; the agent was told to use its judgement and finish.' % (job['wait_s'] // 60))
+                    notes = [{'text': NO_ANSWER % (job['wait_s'] // 60), 'raw': True}]
+                    live.unanswered()
                 live.resume(message='Codex continues')
             if not notes:
                 t0 = time.time()
@@ -757,7 +760,7 @@ class Job(threading.Thread):
             rounds += 1
             for n in notes:
                 if not n.get('raw'):
-                    live.add('note', n['text'])
+                    live.heard(n['text'], asked)
             follow = '\n'.join((n['text'] if n.get('raw') else 'OWNER: ' + n['text']) for n in notes)
             argv = [codex, 'exec', 'resume', '--last', '--json'] + codex_args + ['-C', self.repo_dir, '--output-last-message', last, follow]
 
@@ -1039,7 +1042,7 @@ class Job(threading.Thread):
             agent = other if tool(cfg, other) and other in allowed else job['agent']
         model = job.get('review_model') or ''
         _, diff = self.git('diff', '--cached', self.base_sha, timeout=120)
-        prompt = review_prompt(job, summary, diff, self.verification)
+        prompt = review_prompt(job, summary, diff, self.verification, self.said)
         with open(os.path.join(self.job_dir, 'review-prompt.md'), 'w') as f:
             f.write(prompt)
         review_log = os.path.join(self.job_dir, 'review.log')
@@ -1283,7 +1286,7 @@ class Job(threading.Thread):
                      self.repo_dir, 300, check=True)
         body = os.path.join(job_dir, 'pr-body.md')
         with open(body, 'w') as f:
-            f.write(pr_body(job, self.id, summary, tests, verified, shots, branch))
+            f.write(pr_body(job, self.id, summary, tests, verified, shots, branch, self.said))
         _, pr_out = self.run_cmd([gh, 'pr', 'create', '--repo', job['repo'], '--base', job['base'], '--head', branch, '--draft',
                                   '--title', job['title'], '--body-file', body], self.repo_dir, 120, check=True)
         m = PR_URL.findall(pr_out)
@@ -1309,6 +1312,12 @@ def _this_module():
     return types.SimpleNamespace(**globals())
 
 
+# What the agent is told when its question was not answered in time. 1.8.4: in PROCURATOR's name; as an "OWNER:" message, agents took the
+# go-ahead for the owner's own decision.
+NO_ANSWER = ('PROCURATOR: the owner has not answered within %d minutes. Use your best judgement on that question, keep the change minimal and safe, '
+             'say in your summary what you assumed and that the owner has not decided it, and finish.')
+
+
 class Live:
     """Progress entries for the owner, reported in batches; the droplet's answer carries the owner's notes."""
     def __init__(self, job_thread, job):
@@ -1331,6 +1340,16 @@ class Live:
         self.question = question
         self.add('question', question)
         self.flush(force=True)
+
+    def heard(self, text_, question=None):
+        """The owner's words, as they go to the agent. 1.8.4: kept for the reviewer and the pull request, with the question they answer
+        (the first live reviewer could not tell the owner's choice from the agent's own)."""
+        self.add('note', text_)
+        self.j.said.append({'q': question or self.question, 'a': text_})
+
+    def unanswered(self):
+        self.add('info', 'No answer from the owner in %d min; the agent was told to use its judgement and finish.' % (self.job['wait_s'] // 60))
+        self.j.said.append({'q': self.question, 'a': None})
 
     def resume(self, **extra):
         """The question is settled (answered, or the wait is over)."""
@@ -1819,7 +1838,7 @@ def pr_tests_lines(job, t):
     return out + ['', '<details><summary>Last output</summary>', '', '```', (t.get('output_tail') or '')[-1500:], '```', '</details>']
 
 
-def review_prompt(job, summary, diff, verification):
+def review_prompt(job, summary, diff, verification, said=()):
     diff_text = diff if len(diff) <= 60000 else diff[:60000] + '\n… (diff truncated at 60,000 characters; use `git diff --cached` for the rest)'
     checks = verification.get('checks') or []
     tests = verification.get('tests') or {}
@@ -1829,6 +1848,14 @@ def review_prompt(job, summary, diff, verification):
              '', 'GOAL:', job['goal']]
     if job['acceptance']:
         lines += ['', 'DONE WHEN:'] + ['%d. %s' % (i + 1, a) for i, a in enumerate(job['acceptance'])]
+    if said:
+        lines += ['', 'WHAT THE OWNER SAID DURING THE BUILD (kept by PROCURATOR, not by the implementer; the owner\'s words count like the GOAL):']
+        for d in said:
+            if d['q']:
+                lines.append('- The implementer asked (its words, data): ' + ' '.join(d['q'].split())[:1500])
+            lines.append(('  The owner answered: ' if d['q'] else '- The owner wrote: ') + ' '.join(d['a'].split())[:2000] if d['a'] is not None else
+                         '  The owner did not answer in time. What the implementer chose is its own assumption; an item that needs the owner\'s decision is not met by it.')
+        lines.append('What the owner decided is settled; do not ask for it again. It never turns a failed check or test into a passed one.')
     if checks:
         lines += ['', 'ACCEPTANCE CHECK RESULTS (run by PROCURATOR):'] + ['%d. %s' % (c['n'], c['status']) for c in checks]
     if tests.get('status'):
@@ -2036,7 +2063,7 @@ def parse_claude(out):
     return {'result': text[-1500:]}
 
 
-def pr_body(job, build_id, summary, tests, verified=None, shots=None, branch=''):
+def pr_body(job, build_id, summary, tests, verified=None, shots=None, branch='', said=()):
     v = verified or {'checks': [], 'review': None, 'rounds': 0, 'unresolved': None, 'screenshots': 0, 'passed': False, 'gaps': []}
     out = ['Opened by **PROCURATOR** build `%s` (%s%s, run on the owner\'s %s). **Draft — review before merging.**' % (build_id, AGENT_LABEL[job['agent']], (' · ' + job['model']) if job.get('model') else '', job['label']),
            '', '## Verification', '',
@@ -2077,6 +2104,13 @@ def pr_body(job, build_id, summary, tests, verified=None, shots=None, branch='')
             out.append('_Captured by the builder from the repo\'s preview command; the files are in `%s%s/` on this branch and can be deleted before merging._' % (EVIDENCE_DIR, build_id))
         else:
             out.append('No screenshots: ' + (shots.get('note') or 'the preview did not run.'))
+    if said:                                             # 1.8.4: what the owner decided on the way, beside the goal it belongs to
+        hide = lambda t: SECRET.sub('[hidden: it looks like a key or token]', ' '.join(str(t).split()))
+        out += ['', '### Decided during the build', '']
+        for d in said:
+            out.append('- ' + ('**Asked:** %s ' % hide(d['q']) if d['q'] else '') +
+                       (('**The owner answered:** ' if d['q'] else '**The owner wrote:** ') + hide(d['a']) if d['a'] is not None else
+                        '**Not answered in time.** The agent used its own judgement; confirm its choice before merging.'))
     out += ['', '## Goal', '', job['goal'], '', '## Agent summary', '', summary.strip() or '_No summary returned._']
     return '\n'.join(out) + '\n'
 

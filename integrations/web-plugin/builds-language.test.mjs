@@ -41,5 +41,7 @@ test('the review, the start and the end of a build, in Spanish: our words change
   for (const want of ['BUILD LISTO — ' + out.id, 'Pull request en borrador: https://github.com/example-user/demo/pull/7', 'Added src/hello.txt.', 'nada se fusiona ni se despliega']) assert.ok(done.includes(want), want);
   const bad = i18n.tr(builds.doneText(builds.find(builds.read(), out.id), {...rep, verification: {checks: [], review: null, rounds: 0, unresolved: null, screenshots: 0, screenshot_note: '', passed: false, gaps: ['Tests FAILED.']}}), 'es');
   assert.equal(bad.split('\n')[0], 'BUILD SIN VERIFICAR — ' + out.id, '0.3.6');
+  assert.equal(i18n.tr('BUILD STILL WAITING — ' + out.id + ' (Add hello file)\nThe agent asked: Which one?\nYou decided: The first: always\nYou wrote: go on\nNot answered in time: Rename it?', 'es'),
+    'EL BUILD SIGUE ESPERANDO — ' + out.id + ' (Add hello file)\nEl agente preguntó: Which one?\nUsted decidió: The first: always\nUsted escribió: go on\nSin respuesta a tiempo: Rename it?', '0.3.7: the words of the owner and the agent stay as they are');
   assert.equal(i18n.tr(review, 'en'), review, 'in English nothing is touched');
 });

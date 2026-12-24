@@ -19,7 +19,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.6 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.7 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -30,8 +30,8 @@ PROCURATOR first says whether it takes this release, then the script saves what 
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.6/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.6/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.7/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.7/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```

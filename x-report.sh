@@ -17,7 +17,7 @@
 # public addresses <ip>, phone numbers <phone>, long tokens in links [hidden]. If a key-shaped string still got through, it
 # prints nothing and says so. Read the report before you send it.
 set -uo pipefail
-VERSION=0.3.6
+VERSION=0.3.7
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 read -r -d '' REDACT <<'PY'

@@ -41,6 +41,7 @@
   "BUILD NOT VERIFIED": "BUILD SIN VERIFICAR",
   "BUILD FAILED": "EL BUILD FALLÓ",
   "BUILD QUESTION": "PREGUNTA DEL BUILD",
+  "BUILD STILL WAITING": "EL BUILD SIGUE ESPERANDO",
   "MASTER RUN REVIEW": "REVISIÓN DE EJECUCIÓN MAESTRA",
   "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA"
  },
@@ -55,7 +56,11 @@
   "Last test output": "Última salida de las pruebas",
   "Answer": "Responder",
   "Waiting for you": "Esperando su respuesta",
-  "Answer with": "Responda con"
+  "Answer with": "Responda con",
+  "The agent asked": "El agente preguntó",
+  "You decided": "Usted decidió",
+  "You wrote": "Usted escribió",
+  "Not answered in time": "Sin respuesta a tiempo"
  },
  "items": {
   "adversarial tests": "pruebas adversariales"

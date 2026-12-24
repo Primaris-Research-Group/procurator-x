@@ -318,6 +318,27 @@ test('0.3.6: the assistant is told that only the owner can answer a build', asyn
   assert.match(builds.status(out.id).build.steer_by, /the owner only/);
 });
 
+test('0.3.7: what the owner answered stays with the build after it ended; one reminder while nobody answers', async () => {
+  const {dir, sent, builds, tick} = fixture(); mac(dir);
+  const a = await builds.prepare(args); builds.approve(a.id, builds.find(builds.read(), a.id).hash);
+  const report = over => { fs.mkdirSync(path.join(dir, 'reports'), {recursive: true}); fs.writeFileSync(path.join(dir, 'reports', a.id + '.json'), JSON.stringify({id: a.id, builder: 'mac', updated_at: Date.now(), files: [], ...over})); };
+  const log = entries => { fs.mkdirSync(path.join(dir, 'progress'), {recursive: true}); fs.writeFileSync(path.join(dir, 'progress', a.id + '.jsonl'), entries.map(([t, text]) => JSON.stringify({t, text, at: 1})).join('\n') + '\n'); };
+  report({status: 'waiting_owner', question: 'How many places?'});
+  sent.length = 0; await builds.sweep(); tick(19 * 60000); await builds.sweep();
+  const about = w => sent.filter(m => m.message.startsWith(w + ' — ' + a.id)).length;
+  assert.deepEqual([about('BUILD QUESTION'), about('BUILD STILL WAITING')], [1, 0]);
+  tick(2 * 60000); await builds.sweep(); tick(30 * 60000); await builds.sweep();
+  assert.deepEqual([about('BUILD QUESTION'), about('BUILD STILL WAITING')], [1, 1], 'once, not every look');
+  assert.match(sent.at(-1).message, new RegExp('How many places\\?\\n\\nAnswer with: /buildnote ' + a.id));
+  log([['question', 'How many places?'], ['note', '3 decimal places'], ['tool', 'x'], ['note', 'and keep it small'], ['question', 'Rename it?'], ['info', 'No answer from the owner in 60 min; the agent was told to use its judgement and finish.']]);
+  report({status: 'done', pr_url: 'https://github.com/example-user/demo/pull/7', file_count: 1, summary: 'Rounded.'});
+  await builds.sweep();
+  const want = [{asked: 'How many places?', answered: '3 decimal places'}, {asked: null, answered: 'and keep it small'}, {asked: 'Rename it?', answered: null}];
+  assert.deepEqual(builds.status(a.id).build.owner_said, want, 'the assistant can say what the owner decided');
+  assert.equal(builds.status(a.id).build.steer, undefined);
+  assert.match(sent.at(-1).message, /The agent asked: How many places\?\nYou decided: 3 decimal places\nYou wrote: and keep it small\nNot answered in time: Rename it\?/);
+});
+
 test('0.32.0: /buildfrom SLUG prepares the build from the BUILD.md the Composer saved; a missing packet is a clear error', async () => {
   const {dir, sent, builds} = fixture(); mac(dir);
   const commands = [];

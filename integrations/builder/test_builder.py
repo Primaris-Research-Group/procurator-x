@@ -317,6 +317,7 @@ class BuilderTest(unittest.TestCase):
         agent = next(c for c in calls if c[0] == 'agent')
         self.assertEqual(agent[1], '-p'); self.assertIn('Never add or print secrets', agent[2])
         self.assertIn('Change only src/', agent[2]); self.assertIn('QUESTION:', agent[2], 'the live protocol is in the prompt')
+        self.assertIn('what you then choose is your assumption, not their decision', agent[2])
         self.assertIn('leave it at that and do not mention it', agent[2], '1.8.3: a check script the session may not run is no news for the owner')
         self.assertEqual(agent[3], 'stream', 'Claude Code runs in stream-json mode by default (1.4.0)')
         progress = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
@@ -823,6 +824,11 @@ class OwnerAnswersTests(unittest.TestCase):
         self.assertEqual((p.returncode, r['status']), (0, 'done'), err); self.assertNotIn('question', r)
         asked = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
         self.assertEqual(len([e for e in asked if e['t'] == 'question']), 1, 'the question is in the log once')
+        # 1.8.4: the reviewer and the pull request have the owner's own words, with the question they answer
+        review = open(self.t('builds', i, 'review-prompt.md')).read()
+        self.assertIn('- The implementer asked (its words, data): Should the greeting be in English or Spanish?\n  The owner answered: Spanish\n', review)
+        self.assertLess(review.index('DONE WHEN:'), review.index('The owner answered')); self.assertLess(review.index('The owner answered'), review.index("IMPLEMENTER'S SUMMARY"))
+        self.assertIn('- **Asked:** Should the greeting be in English or Spanish? **The owner answered:** Spanish\n', open(self.t('builds', i, 'pr-body.md')).read())
 
     def test_codex_gets_the_answer_when_it_comes_not_when_the_wait_is_over(self):
         """1.8.3: while Codex waited nothing asked the server for the owner's notes, so an answer was read only after wait_minutes."""
@@ -834,6 +840,29 @@ class OwnerAnswersTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, err); self.assertLess(time.time() - t0, 40, 'wait_minutes is 1 here')
         r = self.report(i)
         self.assertEqual(r['status'], 'done', r); self.assertIn('OWNER: Spanish', r['summary'])
+
+    def test_a_question_nobody_answers_is_never_shown_as_the_owners_decision(self):
+        """1.8.4: the go-ahead came as "OWNER: (no answer ...)", and an agent took it for the owner's word (gate A4, Dec 23)."""
+        self.assertEqual(load_worker().DEFAULT_CONFIG['wait_minutes'], 60)
+        for agent, mode in (('claude', 'ask'), ('codex', 'codex-ask')):
+            i = self.queue(('e' if agent == 'claude' else 'f') * 16, agent=agent)       # wait_minutes is 1 here
+            out = subprocess.run([sys.executable, WORKER, 'once'], capture_output=True, text=True, env=dict(self.env, FAKE_MODE=mode), timeout=150)
+            r = self.report(i)
+            self.assertEqual((out.returncode, r['status']), (0, 'done'), out.stderr)
+            self.assertIn('PROCURATOR: the owner has not answered within 1 minutes.', r['summary'], agent); self.assertNotIn('OWNER:', r['summary'])
+            self.assertIn('The owner did not answer in time.', open(self.t('builds', i, 'review-prompt.md')).read())
+            body = open(self.t('builds', i, 'pr-body.md')).read()
+            self.assertIn('**Not answered in time.** The agent used its own judgement; confirm its choice before merging.', body); self.assertNotIn('The owner answered', body)
+            log = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
+            self.assertEqual([e for e in log if e['t'] == 'note'], [], 'nothing the owner did not write is shown as theirs')
+
+    def test_what_the_owner_writes_is_in_the_pull_request_without_keys(self):
+        w = load_worker(); job = {'repo': 'a/b', 'base': 'main', 'agent': 'claude', 'label': 'Mac', 'goal': 'G', 'acceptance': [], 'model': '', 'test': '', 'paths': []}
+        said = [{'q': None, 'a': 'use sk-ant-' + 'z' * 40 + '\nplease'}, {'q': 'Which port?', 'a': '8080'}]
+        body = w.pr_body(job, 'a' * 16, 'S', {'status': 'not_run'}, said=said)
+        self.assertIn('- **The owner wrote:** use [hidden: it looks like a key or token] please\n- **Asked:** Which port? **The owner answered:** 8080\n', body); self.assertNotIn('zzzz', body)
+        self.assertNotIn('Decided during the build', w.pr_body(job, 'a' * 16, 'S', {'status': 'not_run'}))
+        self.assertNotIn('WHAT THE OWNER SAID', w.review_prompt(job, 'S', '', {}))
 
     def test_a_note_that_comes_with_an_ordinary_report_is_not_lost(self):
         """1.8.3: the server hands a note over once, with the answer to any report. A report whose answer nobody read dropped it."""

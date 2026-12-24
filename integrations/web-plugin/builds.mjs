@@ -33,6 +33,7 @@ const ACTIVE = ['queued', 'claimed', 'preparing', 'running', 'waiting_owner', 't
 const FINAL = ['done', 'failed', 'cancelled', 'expired', 'rejected'];
 const WORKING = ['claimed', 'preparing', 'running', 'waiting_owner', 'testing', 'pushing'];
 const PROGRESS_DIGEST_MS = 2 * 60000;
+const REMIND_MS = 20 * 60000;   // 0.3.7: one reminder of a question nobody answered (a builder waits 60 minutes from 1.8.4)
 
 const digest = v => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
 function atomic(file, value) {
@@ -292,6 +293,17 @@ export class Builds {
     let lines; try { lines = fs.readFileSync(path.join(this.dir, 'progress', id + '.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { return []; }
     return lines.map(l => { try { const e = JSON.parse(l); return {t: clean(e.t, 10), text: String(e.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 400), name: clean(e.name, 40) || null, at: Number(e.at) || 0}; } catch { return null; } }).filter(Boolean);
   }
+  // 0.3.7: what the agent asked and what the owner wrote, from the log, also when the build is long over: [{asked, answered}]. asked is
+  // null for a note that answers nothing; answered is null when the wait ended without an answer. Without it the assistant told the
+  // owner that a build had never asked him and that his own answer was the builder's invention.
+  ownerSaid(id) {
+    const out = []; let open = null;
+    for (const e of this.progress(id, 5000)) {
+      if (e.t === 'question') { open = {asked: e.text, answered: null}; out.push(open); }
+      else if (e.t === 'note') { if (open && open.answered === null) open.answered = e.text; else out.push({asked: null, answered: e.text}); open = null; }
+    }
+    return out.slice(-10);
+  }
   // 0.2.0: <ms>-<seq><rand>.json (the relay's pattern). The sequence keeps two notes written in the same millisecond in
   // the order they were written (a pause then a resume, two orchestrator answers); the relay delivers them sorted by name.
   noteFile() {
@@ -448,6 +460,7 @@ export class Builds {
     return {id: r.id, status, kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
       repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined, created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
       ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on'} : {}),
+      ...(said => said.length ? {owner_said: said} : {})(r.plan.kind === 'master' ? [] : this.ownerSaid(r.id)),
       ...(rep ? {builder: rep.builder ? this.labelOf(rep.builder) : undefined, builder_status: rep.status, message: rep.message || undefined, question: rep.question || undefined, question_id: rep.question ? questionId(rep.question) : undefined, started_commit: rep.base_commit || undefined, pr_url: rep.pr_url || undefined, branch: rep.branch || undefined, tests: rep.tests ? testsLine(rep.tests, rep.pr_head) : undefined,
         test_state: rep.tests ? testsState(rep.tests, rep.pr_head) : undefined,
         failing_tests: rep.tests?.failures?.length ? rep.tests.failures.slice(0, 10).map(f => `${f.since === 'base' ? '[already failing] ' : f.since === 'new' ? '[new] ' : ''}${f.name}${f.message ? ': ' + f.message : ''}`) : undefined,
@@ -595,7 +608,9 @@ export class Builds {
       if (!isMaster && rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
         r.askedQuestion = rep.question; r.notified['q:' + digest(rep.question)] = undefined; changed = true;
         await send('q:' + digest(rep.question), `BUILD QUESTION — ${r.id} (${r.plan.title})\n${AGENTS[r.plan.agent]} needs your decision:\n\n${rep.question}\n\nAnswer with: /buildnote ${r.id} your answer\n(It waits up to the builder's limit, then uses its judgement.)`);
-      }
+        r.askedAt = this.now();
+      } else if (!isMaster && rep && r.status === 'waiting_owner' && rep.question && r.askedAt && this.now() - r.askedAt >= REMIND_MS)   // 0.3.7: once
+        await send('remind:' + digest(rep.question), `BUILD STILL WAITING — ${r.id} (${r.plan.title})\n\n${rep.question}\n\nAnswer with: /buildnote ${r.id} your answer\n(It waits up to the builder's limit, then uses its judgement.)`);
       if (!isMaster && rep && ['running', 'testing'].includes(r.status) && rep.progress_count > (r.digestedCount ?? 0) && this.now() - (r.lastDigest ?? 0) >= PROGRESS_DIGEST_MS) {
         const fresh = this.progress(r.id, 6);
         if (fresh.length) {
@@ -619,13 +634,16 @@ export class Builds {
     }
     if (changed) this.save(j);
   }
+  saidLines(id) {
+    return this.ownerSaid(id).slice(-3).flatMap(d => d.answered === null ? ['Not answered in time: ' + cut(d.asked, 200)] : d.asked ? ['The agent asked: ' + cut(d.asked, 200), 'You decided: ' + cut(d.answered, 200)] : ['You wrote: ' + cut(d.answered, 200)]);
+  }
   doneText(r, rep) {
     // 0.3.6: a build that is not verified says so in its first words. It came as "BUILD READY" too, with the verdict nine lines below.
     const v = rep.verification, head = v && !(v.passed && !verificationGaps(v, rep.tests, rep.pr_head).length) ? 'BUILD NOT VERIFIED' : 'BUILD READY';
     return [`${head} — ${r.id}`, `${r.plan.title} (${r.plan.repo}, built on ${where({label: this.labelOf(rep.builder || r.builder)})})`, `Draft pull request: ${rep.pr_url ?? '(link missing — check /buildstatus ' + r.id + ')'}`,
       'Tests: ' + testsLine(rep.tests, rep.pr_head),
       `Changed: ${rep.file_count ?? rep.files.length} file(s)` + (rep.insertions != null ? `, +${rep.insertions}/-${rep.deletions ?? 0} lines` : '') + (rep.duration_s ? `, ${Math.max(1, Math.round(rep.duration_s / 60))} min` : '') + (rep.cost_usd ? `, ~$${rep.cost_usd.toFixed(2)} of usage` : ''),
-      ...this.verificationLines(rep.verification, r.plan.agent, rep.tests, rep.pr_head),
+      ...this.verificationLines(rep.verification, r.plan.agent, rep.tests, rep.pr_head), ...(r.plan.kind === 'master' ? [] : this.saidLines(r.id)),
       ...(rep.summary ? ['', cut(rep.summary, 2500)] : []), '', 'Review it on GitHub; nothing is merged or deployed until you do it.'].join('\n');
   }
 }
@@ -652,7 +670,7 @@ export function registerBuilds(api, builds, ownerContext) {
         max_minutes: {type: 'integer', description: '5-60, default 30'}, request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same packet'},
         mission: {type: 'string', description: 'Optional: the task packet (mission) this build belongs to, e.g. "sandbox"'}, step: {type: 'string', description: 'Optional: the packet step, e.g. "MAIN/s1"; the PR link and test result are written to it as evidence'}},
       required: ['request_id'], run: async a => ({...await builds.prepare(a), questions: OWNER_ANSWERS})},
-    build_status: {description: 'Builders (their Windows PC, their Mac: online, allowed repos, installed agents, models) and recent builds with their pull request links, test results, summaries, and for a running build its live progress and any open question; pass id for one build.',
+    build_status: {description: 'Builders (their Windows PC, their Mac: online, allowed repos, installed agents, models) and recent builds with their pull request links, test results, summaries, and for a running build its live progress and any open question; owner_said is what a build asked and what the owner answered, also after it ended; pass id for one build.',
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
