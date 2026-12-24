@@ -96,6 +96,13 @@ if mode == 'ask' and stream:
     os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write(answer + '\n'); write_check()
     result('Wrote src/hello.txt as the owner asked: ' + answer)
     read_user()                                    # EOF: PROCURATOR closed stdin
+if mode == 'late-note' and stream:                 # 1.8.3: done, and then the owner writes while PROCURATOR checks the work
+    os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello\n'); write_check()
+    result('First version.')
+    note = read_user()
+    open('src/hello.txt', 'w').write(note + '\n')
+    result('Changed it: ' + note)
+    read_user(); sys.exit(0)
 if mode == 'verify' and stream:
     # round 1: the file but a failing check; PROCURATOR's VERIFICATION message makes round 2 fix it
     os.makedirs('src', exist_ok=True); d = checks_dir()
@@ -114,6 +121,17 @@ if mode == 'verify' and stream:
         open('src/hello.txt', 'a').write('# reviewed\n')
         result('Addressed the review.')
         read_user()
+    sys.exit(0)
+if mode in ('codex-ask', 'codex-note'):              # 1.8.3: Codex asks at the end of a round, or works while the owner writes
+    os.makedirs('src', exist_ok=True); write_check()
+    if 'resume' in sys.argv:
+        open('src/hello.txt', 'w').write(sys.argv[-1] + '\n'); said = 'Did as the owner said: ' + sys.argv[-1]
+    else:
+        open('src/hello.txt', 'w').write('first round\n')
+        said = 'QUESTION: English or Spanish?' if mode == 'codex-ask' else 'First round done.'
+        if mode == 'codex-note': time.sleep(9)       # long enough for a report in the middle of the round
+    emit({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': said}})
+    open(sys.argv[sys.argv.index('--output-last-message') + 1], 'w').write(said)
     sys.exit(0)
 if mode == 'json-codex':
     emit({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'ls src'}})
@@ -299,6 +317,7 @@ class BuilderTest(unittest.TestCase):
         agent = next(c for c in calls if c[0] == 'agent')
         self.assertEqual(agent[1], '-p'); self.assertIn('Never add or print secrets', agent[2])
         self.assertIn('Change only src/', agent[2]); self.assertIn('QUESTION:', agent[2], 'the live protocol is in the prompt')
+        self.assertIn('leave it at that and do not mention it', agent[2], '1.8.3: a check script the session may not run is no news for the owner')
         self.assertEqual(agent[3], 'stream', 'Claude Code runs in stream-json mode by default (1.4.0)')
         progress = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
         self.assertEqual([e['t'] for e in progress], ['info', 'tool', 'info', 'info', 'result']); self.assertEqual(progress[1]['name'], 'Write'); self.assertEqual(progress[1]['text'], 'src/hello.txt')
@@ -762,6 +781,84 @@ exit 1
         out = self.worker('add-repo', 'example-user/demo', '--test-env', 'KEY=sk-ant-' + 'z' * 40)
         self.assertEqual(out.returncode, 2); self.assertIn('looks like a real key', out.stdout)
         self.assertEqual(self.worker('add-repo', 'example-user/demo', '--test-report', '../etc/*.xml').returncode, 2)
+
+
+class OwnerAnswersTests(unittest.TestCase):
+    """1.8.3: what the agent asks reaches the owner, and what the owner writes reaches the agent. Not a subclass of BuilderTest, whose
+    subclasses run all of its tests again."""
+    setUp, queue, report = BuilderTest.setUp, BuilderTest.queue, BuilderTest.report
+
+    def start(self, build_id, mode, until, timeout=60):
+        """Start one build and wait until its report satisfies until(report). Returns the process."""
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE=mode), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + timeout
+        while time.time() < deadline and p.poll() is None:
+            try:
+                if until(self.report(build_id)):
+                    return p
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(0.2)
+        p.kill(); out, err = p.communicate()
+        self.fail('never got there: ' + out[-500:] + err[-500:])
+
+    def owner_note(self, build_id, text_):
+        notes = self.t('state', 'procurator-build', 'notes', build_id); os.makedirs(notes, exist_ok=True)
+        json.dump({'text': text_, 'at': 1}, open(os.path.join(notes, '%d-abcd1234.json' % int(time.time() * 1000)), 'w'))
+        return notes
+
+    def test_a_question_is_still_waiting_when_the_server_looks(self):
+        """1.8.3 (the owner's build 4 of gate A4, Dec 23): the first ordinary report after a question said "running" again and
+        took the question away, 12 s after it was asked. The server looks every 30 s, so BUILD QUESTION was often never sent."""
+        i = self.queue()
+        p = self.start(i, 'ask', lambda r: r['status'] == 'waiting_owner')
+        first, seen, end = self.report(i)['updated_at'], set(), time.time() + 13      # progress_s is 5 here: at least two more reports
+        while time.time() < end:
+            r = self.report(i); seen.add((r['status'], r.get('question'))); time.sleep(0.2)
+        self.assertGreater(self.report(i)['updated_at'], first, 'the builder went on reporting')
+        self.assertEqual(seen, {('waiting_owner', 'Should the greeting be in English or Spanish?')})
+        self.owner_note(i, 'Spanish')
+        out, err = p.communicate(timeout=90)
+        r = self.report(i)
+        self.assertEqual((p.returncode, r['status']), (0, 'done'), err); self.assertNotIn('question', r)
+        asked = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
+        self.assertEqual(len([e for e in asked if e['t'] == 'question']), 1, 'the question is in the log once')
+
+    def test_codex_gets_the_answer_when_it_comes_not_when_the_wait_is_over(self):
+        """1.8.3: while Codex waited nothing asked the server for the owner's notes, so an answer was read only after wait_minutes."""
+        i = self.queue(agent='codex')
+        p = self.start(i, 'codex-ask', lambda r: r['status'] == 'waiting_owner')
+        self.assertEqual(self.report(i)['question'], 'English or Spanish?')
+        self.owner_note(i, 'Spanish'); t0 = time.time()
+        out, err = p.communicate(timeout=100)
+        self.assertEqual(p.returncode, 0, err); self.assertLess(time.time() - t0, 40, 'wait_minutes is 1 here')
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r); self.assertIn('OWNER: Spanish', r['summary'])
+
+    def test_a_note_that_comes_with_an_ordinary_report_is_not_lost(self):
+        """1.8.3: the server hands a note over once, with the answer to any report. A report whose answer nobody read dropped it."""
+        i = self.queue(agent='codex')
+        p = self.start(i, 'codex-note', lambda r: r['status'] == 'running')
+        notes = self.owner_note(i, 'Use Spanish')
+        out, err = p.communicate(timeout=100)
+        self.assertEqual(p.returncode, 0, err); self.assertEqual(os.listdir(notes), [])
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r); self.assertIn('OWNER: Use Spanish', r['summary'])
+        self.assertIn('note', [json.loads(l)['t'] for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))])
+
+    def test_a_note_written_during_the_checks_starts_another_round(self):
+        self.cfg['repos']['example-user/demo']['test'] = 'sleep 2; ./test.sh'
+        json.dump(self.cfg, open(self.t('builder', 'config.json'), 'w'))
+        for agent, mode in (('claude', 'late-note'), ('codex', 'codex-note')):
+            i = self.queue(('c' if agent == 'claude' else 'd') * 16, agent=agent)
+            p = self.start(i, mode, lambda r: r['status'] == 'testing' and 'sleep 2' in r['message'] and 'base commit' not in r['message'])
+            self.owner_note(i, 'Say hola')
+            out, err = p.communicate(timeout=100)
+            r = self.report(i)
+            self.assertEqual((p.returncode, r['status']), (0, 'done'), err); self.assertIn('OWNER: Say hola', r['summary'], agent)
+            shown = subprocess.run(['git', 'show', 'procurator/%s:src/hello.txt' % i], cwd=self.t('remote.git'), capture_output=True, text=True).stdout
+            self.assertEqual(shown.strip(), 'OWNER: Say hola', 'what was tested again and pushed')
+            self.assertEqual((r['verification']['checks'][0]['status'], r['verification']['review']['verdict']), ('passed', 'approve'))
 
 
 if __name__ == '__main__':

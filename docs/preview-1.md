@@ -1,14 +1,23 @@
-# PROCURATOR-X 0.3.5: Preview 1
+# PROCURATOR-X 0.3.6: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.5`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo 0.3.4 PROCURATOR 0.59 and 0.3.5 what the first real builds showed (below) |
+| Version | PROCURATOR-X `0.3.6`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, and 0.3.5 and 0.3.6 what the first real builds showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.2` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.3` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.6 (from gate A4, the four test builds, run live for the first time):**
+- **A build that waits for you says so.** The question was reported once; the next ordinary report, 12 seconds later, said "running" again and took it away. The server looks every 30 seconds, so the **BUILD QUESTION** message was often never sent, and after 10 minutes the agent decided by itself. Now every report carries the question until it is answered (builder 1.8.3).
+- **Your notes always reach the agent.** With Codex, an answer was read only when the whole wait was over. A note that arrived with an ordinary report in the middle of a Codex round, or while the checks, the tests or the review ran, was dropped. All three are fixed; a note written during the checks starts another round.
+- **The verdict comes first.** A build that is not verified now starts with **BUILD NOT VERIFIED**. It came as "BUILD READY" too.
+- The agent no longer reports, under a verified build, that it could not run its own check scripts. PROCURATOR runs them.
+- The assistant is told that only you can answer a build. It had offered to pass an answer on, which it cannot do.
+- The test project has a fifth build, which must not be verified and does not say so.
+- **To update a builder,** run its installer from this release again; your tokens and allowed repositories stay. The verdict in the first line and what the assistant is told come with `install-x.sh` on the PROCURATOR server; restart the assistant after it: `docker restart -t 60 procurator-openclaw-gateway-1`.
 
 **New in 0.3.5 (from the first real builds, on a new user's workbench box):**
 - **Python's own cache files are no part of a change** (`__pycache__`, `*.pyc`; builder 1.8.2). Running a project's tests writes them, and a project without a `.gitignore` had them staged: the first build carried them into its pull request, and the second, allowed to change only `app/`, was blocked by one in `tests/`. They are deleted before a change is staged, so the tests also never run a cache in place of its source. A file the project itself tracks is left alone. The same for master runs.
@@ -64,7 +73,7 @@ These ship as code and are tested, but nothing in this release starts them. The 
 
 ## Known limits
 
-- **Untested on tester boxes.** The live gates (A4: four fixture builds; G1–G7: master runs) have not yet been run on a tester's box with this exact release. The first wave of testers is that test.
+- **Untested on tester boxes.** Gate A4 (the fixture builds) passed on December 23 with builder 1.8.2 on the project owner's box; it has not been run with this exact release, and the master-run gates (G1–G7) have not been run on a box at all. The first wave of testers is that test.
 - **Registering a workbench box needs PROCURATOR 0.58.6.** 0.3.1 registers the box with one line on the droplet's console, `sudo procurator machine add workbench 'KEY' --builder`, which Core 0.58.6 adds. On Core 0.58.5, use X 0.3.0 and Core's `bin/setup-builder.sh --enroll` from a procurator-core clone on a computer with root SSH to the droplet.
 - **Protected branches.** The workbench box only works on repositories whose default branch is protected. On GitHub's free plan that means a **public** test repository.
 - **Where the check mapping shows.** The mapping from acceptance item to script, with each script's digest, is in the pull request only. The dashboard shows each check's outcome.

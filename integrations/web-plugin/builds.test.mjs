@@ -286,11 +286,36 @@ test('0.32.0: verified PRs — review fields in the packet, verification in the 
     rounds: 1, unresolved: 'CHECKS', screenshots: 2, screenshot_note: '', passed: false};
   fs.writeFileSync(path.join(dir, 'reports', b.id + '.json'), JSON.stringify({id: b.id, updated_at: Date.now(), builder: 'mac', status: 'done', pr_url: 'https://github.com/example-user/demo/pull/12', files: ['src/hello.txt'], file_count: 1, tests: {status: 'passed', command: 'npm test'}, verification: ver}));
   sent.length = 0; await builds.sweep(); await builds.sweep();
-  const ready = sent.find(m => /BUILD READY/.test(m.message)).message;
+  assert.equal(sent.filter(m => /BUILD READY/.test(m.message)).length, 0, '0.3.6: "ready" is not said of a build that is not verified');
+  const ready = sent.find(m => m.message.startsWith('BUILD NOT VERIFIED — ' + b.id + '\n')).message;
   assert.match(ready, /Acceptance: 1\/2 checks passed — #2 failed/); assert.match(ready, /Review \(Codex, gpt-5.3-codex\): approve — Small and correct\./);
   assert.match(ready, /Screenshots: 2 in the PR/); assert.match(ready, /1 fix round\(s\) were sent back to Claude Code/); assert.match(ready, /Verification: NOT VERIFIED — open items \(checks\)/);
   const view = builds.status(b.id).build;
   assert.equal(view.verification.checks[1].status, 'failed'); assert.equal(view.verification.review.issues[0].file, 'src/hello.txt'); assert.equal(view.verification.passed, false);
+});
+
+test('0.3.6: the first line of the last message carries the verdict, by the same rule as the Verification line', async () => {
+  const {testsOf} = await import('./builds.mjs');
+  const {dir, builds} = fixture(); mac(dir);
+  const a = await builds.prepare(args), r = builds.find(builds.read(), a.id), sha = 'a'.repeat(40);
+  const ver = {checks: [], review: {verdict: 'approve', agent: 'codex', model: '', summary: 'Fine.', issues: []}, rounds: 0, unresolved: null, screenshots: 0, screenshot_note: '', passed: true, gaps: []};
+  const rep = (over = {}, v = {}) => ({pr_url: 'https://github.com/example-user/demo/pull/7', pr_head: sha, builder: 'mac', files: ['a'], file_count: 1, tests: testsOf({status: 'passed', state: 'passed', commit: sha}), verification: {...ver, ...v}, summary: '', ...over});
+  const both = x => { const t = builds.doneText(r, x).split('\n'); return [t[0].split(' — ')[0], /^Verification: verified/.test(t.find(l => l.startsWith('Verification: ')) ?? '')]; };
+  assert.deepEqual(both(rep()), ['BUILD READY', true]);
+  for (const x of [rep({}, {passed: false, gaps: ['Tests FAILED.']}), rep({pr_head: 'b'.repeat(40)}), rep({}, {review: {...ver.review, verdict: 'request_changes'}}), rep({tests: testsOf({status: 'not_run'})})])
+    assert.deepEqual(both(x), ['BUILD NOT VERIFIED', false]);
+  assert.equal(builds.doneText(r, rep({verification: null})).split('\n')[0], 'BUILD READY — ' + a.id, 'an old builder that verifies nothing makes no claim');
+});
+
+test('0.3.6: the assistant is told that only the owner can answer a build', async () => {
+  const {dir, builds} = fixture(); mac(dir);
+  const tools = [];
+  registerBuilds({registerTool: f => tools.push(f), registerCommand: () => {}}, builds, () => {});
+  clearInterval(globalThis[Symbol.for('procurator.builds.sweep')]);
+  const out = JSON.parse((await tools[0]({agentId: 'main'}).execute('x', args)).content[0].text);
+  assert.equal(out.status, 'awaiting_approval'); assert.match(out.questions, /only the owner's own command answers it: \/buildnote/); assert.match(out.questions, /do not offer to/);
+  builds.approve(out.id, builds.find(builds.read(), out.id).hash);
+  assert.match(builds.status(out.id).build.steer_by, /the owner only/);
 });
 
 test('0.32.0: /buildfrom SLUG prepares the build from the BUILD.md the Composer saved; a missing packet is a clear error', async () => {

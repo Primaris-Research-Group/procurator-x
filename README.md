@@ -10,7 +10,7 @@ PROCURATOR-X adds code builds to [PROCURATOR](https://github.com/Primaris-Resear
 Composer's interview) becomes a verified draft pull request, built on your own Mac or Windows PC by Claude Code or Codex.
 You approve each build, follow it live, steer it, and answer its questions; nothing is merged or deployed by it.
 
-**0.3.5 is Preview 1, for testers** (`docs/preview-1.md`). Builds and master runs work: the workbench box (a server of its
+**0.3.6 is Preview 1, for testers** (`docs/preview-1.md`). Builds and master runs work: the workbench box (a server of its
 own where Claude Code runs on your Claude plan) and a MASTER.md of end goals that the box keeps building, testing and
 tightening until every goal check passes and two rigor passes find nothing, with one approval at the start and one draft
 pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
@@ -23,7 +23,7 @@ your PROCURATOR server already has. `/language es` or `/language en` in Telegram
 
 **Next: two agents, shared context (0.4, not released).** PROCURATOR-X becomes a second agent beside your PROCURATOR chat, each
 approved master run gets a conversation of its own, and a decision you make in one is known to the others. It is being built in
-[open pull requests](https://github.com/Primaris-Research-Group/procurator-x/pulls); none of it is in 0.3.5. The design, and what
+[open pull requests](https://github.com/Primaris-Research-Group/procurator-x/pulls); none of it is in 0.3.6. The design, and what
 each side does: `docs/two-agents.md`.
 
 It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.59.0 <0.60.0`, layer interface 1), and it only adds files:
@@ -35,7 +35,7 @@ the builds connector, the Builds tab, the build-action channel, the master-run o
 2. On the PROCURATOR droplet, as root, check out this release, then install it:
 
    ```
-   git clone --branch v0.3.5 https://github.com/Primaris-Research-Group/procurator-x.git
+   git clone --branch v0.3.6 https://github.com/Primaris-Research-Group/procurator-x.git
    cd procurator-x && sudo bash install-x.sh
    ```
 
@@ -59,7 +59,7 @@ integrations/builder/            worker.py (the builder), master.py (master runs
 x-terminal.sh                    the dashboard terminal's route and tunnel user, run on the PROCURATOR droplet
 x-report.sh                      what a tester sends back from either box (versions, health, logs; no keys, tokens or mail)
 config/                          BUILD.example.md, MASTER.example.md
-fixtures/x-fixture-repo/         the lab repository for the live gates, and its four BUILD packets
+fixtures/x-fixture-repo/         the lab repository for the live gates, and its five BUILD packets
 docs/builds.md                   how builds work, the BUILD.md format, approvals and limits
 docs/master-runs.md              the workbench box, MASTER.md, the loop, its guards and the proof still to run
 docs/install.md, docs/tester-guide.md, docs/run-sheet.md   installing, testing step by step, and the sheet to fill in

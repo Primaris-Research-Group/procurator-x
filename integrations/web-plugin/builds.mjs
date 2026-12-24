@@ -205,6 +205,16 @@ export function validatePlan(a, builders) {
   return {requestId, plan: {repo, base, agent, ...(model ? {model} : {}), ...(review ? {review} : {}), ...(reviewModel ? {review_model: reviewModel} : {}), builder: target, title, goal, acceptance: checks, paths, max_minutes: max}, mission, step};
 }
 
+// Why a build does not count as verified; empty = verified. The Verification line and, since 0.3.6, the message's first words use it.
+function verificationGaps(v, tests, prHead) {
+  // 0.43.0: "verified" needs the tests to have passed at the PR's current head, whatever an older builder said.
+  const st = testsState(tests, prHead), gaps = [...(v.gaps || [])];
+  if (st === 'stale') gaps.unshift('The pull request moved past the tested commit.');
+  else if (v.passed && st !== 'passed') gaps.unshift(st === 'not_run' ? 'Nothing was tested.' : 'The tests did not pass.');
+  // X-LAB packet 01: a review that asked for changes never reads as verified, whatever an older builder said (the dashboard's rule too).
+  if (v.review?.verdict === 'request_changes' && !gaps.some(g => /review/i.test(g))) gaps.push('The review asked for changes.');
+  return gaps;
+}
 export class Builds {
   constructor(dir, gateway, now = () => Date.now()) {
     this.dir = dir; this.gateway = gateway; this.now = now;
@@ -268,12 +278,7 @@ export class Builds {
     if (v.screenshots) out.push(`Screenshots: ${v.screenshots} in the PR`);
     else if (v.screenshot_note) out.push('Screenshots: none (' + v.screenshot_note + ')');
     if (v.rounds) out.push(`${v.rounds} fix round(s) were sent back to ${AGENTS[agent] || 'the agent'}`);
-    // 0.43.0: "verified" needs the tests to have passed at the PR's current head, whatever an older builder said.
-    const st = testsState(tests, prHead), gaps = [...(v.gaps || [])];
-    if (st === 'stale') gaps.unshift('The pull request moved past the tested commit.');
-    else if (v.passed && st !== 'passed') gaps.unshift(st === 'not_run' ? 'Nothing was tested.' : 'The tests did not pass.');
-    // X-LAB packet 01: a review that asked for changes never reads as verified, whatever an older builder said (the dashboard's rule too).
-    if (v.review?.verdict === 'request_changes' && !gaps.some(g => /review/i.test(g))) gaps.push('The review asked for changes.');
+    const gaps = verificationGaps(v, tests, prHead);
     if (v.passed && !gaps.length) out.push('Verification: verified — the tests passed at this commit' + (v.checks.length ? ', every acceptance check passed' : '') + (v.review ? ' and the review approved' : ''));
     else out.push('Verification: NOT VERIFIED — ' + (gaps.length ? gaps.join(' ') : (v.unresolved ? `open items (${v.unresolved.toLowerCase()}). ` : '') + "Read the PR's Verification section before merging."));
     return out;
@@ -442,7 +447,7 @@ export class Builds {
     const status = r.status === 'pending' && r.expiresAt <= this.now() ? 'expired' : r.status;
     return {id: r.id, status, kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
       repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined, created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
-      ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`} : {}),
+      ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on'} : {}),
       ...(rep ? {builder: rep.builder ? this.labelOf(rep.builder) : undefined, builder_status: rep.status, message: rep.message || undefined, question: rep.question || undefined, question_id: rep.question ? questionId(rep.question) : undefined, started_commit: rep.base_commit || undefined, pr_url: rep.pr_url || undefined, branch: rep.branch || undefined, tests: rep.tests ? testsLine(rep.tests, rep.pr_head) : undefined,
         test_state: rep.tests ? testsState(rep.tests, rep.pr_head) : undefined,
         failing_tests: rep.tests?.failures?.length ? rep.tests.failures.slice(0, 10).map(f => `${f.since === 'base' ? '[already failing] ' : f.since === 'new' ? '[new] ' : ''}${f.name}${f.message ? ': ' + f.message : ''}`) : undefined,
@@ -615,7 +620,9 @@ export class Builds {
     if (changed) this.save(j);
   }
   doneText(r, rep) {
-    return [`BUILD READY — ${r.id}`, `${r.plan.title} (${r.plan.repo}, built on ${where({label: this.labelOf(rep.builder || r.builder)})})`, `Draft pull request: ${rep.pr_url ?? '(link missing — check /buildstatus ' + r.id + ')'}`,
+    // 0.3.6: a build that is not verified says so in its first words. It came as "BUILD READY" too, with the verdict nine lines below.
+    const v = rep.verification, head = v && !(v.passed && !verificationGaps(v, rep.tests, rep.pr_head).length) ? 'BUILD NOT VERIFIED' : 'BUILD READY';
+    return [`${head} — ${r.id}`, `${r.plan.title} (${r.plan.repo}, built on ${where({label: this.labelOf(rep.builder || r.builder)})})`, `Draft pull request: ${rep.pr_url ?? '(link missing — check /buildstatus ' + r.id + ')'}`,
       'Tests: ' + testsLine(rep.tests, rep.pr_head),
       `Changed: ${rep.file_count ?? rep.files.length} file(s)` + (rep.insertions != null ? `, +${rep.insertions}/-${rep.deletions ?? 0} lines` : '') + (rep.duration_s ? `, ${Math.max(1, Math.round(rep.duration_s / 60))} min` : '') + (rep.cost_usd ? `, ~$${rep.cost_usd.toFixed(2)} of usage` : ''),
       ...this.verificationLines(rep.verification, r.plan.agent, rep.tests, rep.pr_head),
@@ -624,6 +631,9 @@ export class Builds {
 }
 
 const text = v => ({content: [{type: 'text', text: JSON.stringify(v)}]});
+// 0.3.6: told with every packet it prepares. The assistant offered to pass the owner's answer on ("tell me the number and I'll pass it
+// on"); it has no way to, and the build would have waited in vain.
+const OWNER_ANSWERS = 'If the build asks something, only the owner\'s own command answers it: /buildnote ID text (/masteranswer in a master run). You cannot send it or pass an answer on, so do not offer to.';
 
 export function registerBuilds(api, builds, ownerContext) {
   const tools = {
@@ -641,12 +651,12 @@ export function registerBuilds(api, builds, ownerContext) {
         paths: {type: 'array', items: {type: 'string'}, description: 'Optional: only these repo folders/patterns may change (e.g. "src/", "docs/*.md")'},
         max_minutes: {type: 'integer', description: '5-60, default 30'}, request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same packet'},
         mission: {type: 'string', description: 'Optional: the task packet (mission) this build belongs to, e.g. "sandbox"'}, step: {type: 'string', description: 'Optional: the packet step, e.g. "MAIN/s1"; the PR link and test result are written to it as evidence'}},
-      required: ['request_id'], run: a => builds.prepare(a)},
+      required: ['request_id'], run: async a => ({...await builds.prepare(a), questions: OWNER_ANSWERS})},
     build_status: {description: 'Builders (their Windows PC, their Mac: online, allowed repos, installed agents, models) and recent builds with their pull request links, test results, summaries, and for a running build its live progress and any open question; pass id for one build.',
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
-    master_prepare: {...MASTER_TOOL, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}); }},
+    master_prepare: {...MASTER_TOOL, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}).then(o => ({...o, questions: OWNER_ANSWERS})); }},
   };
   for (const [name, d] of Object.entries(tools)) api.registerTool?.(ctx => ctx.agentId === 'main' ? {name, label: name, description: d.description,
     parameters: {type: 'object', properties: d.properties, required: d.required, additionalProperties: false},

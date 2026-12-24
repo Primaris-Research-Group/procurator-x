@@ -39,5 +39,7 @@ test('the review, the start and the end of a build, in Spanish: our words change
   const rep = {pr_url: 'https://github.com/example-user/demo/pull/7', pr_head: null, builder: 'mac', files: ['a'], file_count: 1, insertions: 1, deletions: 0, duration_s: 240, cost_usd: 0.42, tests: null, verification: null, summary: 'Added src/hello.txt.'};
   const done = i18n.tr(builds.doneText(builds.find(builds.read(), out.id), rep), 'es');
   for (const want of ['BUILD LISTO — ' + out.id, 'Pull request en borrador: https://github.com/example-user/demo/pull/7', 'Added src/hello.txt.', 'nada se fusiona ni se despliega']) assert.ok(done.includes(want), want);
+  const bad = i18n.tr(builds.doneText(builds.find(builds.read(), out.id), {...rep, verification: {checks: [], review: null, rounds: 0, unresolved: null, screenshots: 0, screenshot_note: '', passed: false, gaps: ['Tests FAILED.']}}), 'es');
+  assert.equal(bad.split('\n')[0], 'BUILD SIN VERIFICAR — ' + out.id, '0.3.6');
   assert.equal(i18n.tr(review, 'en'), review, 'in English nothing is touched');
 });

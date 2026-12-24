@@ -21,11 +21,11 @@ Copy this page once per tester. Fill it in as you go, not afterwards. Times are 
 | 2 | Setup link: model key, Telegram bot, pair the phone, first passkey | Dashboard opens; `sudo procurator doctor` green except optional parts | 10 | | | | | | |
 | 3 | Machines › Add a computer; run the package on the home computer; match the pairing code | The computer is online; the vault is paired | 10 | | | | | | |
 | 4 | A first task in Telegram ("what's on this page: …" in the home browser) | Answered | 5 | | | | | | |
-| 5 | `git clone --branch v0.3.5` X on the server; `sudo bash install-x.sh` | Builds tab shows; `EDITION=x` in `/etc/procurator/instance.env` | 5 | | | | | | |
+| 5 | `git clone --branch v0.3.6` X on the server; `sudo bash install-x.sh` | Builds tab shows; `EDITION=x` in `/etc/procurator/instance.env` | 5 | | | | | | |
 | 6 | Create the workbench box; download its installer and `SHA256SUMS.txt`; check; run it | `7/7 What you do next` printed | 10 | | | | | | |
-| 7 | Paste `sudo procurator machine add workbench '…' --builder` on the PROCURATOR server | `… checked in … s ago · worker 1.8.1`; the box on the Builds tab | 5 | | | | | | |
+| 7 | Paste `sudo procurator machine add workbench '…' --builder` on the PROCURATOR server | `… checked in … s ago · worker 1.8.3`; the box on the Builds tab | 5 | | | | | | |
 | 8 | `set-claude-token`, the GitHub token, `add-repo` the test repository | `add-repo` accepts (protected default branch); `worker.py check` clean | 10 | | | | | | |
-| 9 | Gate A4: the four fixture builds from Telegram | One passes, one fails its tests, one is cancelled, one asks | 30 | | | | | | |
+| 9 | Gate A4: the five fixture builds from Telegram | One passes, two are not verified, one is cancelled, one asks | 30 | | | | | | |
 | 10 | Tester C only: `install-x.sh --undo`, `--remove`, then install again | PROCURATOR works throughout; X back after the reinstall | 10 | | | | | | |
 | 11 | `sudo bash x-report.sh` on both boxes | Two reports, read before sending | 5 | | | | | | |
 

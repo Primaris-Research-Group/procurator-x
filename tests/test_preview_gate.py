@@ -66,7 +66,7 @@ def entry_points():
 
 class Release(unittest.TestCase):
     def test_the_release_and_the_manifest_say_the_same_thing(self):
-        self.assertEqual((RELEASE['version'], RELEASE['channel']), ('0.3.5', 'preview'))
+        self.assertEqual((RELEASE['version'], RELEASE['channel']), ('0.3.6', 'preview'))
         self.assertEqual(RELEASE['requires']['procurator'], MANIFEST['requires']['core'])
         self.assertEqual(RELEASE['requires']['layer_api'], MANIFEST['requires']['layer_api'])
         self.assertEqual(tuple(RELEASE['preview']['off']), OFF)
@@ -86,7 +86,7 @@ class Release(unittest.TestCase):
 
     def test_the_docs_describe_this_preview(self):
         doc = (X / 'docs' / 'preview-1.md').read_text()
-        for want in ('0.3.5', 'What works', 'What is off', 'Known limits', 'Report a problem', 'install-x.sh --undo', MANIFEST['requires']['core']):
+        for want in ('0.3.6', 'What works', 'What is off', 'Known limits', 'Report a problem', 'install-x.sh --undo', MANIFEST['requires']['core']):
             self.assertIn(want, doc)
         guide = (X / 'docs' / 'tester-guide.md').read_text()
         for want in ('install-procurator-builder-server.sh', 'sudo procurator machine add workbench', '--builder', 'SHA256SUMS.txt', 'claude setup-token',

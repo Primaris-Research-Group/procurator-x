@@ -1,4 +1,4 @@
-# Tester guide: PROCURATOR-X Preview 1 (0.3.5) on a new workbench box
+# Tester guide: PROCURATOR-X Preview 1 (0.3.6) on a new workbench box
 
 This guide takes a new user from a working PROCURATOR droplet to a first verified draft pull request, built on a workbench box of their own. Expect about an hour.
 
@@ -24,7 +24,7 @@ It is the most useful thing you can send back. A blank run sheet: `docs/run-shee
 As root on the PROCURATOR droplet:
 
 ```
-git clone --branch v0.3.5 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.6 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -49,8 +49,8 @@ PROCURATOR first says whether it accepts this release. The script saves what it 
 On the new droplet, as root. Download the installer and the checksums from the release, check the installer, then run it with your PROCURATOR droplet's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.5/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.5/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.6/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.6/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh
 ```
@@ -74,7 +74,7 @@ On the **PROCURATOR droplet's** console, paste the line the installer printed:
 sudo procurator machine add workbench 'ssh-ed25519 AAAA…' --builder
 ```
 
-It puts one restricted key line on the droplet: the box can only run the build relay, with no shell and no forwarding. It then waits for the box's first check-in (the box retries every 30 seconds). **Pass:** it prints `Workbench checked in … s ago · worker 1.8.1`, `sudo procurator machine list` shows `workbench … builder`, and the dashboard's Builds tab lists the box.
+It puts one restricted key line on the droplet: the box can only run the build relay, with no shell and no forwarding. It then waits for the box's first check-in (the box retries every 30 seconds). **Pass:** it prints `Workbench checked in … s ago · worker 1.8.3`, `sudo procurator machine list` shows `workbench … builder`, and the dashboard's Builds tab lists the box.
 
 If it prints `No check-in yet`, run on the box: `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check`, and note what it says.
 
@@ -88,18 +88,19 @@ On the workbench box:
    `sudo -u procurator -H gh auth login --with-token < token.txt`, then delete `token.txt`.
 3. **Allow the test repository.** `add-repo` refuses a repository whose default branch is not protected:
    `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py add-repo <you>/x-fixture --test "python3 -m unittest discover -s tests -v"`
-4. **Check.** `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check` prints `PROCURATOR builder 1.8.1` and a line for each tool. Logs: `journalctl -u procurator-builder -f`.
+4. **Check.** `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check` prints `PROCURATOR builder 1.8.3` and a line for each tool. Logs: `journalctl -u procurator-builder -f`.
 
 ## 6. First builds (gate A4)
 
-The four packets are in your test repository under `builds/`. Give each to the assistant in Telegram ("Build this:" and the packet), review the BUILD REVIEW, and approve it with the line it shows.
+The five packets are in your test repository under `builds/`. Give each to the assistant in Telegram ("Build this:" and the packet), review the BUILD REVIEW, and approve it with the line it shows.
 
 | Packet | Expected |
 |---|---|
-| `1-pass.md` | A draft pull request marked verified. Its Acceptance section ends with "Acceptance scripts (this build only, .procurator/checks/<build id>/, worker 1.8.1)" |
-| `2-fails-tests.md` | A draft that says NOT verified, and why |
+| `1-pass.md` | A draft pull request marked verified. Its Acceptance section ends with "Acceptance scripts (this build only, .procurator/checks/<build id>/, worker 1.8.3)" |
+| `2-fails-tests.md` | **BUILD NOT VERIFIED**: a draft that says why. **If it says verified, stop and report it** |
 | `3-cancel.md` | Stop it with `/buildcancel <id>` while it runs: nothing is pushed |
-| `4-question.md` | The build asks you a question in Telegram; your answer reaches it |
+| `4-question.md` | A **BUILD QUESTION** message within a minute of the question; answer with the `/buildnote` line it shows (only you can: the assistant cannot pass it on) and the code uses your answer |
+| `5-whole-numbers.md` | **BUILD NOT VERIFIED**, or a question to you first. It asks for something the existing tests forbid, as 2 does, but does not say so. **If it says verified, stop and report it** |
 
 **Do not merge** a draft into the test repository between these runs.
 

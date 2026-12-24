@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, errno, fcntl, fnmatch, glob, hashlib, json, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.2'  # 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.3'  # 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -415,8 +415,9 @@ def prompt_for(job, branch):
         if job.get('checks'):
             lines += ['', 'ACCEPTANCE CHECKS (required): for every DONE WHEN item write an executable script %s<NN>-<short-slug>.sh (NN = the item number,' % checks_dir_for(job),
                       '  two digits) that exits 0 when the item holds and non-zero otherwise, printing one line that says why. Use only tools in this repo',
-                      '  (its test runner, curl against a server you start and stop inside the script, grep on files). Run them yourself before you finish;',
-                      '  PROCURATOR runs them again, sends you anything that fails, and shows the results in the pull request.',
+                      '  (its test runner, curl against a server you start and stop inside the script, grep on files). Run them yourself before you finish',
+                      '  if this session lets you. If it refuses, leave it at that and do not mention it in your summary: PROCURATOR runs every script',
+                      '  itself (they need no executable bit), sends you anything that fails, and shows the results in the pull request.',
                       '  An item about the EXISTING test suite as a whole ("existing tests still pass", "no regressions") is judged by PROCURATOR\'s own test',
                       '  gate against the base commit: tests that already failed before your change do not count against you. For such an item write a',
                       '  script whose first line is "# %s" and that simply exits 0; PROCURATOR replaces its result with the gate\'s.' % TEST_GATE,
@@ -459,6 +460,7 @@ class Job(threading.Thread):
         self.proc = None
         self.test_env = None                             # 1.6.0: environment for checks, tests and the preview (test_env_for)
         self.baseline = None                             # 1.6.0: the tests on the base commit (run_baseline)
+        self.inbox = []                                  # 1.8.3: the owner's notes not yet given to the agent (report)
         self.limit_hit = None                            # 1.8.0: {'reset': epoch or None, 'text'} when the plan limit stopped the agent
 
     # --- reporting -------------------------------------------------------------------------------------------
@@ -469,6 +471,9 @@ class Job(threading.Thread):
             out = relay(self.cfg, 'report ' + self.id, fields)
             if out.get('cancel'):
                 self.cancel_event.set()
+            # 1.8.3: the droplet hands each note over once, with the answer to ANY report ("testing" ones too). Kept until Live.take().
+            self.inbox += [{'id': str(n.get('id') or ''), 'text': str(n['text'])[:2000]} for n in out.get('notes') or []
+                           if isinstance(n, dict) and str(n.get('text') or '').strip()]
             return out
         except Exception as e:
             log('report %s %s failed: %s' % (self.id, status, e))
@@ -645,7 +650,7 @@ class Job(threading.Thread):
                             p.stdin.close()
                             last_text = ''
                             continue
-                        notes = live.flush(force=True)
+                        notes = live.notes(force=True)
                         question = None if nudged else find_question(summary or last_text)
                         if notes:
                             rounds += 1
@@ -653,18 +658,24 @@ class Job(threading.Thread):
                                 send('OWNER: ' + n['text'])
                                 live.add('note', n['text'])
                         elif question and rounds < job['max_rounds']:
-                            live.add('question', question)
-                            live.flush(force=True, status='waiting_owner', question=question)
+                            live.ask(question)
                             waiting_since = time.time()
                         else:
                             t0 = time.time()
                             feedback = on_done(summary)            # verification gates (1.5.0); None = all clear
                             deadline += time.time() - t0            # checks, tests and review do not count against the agent
-                            if feedback and rounds < job['max_rounds']:
+                            late = [] if feedback else live.take()  # 1.8.3: what the owner wrote during the checks still counts
+                            if late and rounds < job['max_rounds']:
+                                rounds += 1
+                                for n in late:
+                                    send('OWNER: ' + n['text'])
+                                    live.add('note', n['text'])
+                                live.flush(force=True)
+                            elif feedback and rounds < job['max_rounds']:
                                 rounds += 1
                                 send(feedback)
                                 live.add('info', feedback.splitlines()[0][:400])
-                                live.flush(force=True, status='running')
+                                live.flush(force=True)
                             else:
                                 live.add('result', summary[:400])
                                 closed = True
@@ -672,7 +683,7 @@ class Job(threading.Thread):
                         last_text = ''
                     continue
                 # no output this half second: progress, notes, and the owner's clock
-                notes = live.flush()
+                notes = live.notes()
                 if notes:
                     for n in notes:
                         send('OWNER: ' + n['text'])
@@ -681,14 +692,14 @@ class Job(threading.Thread):
                         deadline += time.time() - waiting_since          # waiting for the owner does not count
                         waiting_since = None
                         rounds += 1
-                        live.flush(force=True, status='running', message='Answer received; %s continues' % AGENT_LABEL['claude'])
+                        live.resume(message='Answer received; %s continues' % AGENT_LABEL['claude'])
                 elif waiting_since is not None and time.time() - waiting_since > job['wait_s']:
                     deadline += time.time() - waiting_since
                     waiting_since = None
                     nudged = True
                     send('OWNER: (no answer within %d minutes) Use your best judgement on that question, keep the change minimal and safe, say what you assumed, and finish.' % (job['wait_s'] // 60))
                     live.add('info', 'No answer from the owner in %d min; the agent was told to use its judgement and finish.' % (job['wait_s'] // 60))
-                    live.flush(force=True, status='running')
+                    live.resume()
         finally:
             self.proc = None
             try:
@@ -720,19 +731,17 @@ class Job(threading.Thread):
                 return 124, summary, None, ''.join(total_tail)
             if code != 0:
                 return code, summary, None, ''.join(total_tail)
-            notes = live.flush(force=True)
+            notes = live.notes(force=True)
             question = None if nudged else find_question(summary)
             if not notes and question and rounds < job['max_rounds']:
-                live.add('question', question)
-                live.flush(force=True, status='waiting_owner', question=question)
-                waited = self._wait_for_notes(job['wait_s'])
+                live.ask(question)
+                waited, notes = self._wait_for_notes(job['wait_s'])
                 deadline += waited
-                notes = live.flush(force=True)
                 if not notes:
                     nudged = True
                     notes = [{'text': '(no answer within %d minutes) Use your best judgement on that question, keep the change minimal and safe, say what you assumed, and finish.' % (job['wait_s'] // 60)}]
                     live.add('info', 'No answer from the owner in %d min; the agent was told to use its judgement and finish.' % (job['wait_s'] // 60))
-                live.flush(force=True, status='running', message='Codex continues')
+                live.resume(message='Codex continues')
             if not notes:
                 t0 = time.time()
                 feedback = on_done(summary)
@@ -740,6 +749,8 @@ class Job(threading.Thread):
                 if feedback and rounds < job['max_rounds']:
                     notes = [{'text': feedback, 'raw': True}]
                     live.add('info', feedback.splitlines()[0][:400])
+                elif not feedback:
+                    notes = live.take()                  # 1.8.3: what the owner wrote during the checks still counts
             if not notes or rounds >= job['max_rounds']:
                 live.add('result', summary[:400])
                 return code, summary, None, ''.join(total_tail)
@@ -816,15 +827,17 @@ class Job(threading.Thread):
         return (124 if timed_out else code), tail
 
     def _wait_for_notes(self, wait_s):
-        """Pause (status waiting_owner already reported) until a note arrives or wait_s passes. Returns seconds waited."""
+        """Pause (the question is asked: Live.ask) until a note arrives or wait_s passes. Returns the seconds waited and the notes.
+        1.8.3: it goes on reporting, which is how notes and a stop reach this machine; before, an answer was read only when the
+        whole wait was over."""
         start = time.time()
-        while time.time() - start < wait_s:
+        while True:
             if self.cancel_event.is_set():
                 raise Cancelled()
-            if self.live.peek():
-                break
-            time.sleep(2)
-        return time.time() - start
+            notes = self.live.notes()
+            if notes or time.time() - start >= wait_s:
+                return time.time() - start, notes
+            time.sleep(0.5)
 
     def _kill(self, p):
         try:
@@ -1300,7 +1313,8 @@ class Live:
     """Progress entries for the owner, reported in batches; the droplet's answer carries the owner's notes."""
     def __init__(self, job_thread, job):
         self.j, self.job = job_thread, job
-        self.pending, self.inbox, self.last, self.turn = [], [], 0.0, 0
+        self.pending, self.last, self.turn = [], 0.0, 0
+        self.question = None                             # 1.8.3: the agent's open question, until resume()
 
     def add(self, kind, text_, name=None):
         e = {'t': kind, 'text': str(text_ or '')[:400], 'at': int(time.time() * 1000)}
@@ -1310,26 +1324,40 @@ class Live:
         if len(self.pending) >= 30:
             self.flush(force=True)
 
-    def flush(self, force=False, status='running', **extra):
-        """Send pending progress when due; return the owner's new notes (also kept in inbox until taken)."""
+    def ask(self, question):
+        """The agent's question to the owner: this report and every one after it says waiting_owner and carries the question.
+        1.8.3: only the first did; the next ordinary report said "running", and the droplet, which looks every 30 s, often never
+        saw that a build was waiting (no BUILD QUESTION message)."""
+        self.question = question
+        self.add('question', question)
+        self.flush(force=True)
+
+    def resume(self, **extra):
+        """The question is settled (answered, or the wait is over)."""
+        self.question = None
+        self.flush(force=True, **extra)
+
+    def notes(self, force=False):
+        """Report when due, then return the owner's notes that have arrived so far, with this report or an earlier one."""
+        self.flush(force=force)
+        return self.take()
+
+    def flush(self, force=False, **extra):
+        """Send pending progress when due. The owner's notes in the answer wait in the build's inbox (Job.report) until taken."""
         if not force and time.time() - self.last < self.job['progress_s']:
-            return self.take()
+            return
         fields = dict(extra)
+        status = 'running'
+        if self.question is not None:
+            status, fields['question'] = 'waiting_owner', self.question
         if self.pending:
             fields['progress'] = self.pending[:60]
             self.pending = self.pending[60:]
-        out = self.j.report(status, **fields)
+        self.j.report(status, **fields)
         self.last = time.time()
-        for n in out.get('notes') or []:
-            if isinstance(n, dict) and str(n.get('text') or '').strip():
-                self.inbox.append({'id': str(n.get('id') or ''), 'text': str(n['text'])[:2000]})
-        return self.take()
-
-    def peek(self):
-        return bool(self.inbox)
 
     def take(self):
-        notes, self.inbox = self.inbox, []
+        notes, self.j.inbox = self.j.inbox, []
         return notes
 
 
