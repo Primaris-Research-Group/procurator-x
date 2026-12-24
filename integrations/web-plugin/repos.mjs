@@ -6,12 +6,17 @@
 // The rule is code, not a sentence in a prompt: with GitHub connected for the repository's owner, a build is not prepared until that
 // repository was read (the broker says what was read, not the model) and the assistant's advice is given; the owner sees both in the
 // BUILD REVIEW, above the goal. When GitHub is not connected for it, or does not answer, the review says so and nothing is blocked.
+import crypto from 'node:crypto';
 import {edition} from './connector-gate.mjs';
 const text = v => ({content: [{type: 'text', text: JSON.stringify(v)}]});
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u2028\u2029\ufeff]/g, '').trim().slice(0, max);
 export const ADVICE_MAX = 1500;
+// One conversation: /new starts another, and there the repository has to be read again.
+export const convo = ctx => crypto.createHash('sha256').update(String(ctx?.sessionKey ?? '') + '\n' + String(ctx?.sessionId ?? '')).digest('hex').slice(0, 16);
+// Told with a packet that carries advice: the owner has just been sent it, and the reply said it all a second time.
+export const DONT_REPEAT = 'The owner already has the review, with your advice and the files you read. Do not repeat them: one short line is enough.';
 
-export const ADVICE = {type: 'string', description: 'What you found in the repository that the owner should know before approving, in plain words, up to 1500 characters: does the task fit the code as it is, which existing tests or open pull requests it touches or contradicts, what is unclear or risky, what you would change. Name files. If all is well, say why. Shown to the owner in the review.'};
+export const ADVICE = {type: 'string', description: 'What you found in the repository that the owner should know before approving, in plain words, 2 to 5 short sentences (at most 600 characters): the verdict first. Does the task fit the code as it is, which existing tests or open pull requests it touches or contradicts, what is unclear or risky, what you would change. Name files. If all is well, say why. Shown to the owner in the review.'};
 export const READ_FIRST = ' FIRST read the repository with github_read (overview, then the files and tests the task touches, and open pull requests), and pass what you found as advice; without it the build is refused. If what you find would change the task (an existing test says the opposite, an open pull request already does it, the goal can be read two ways), tell the owner and ask before you prepare it.';
 
 export const GITHUB_READ = {
@@ -34,11 +39,12 @@ export const GITHUB_READ = {
 export function registerRepos(api, broker) {
   api.registerTool?.(ctx => ctx.agentId === 'main' && edition() === 'x' ? {name: 'github_read', label: 'github_read', description: GITHUB_READ.description,
     parameters: {type: 'object', properties: GITHUB_READ.properties, required: GITHUB_READ.required, additionalProperties: false},
-    async execute(_id, args) { try { ctx.assertInvocationCurrent?.(); return text(await broker('github_read', args ?? {})); } catch (e) { return {...text({error: String(e?.message || e)}), isError: true}; } }} : undefined, {optional: true, name: 'github_read'});
+    async execute(_id, args) { try { ctx.assertInvocationCurrent?.(); return text(await broker('github_read', {...args, by: convo(ctx)})); } catch (e) { return {...text({error: String(e?.message || e)}), isError: true}; } }} : undefined, {optional: true, name: 'github_read'});
 }
 
 // What the review says about the reading. looked: the broker's answer (repo_reader.looked), or null when it could not be asked.
 // Throws, in words the model can act on, when it has to read or advise first.
+const list = v => (Array.isArray(v) ? v : []).map(f => clean(f, 200)).filter(Boolean);
 export function adviceFor(repo, advice, looked) {
   const said = clean(advice, ADVICE_MAX);
   const owner = String(repo).split('/')[0];
@@ -49,7 +55,7 @@ export function adviceFor(repo, advice, looked) {
     throw new Error(`Read ${repo} first: github_read with op overview, then the files and tests this task touches and any open pull request. Then call this again with the same request_id and your advice. Nothing was prepared.`);
   }
   if (said.length < 20) throw new Error(`You read ${repo}; now say in advice what you found that the owner should know before approving (does the task fit the code and its tests, what is unclear or risky, what you would change). Nothing was prepared.`);
-  return {text: said, basis: 'read', files: (Array.isArray(looked.files) ? looked.files : []).map(f => clean(f, 200)).filter(Boolean).slice(0, 60)};
+  return {text: said, basis: 'read', files: [...list(looked.files), ...list(looked.changes)].slice(0, 60)};
 }
 
 // The lines for the review. Nothing for a build that did not come through the assistant (/buildfrom, the dashboard).

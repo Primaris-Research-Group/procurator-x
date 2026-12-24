@@ -66,7 +66,7 @@ tests/test_calc.py expects div(7, 2) == 3.5, so whole numbers break that test. S
 I read this repository first: README.md, src/calc.py, tests/test_calc.py
 ```
 
-The second line comes from PROCURATOR's own record of what was read, not from the model. The approval code covers the packet, not the advice, and the builder gets only the packet: if you like the advice, ask for a new packet that has it. A packet you start yourself (`/buildfrom`, or **Review build** on the dashboard) needs no advice.
+The last line comes from PROCURATOR's own record of what was read in this conversation (what it opened last comes first), not from the model; after `/new` it has to read again. The approval code covers the packet, not the advice, and the builder gets only the packet: if you like the advice, ask for a new packet that has it. A packet you start yourself (`/buildfrom`, or **Review build** on the dashboard) needs no advice.
 
 You can also just ask: "review pull request 5 of x-fixture", "which of my repositories use this library?", "is the plan in docs/ still what the code does?".
 

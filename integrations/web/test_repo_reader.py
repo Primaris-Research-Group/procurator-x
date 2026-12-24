@@ -317,18 +317,33 @@ class Reading(Case):
         self.assertEqual(sum(s[1] == 'codeload.github.com' for s in self.gh.seen), 2)
 
     def test_what_was_read_is_remembered_for_the_build_review(self):
-        self.assertEqual(self.r.looked(ME + '/calc'), {'connected': True, 'covered': True, 'looked': False, 'files': [], 'ops': [], 'error': None})
+        self.assertEqual(self.r.looked(ME + '/calc'), {'connected': True, 'covered': True, 'looked': False, 'files': [], 'changes': [], 'ops': [], 'error': None})
         self.assertFalse(self.r.looked('someone/else')['covered'])
         self.r.call({'op': 'repos'}); self.assertFalse(self.r.looked(ME + '/calc')['looked'], 'a list of names is not reading')
         self.r.call({'op': 'read', 'repo': 'calc', 'paths': ['src/calc.py', 'no.py', '.env']})
         got = self.r.looked('ADA-code/calc')
         self.assertEqual((got['looked'], got['files'], got['ops']), (True, ['src/calc.py'], ['read']), 'only what was really read')
+        self.r.call({'op': 'changes', 'repo': 'calc', 'pr': 7})
+        self.r.call({'op': 'read', 'repo': 'calc', 'paths': ['README.md', 'tests/test_calc.py']})
+        self.r.call({'op': 'read', 'repo': 'calc', 'paths': ['src/calc.py']})
+        got = self.r.looked(ME + '/calc')
+        self.assertEqual((got['files'], got['changes']), (['src/calc.py', 'README.md', 'tests/test_calc.py'], ['pull request 7']), 'opened last comes first; a diff is not a file that was read')
         self.t[0] += R.LOOK_S + 1
         self.assertFalse(self.r.looked(ME + '/calc')['looked'])
         self.gh.over = {'/repos/.*': 500}
         with self.assertRaises(ValueError):
             self.r.call({'op': 'overview', 'repo': 'calc'})
         self.assertIn('GitHub answered 500', self.r.looked(ME + '/calc')['error'])
+
+    def test_a_reading_counts_for_its_own_conversation(self):
+        """Dec 24: after /new the reading of the chat before still counted."""
+        self.r.call({'op': 'read', 'repo': 'calc', 'paths': ['src/calc.py'], 'by': 'chat-one'})
+        self.assertTrue(self.r.looked(ME + '/calc', 'chat-one')['looked'])
+        self.assertFalse(self.r.looked(ME + '/calc', 'chat-two')['looked']); self.assertFalse(self.r.looked(ME + '/calc')['looked'])
+        for i in range(250):
+            self.r._look('a/r%d' % i, op='read', by='x')
+        self.r._look(ME + '/calc', op='files', by='chat-two')
+        self.assertLessEqual(len(self.r.looks), 200); self.assertTrue(self.r.looked(ME + '/calc', 'chat-two')['looked'])
 
     def test_the_broker_action(self):
         old = R._shared.get('x'); R._shared['x'] = self.r

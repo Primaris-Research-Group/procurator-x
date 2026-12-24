@@ -11,17 +11,17 @@ const args = {repo: 'example-user/demo', title: 'Whole numbers', goal: 'Make div
 const ADVICE = 'tests/test_calc.py expects div(7, 2) == 3.5, so this breaks a test. Say whether that test should change.';
 
 function fixture(looked) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repos-')), sent = [], tools = {}, asked = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repos-')), sent = [], tools = {}, asked = [], bys = [], make = {};
   fs.mkdirSync(path.join(dir, 'builders'), {recursive: true});
   fs.writeFileSync(path.join(dir, 'builders', 'mac.json'), JSON.stringify({name: 'mac', label: 'Mac', seen_at: Date.now(), repos: ['example-user/demo'], agents: {claude: true}, branches: {}, contract: 3}));
   const builds = new Builds(dir, async (m, p) => { if (m === 'send') sent.push(p.message); return m === 'sessions.describe' ? {session: {deliveryContext: {channel: 'telegram', to: '100000001'}}} : {}; });
-  builds.looked = async repo => { asked.push(repo); if (looked instanceof Error) throw looked; return looked; };
-  registerBuilds({registerTool: (f, o) => { tools[o.name] = f({agentId: 'main'}); }, registerCommand: () => {}}, builds, () => {});
+  builds.looked = async (repo, by) => { asked.push(repo); bys.push(by); if (looked instanceof Error) throw looked; return looked; };
+  registerBuilds({registerTool: (f, o) => { tools[o.name] = f({agentId: 'main', sessionKey: 'agent:main:main', sessionId: 's1'}); make[o.name] = f; }, registerCommand: () => {}}, builds, () => {});
   clearInterval(globalThis[Symbol.for('procurator.builds.sweep')]);
   const run = async (name, a) => { const r = await tools[name].execute('x', a); return {...JSON.parse(r.content[0].text), failed: r.isError === true}; };
-  return {builds, sent, run, asked, set: v => { looked = v; }};
+  return {builds, sent, run, asked, bys, make, set: v => { looked = v; }};
 }
-const READ = {connected: true, covered: true, looked: true, files: ['src/calc.py', 'tests/test_calc.py'], ops: ['overview', 'read'], error: null};
+const READ = {connected: true, covered: true, looked: true, files: ['src/calc.py', 'tests/test_calc.py'], changes: [], ops: ['overview', 'read'], error: null};
 
 test('no build before the repository was read, and none without advice; then the review carries both', async () => {
   const f = fixture({...READ, looked: false, files: []});
@@ -32,7 +32,7 @@ test('no build before the repository was read, and none without advice; then the
   assert.ok(o.failed); assert.match(o.error, /say in advice what you found/);
   assert.deepEqual([f.sent.length, f.builds.read().jobs.length], [0, 0]);
   o = await f.run('build_prepare', {...args, advice: ADVICE});
-  assert.equal(o.status, 'awaiting_approval');
+  assert.equal(o.status, 'awaiting_approval'); assert.match(o.reply, /Do not repeat them/);
   const lines = f.sent[0].split('\n'), at = lines.indexOf('My advice:');
   assert.equal(lines[at + 1], ADVICE); assert.equal(lines[at + 2], 'I read this repository first: src/calc.py, tests/test_calc.py'); assert.ok(at < lines.indexOf('Goal:'), 'above the goal');
   const r = f.builds.find(f.builds.read(), o.id);
@@ -69,6 +69,14 @@ test('the owner\'s own packet (/buildfrom, the dashboard) needs no advice', asyn
   assert.deepEqual(adviceLines(null), []);
 });
 
+test('Dec 24: a new conversation has to read again; what it opened last comes first, a pull request is named as one', async () => {
+  const f = fixture({...READ, files: ['app/calc.py', 'tests/test_calc.py', 'README.md'], changes: ['pull request 5']});
+  await f.run('build_prepare', {...args, advice: ADVICE});
+  assert.match(f.sent[0], /\nI read this repository first: app\/calc\.py, tests\/test_calc\.py, README\.md, pull request 5\n/);
+  await f.make.build_prepare({agentId: 'main', sessionKey: 'agent:main:main', sessionId: 's2'}).execute('x', {...args, advice: ADVICE});
+  assert.equal(f.bys.length, 2); assert.notEqual(f.bys[0], f.bys[1], '/new is another conversation');
+});
+
 test('advice is plain text of a bounded length', () => {
   const a = adviceFor('a/b', 'x\u0000\u200b' + 'y'.repeat(5000), READ);
   assert.equal(a.text.length, 1500); assert.ok(a.text.startsWith('xy'));
@@ -81,7 +89,8 @@ test('github_read goes to the broker\'s model socket, for the main agent only', 
   assert.equal(reg[0][1].name, 'github_read'); assert.equal(reg[0][0]({agentId: 'phone'}), undefined);
   const t = reg[0][0]({agentId: 'main'});
   assert.equal(JSON.parse((await t.execute('x', {op: 'repos'})).content[0].text).count, 2);
-  assert.deepEqual(calls[0], ['github_read', {op: 'repos'}], 'not the owner socket');
+  assert.equal(calls[0].length, 2, 'not the owner socket'); assert.equal(calls[0][0], 'github_read'); assert.equal(calls[0][1].op, 'repos'); assert.match(calls[0][1].by, /^[0-9a-f]{16}$/);
+  await t.execute('x', {op: 'repos', by: 'mine'}); assert.equal(calls[1][1].by, calls[0][1].by, 'the model cannot name another conversation');
   const bad = await t.execute('x', {op: 'read'});
   assert.ok(bad.isError); assert.match(bad.content[0].text, /No such file/);
   assert.match(GITHUB_READ.description, /cannot change, merge or comment/);
@@ -96,6 +105,6 @@ test('the add-on brings the tool and asks the broker over the owner socket what 
   finally { fs.mkdirSync = mk; clearInterval(globalThis[Symbol.for('procurator.builds.sweep')]); }
   assert.ok(names.includes('github_read'));
   calls.length = 0;
-  assert.deepEqual(await store.looked('a/b'), READ); assert.deepEqual(calls[0], ['github_read', {op: 'looked', repo: 'a/b'}, true]);
+  assert.deepEqual(await store.looked('a/b', 'c1'), READ); assert.deepEqual(calls[0], ['github_read', {op: 'looked', repo: 'a/b', by: 'c1'}, true]);
   assert.match(addon.capabilityLines()[0], /github_read reads every GitHub repository/);
 });

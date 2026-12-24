@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 // PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
 import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
 // 0.3.8: GitHub reading, and the advice that goes with every build the assistant prepares (repos.mjs).
-import {registerRepos, adviceFor, adviceLines, ADVICE, READ_FIRST} from './repos.mjs';
+import {registerRepos, adviceFor, adviceLines, ADVICE, READ_FIRST, DONT_REPEAT, convo} from './repos.mjs';
 let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
@@ -385,14 +385,14 @@ export class Builds {
   }
   // 0.3.8: advise = the build comes from the assistant's own tool: it must have read the repository, and its advice goes in the review.
   // Advice is kept beside the plan, not in it: the approval code covers what the builder does.
-  async prepare(args, {deliver = 'telegram', advise = false} = {}) {
+  async prepare(args, {deliver = 'telegram', advise = false, by = ''} = {}) {
     let said; if (advise) { const {advice, ...rest} = args ?? {}; said = advice; args = rest; }
     const {requestId, plan, mission, step} = args?.master_markdown != null ? validateMasterPlan(args, this.builders()) : validatePlan(args, this.builders());
     const commit = this.pin(plan);
     if (commit) plan.base_commit = commit;
     const hash = digest(plan);
     let advice = null;
-    if (advise && this.looked) advice = adviceFor(plan.repo, said, await this.looked(plan.repo).catch(() => null));
+    if (advise && this.looked) advice = adviceFor(plan.repo, said, await this.looked(plan.repo, by).catch(() => null));
     const j = this.read();
     const same = j.jobs.find(x => x.requestId === requestId);
     if (same) {
@@ -662,6 +662,7 @@ const text = v => ({content: [{type: 'text', text: JSON.stringify(v)}]});
 const OWNER_ANSWERS = 'If the build asks something, only the owner\'s own command answers it: /buildnote ID text (/masteranswer in a master run). You cannot send it or pass an answer on, so do not offer to.';
 
 export function registerBuilds(api, builds, ownerContext) {
+  const told = o => ({...o, questions: OWNER_ANSWERS, ...(builds.looked && o.review_sent ? {reply: DONT_REPEAT} : {})});
   const tools = {
     build_prepare: {description: 'Prepare a code build on one of the owner\'s own machines (their always-on Windows PC or their Mac; Claude Code or Codex with their subscriptions) and send them the exact packet for /buildapprove. The builder clones the repo, works on a new branch, runs the repo\'s tests and opens a DRAFT pull request; nothing is merged or deployed. Only repos a builder allows: call build_status first and use the exact owner/name it lists; never guess a GitHub owner from an email address. If the repo is not allowed yet, tell the owner the exact add-repo command and which machine to run it on (the error names the builders). Write a precise goal and testable acceptance checks; never put passwords, keys or tokens in a build.' + READ_FIRST,
       properties: {advice: ADVICE, repo: {type: 'string', description: 'GitHub owner/name, e.g. example-user/website'}, base: {type: 'string', description: 'Branch to start from (default: the builder\'s setting, usually main)'},
@@ -677,16 +678,16 @@ export function registerBuilds(api, builds, ownerContext) {
         paths: {type: 'array', items: {type: 'string'}, description: 'Optional: only these repo folders/patterns may change (e.g. "src/", "docs/*.md")'},
         max_minutes: {type: 'integer', description: '5-60, default 30'}, request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same packet'},
         mission: {type: 'string', description: 'Optional: the task packet (mission) this build belongs to, e.g. "sandbox"'}, step: {type: 'string', description: 'Optional: the packet step, e.g. "MAIN/s1"; the PR link and test result are written to it as evidence'}},
-      required: ['request_id'], run: async a => ({...await builds.prepare(a, {advise: true}), questions: OWNER_ANSWERS})},
+      required: ['request_id'], run: async (a, ctx) => told(await builds.prepare(a, {advise: true, by: convo(ctx)}))},
     build_status: {description: 'Builders (their Windows PC, their Mac: online, allowed repos, installed agents, models) and recent builds with their pull request links, test results, summaries, and for a running build its live progress and any open question; owner_said is what a build asked and what the owner answered, also after it ended; pass id for one build.',
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
-    master_prepare: {...MASTER_TOOL, description: MASTER_TOOL.description + READ_FIRST, properties: {...MASTER_TOOL.properties, advice: ADVICE}, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}, {advise: true}).then(o => ({...o, questions: OWNER_ANSWERS})); }},
+    master_prepare: {...MASTER_TOOL, description: MASTER_TOOL.description + READ_FIRST, properties: {...MASTER_TOOL.properties, advice: ADVICE}, run: (a, ctx) => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}, {advise: true, by: convo(ctx)}).then(told); }},
   };
   for (const [name, d] of Object.entries(tools)) api.registerTool?.(ctx => ctx.agentId === 'main' ? {name, label: name, description: d.description,
     parameters: {type: 'object', properties: d.properties, required: d.required, additionalProperties: false},
-    async execute(_id, args) { try { ctx.assertInvocationCurrent?.(); return text(await d.run(args ?? {})); } catch (e) { return {...text({error: String(e?.message || e)}), isError: true}; } }} : undefined, {optional: true, name});
+    async execute(_id, args) { try { ctx.assertInvocationCurrent?.(); return text(await d.run(args ?? {}, ctx)); } catch (e) { return {...text({error: String(e?.message || e)}), isError: true}; } }} : undefined, {optional: true, name});
   // Editions (0.30.0): the coding orchestrator ships only in PROCURATOR-X; on a standard box the commands stay registered
   // (so /manual can explain them) but answer with the edition note instead of touching the build store.
   const X_ONLY = 'Code builds are part of PROCURATOR-X, the developer edition. This box runs the standard edition; reinstall with `install.sh --edition x` to add the coding orchestrator.';
@@ -749,7 +750,7 @@ export const addon = Object.freeze({
    buildStore.ownerMessage=text=>broker('owner_message',{text},true).then(r=>r?.sent===true,()=>false);   // 0.34.1: copy buttons on BUILD REVIEW
    buildStore.brokerCall=(action,args)=>broker(action,args,true);   // 0.44.0: dashboard build actions arrive over the owner socket
    buildStore.orchestrate=args=>broker('master_orchestrate',args,true);   // X 0.2.0: a master run's orchestrator, on this droplet's own API key
-   buildStore.looked=repo=>broker('github_read',{op:'looked',repo},true);   // 0.3.8: what the broker read of a repository (repo_reader.py)
+   buildStore.looked=(repo,by)=>broker('github_read',{op:'looked',repo,by},true);   // 0.3.8: what the broker read of a repository (repo_reader.py)
    registerRepos(api,broker);
    const builds=registerBuilds(api,buildStore,ownerContext);
    // A finished build (Nov 6): its coding-agent cost goes to the usage meter and to its packet's budget; the PR becomes step evidence.

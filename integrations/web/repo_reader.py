@@ -396,7 +396,7 @@ class Reader:
     # ---------------------------------------------------------------- what the model can ask
     def call(self, args):
         args = args if isinstance(args, dict) else {}
-        op = args.get('op')
+        op, by = args.get('op'), str(args.get('by') or '')[:64]      # by: the conversation, from the plugin (never from the model)
         if op not in OPS:
             raise ReadError('op is one of: ' + ', '.join(OPS) + '.')
         if op == 'repos':
@@ -406,44 +406,52 @@ class Reader:
         try:
             a, row = self.resolve(args.get('repo'))
         except ReadError as e:
-            self._look(str(args.get('repo') or ''), error=str(e))
+            self._look(str(args.get('repo') or ''), error=str(e), by=by)
             raise
         try:
             out = getattr(self, 'op_' + op)(a, row, args)
         except ReadError as e:
-            self._look(row['name'], error=str(e))
+            self._look(row['name'], error=str(e), by=by)
             raise
         except TooBig:
-            self._look(row['name'], error='too large')
+            self._look(row['name'], error='too large', by=by)
             raise ReadError('GitHub\'s answer is too large. Ask for less (a path, or one pull request).') from None
-        self._look(row['name'], op=op, files=out.pop('_files', None))
+        self._look(row['name'], op=op, files=out.pop('_files', None), change=out.pop('_change', None), by=by)
         return {'op': op, 'repo': row['name'], **out, 'content_trust': TRUST}
 
-    def _look(self, repo, op=None, files=None, error=None):
-        """What was really read of a repository, and when: the build review says it, from here and not from the model's word."""
+    def _look(self, repo, op=None, files=None, error=None, change=None, by=''):
+        """What was really read of a repository, when, and in which conversation (by): the build review says it, from here and not from
+        the model's word. Dec 24, the first real reviews: a reading counted for every conversation of the next two hours, so after /new a
+        build could be prepared unread; and the files of a pull request looked at an hour before stood first in the review's list."""
         with self.lock:
-            v = self.looks.setdefault(repo.lower(), {'at': 0, 'files': [], 'ops': []})
+            key = (repo.lower(), by)
+            v = self.looks.pop(key, None) or {'at': 0, 'files': [], 'changes': [], 'ops': []}
+            self.looks[key] = v                                     # the newest last, so the oldest is dropped below
             if self.now() - max(v['at'], v.get('failed_at', 0)) > LOOK_S:
-                v.update(at=0, files=[], ops=[])
+                v.update(at=0, files=[], changes=[], ops=[])
             if error:
                 v.update(failed_at=self.now(), error=_one(error, 300))
             else:
                 v['at'] = self.now()
                 v['ops'] = [x for x in v['ops'] if x != op] + [op]
-                v['files'] = (v['files'] + [f for f in files or [] if f not in v['files']])[-200:]
+                new = list(dict.fromkeys(files or []))
+                v['files'] = (new + [f for f in v['files'] if f not in new])[:200]          # what was opened last comes first
+                if change:
+                    v['changes'] = ([change] + [c for c in v['changes'] if c != change])[:20]
             while len(self.looks) > 200:
                 self.looks.pop(next(iter(self.looks)))
 
-    def looked(self, repo):
-        """For build_prepare: {connected, covered, looked, files, ops, error}."""
+    def looked(self, repo, by=''):
+        """For build_prepare: {connected, covered, looked, files, changes, ops, error}, for one conversation."""
         repo = str(repo or '')
         have = self._load()
         with self.lock:
-            v = dict(self.looks.get(repo.lower()) or {})
+            v = dict(self.looks.get((repo.lower(), str(by or ''))) or {})
         fresh = bool(v.get('at')) and self.now() - v['at'] <= LOOK_S
         failed = v.get('error') if v.get('failed_at') and self.now() - v['failed_at'] <= FAIL_S and v['failed_at'] > v.get('at', 0) else None
+        got = lambda k: (v.get(k) or []) if fresh else []
         return {'connected': bool(have), 'covered': any(a['account'].lower() == repo.split('/')[0].lower() for a in have), 'looked': fresh,
-                'files': (v.get('files') or []) if fresh else [], 'ops': (v.get('ops') or []) if fresh else [], 'error': failed}
+                'files': got('files'), 'changes': got('changes'), 'ops': got('ops'), 'error': failed}
 
     def op_repos(self, args):
         have = self._load()
@@ -702,7 +710,7 @@ class Reader:
             out['note'] = 'The diff is longer: call again with offset %d.' % out['next_offset']
         parts.append(('Diff' + (' (continued)' if offset else ''), page or '(empty)', None))
         out['text'], more = self._text(parts, name)
-        out['_files'] = [str(f.get('filename')) for f in files[:60]]
+        out['_change'] = 'pull request %d' % out['pr'] if out.get('pr') else 'commit ' + str(head)[:9] if args.get('commit') else '%s...%s' % (out['base'], out['head'])
         if missing:
             out['could_not_read'] = missing
         return self._keys(out, [{k: v for k, v in x.items() if v is not None} for x in keys + [m for m in more if m['file']]])
@@ -820,5 +828,5 @@ def broker_action(action, args, privileged=False):
     a build is prepared: op looked, what was really read of that repository. The model's socket does not know that op."""
     a = args if isinstance(args, dict) else {}
     if privileged and a.get('op') == 'looked':
-        return shared().looked(a.get('repo'))
+        return shared().looked(a.get('repo'), a.get('by'))
     return shared().call(a)
