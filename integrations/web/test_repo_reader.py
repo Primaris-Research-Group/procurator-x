@@ -219,6 +219,22 @@ class Accounts(Case):
                 self.r.call(a)
 
 
+class TokenForm(unittest.TestCase):
+    def test_the_link_asks_only_what_github_takes(self):
+        """Dec 24, the first real use: 366 days was refused (365 is the limit) and the form fell back to 30 days; and a second token
+        may not have the first one's name."""
+        q = lambda *a, **k: urllib.parse.parse_qs(urllib.parse.urlsplit(R.pre_filled(*a, **k)).query)
+        long = 'Primaris-Example-Research-Organization'
+        seen = set()
+        for name, day in ((None, 1798124687), (ME, 1798124687), (ORG, 1798124687), (long, 1798124687), (ORG, 1798124687 + 340 * 86400)):
+            v = q(name, today=day)
+            self.assertLessEqual(int(v['expires_in'][0]), 365)
+            self.assertLessEqual(len(v['name'][0]), 40)
+            self.assertEqual(v.get('target_name'), [name] if name else None)
+            seen.add(v['name'][0])
+        self.assertEqual(len(seen), 5, 'every token has its own name, a renewed one too')
+
+
 class Reading(Case):
     def setUp(self):
         super().setUp()

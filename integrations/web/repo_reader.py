@@ -71,9 +71,12 @@ def _open(req, timeout):
     return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
 
 
-def pre_filled(account=None, days=366):
-    """GitHub's own token form, filled in: read-only, for one account. The owner picks "All repositories" there and generates it."""
-    q = [('name', 'PROCURATOR reads'), ('description', 'Read-only: PROCURATOR reviews code and advises before a build. It cannot change anything.')]
+def pre_filled(account=None, days=364, today=None):
+    """GitHub's own token form, filled in: read-only, for one account. The owner picks "All repositories" there and generates it.
+    From the first real use (Dec 24): GitHub's documentation says up to 366 days, its form refuses more than 365 and falls back to 30;
+    and each token needs a name of its own (40 characters at most), so the account and the day are in it."""
+    day = time.strftime('%y-%m-%d', time.localtime(today))
+    q = [('name', ' '.join(x for x in ('PROCURATOR', (account or '')[:20], day) if x)), ('description', 'Read-only: PROCURATOR reviews code and advises before a build. It cannot change anything.')]
     if account:
         q.append(('target_name', account))
     q += [('expires_in', str(days))] + [(p, 'read') for p in PERMISSIONS]

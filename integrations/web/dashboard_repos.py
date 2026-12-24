@@ -100,6 +100,8 @@ JS = r'''
 (function(){
 document.querySelectorAll('input[data-gh-account]').forEach(i=>{const l=document.getElementById(i.dataset.ghAccount);if(!l)return;
  i.addEventListener('input',()=>{const n=i.value.trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i,'').replace(/[\/@\s]/g,'');
-  l.href=l.dataset.ghBase+(/^[A-Za-z0-9-]{1,39}$/.test(n)?'&target_name='+encodeURIComponent(n):'');});});
+  const u=new URL(l.dataset.ghBase);
+  if(/^[A-Za-z0-9-]{1,39}$/.test(n)){u.searchParams.set('target_name',n);u.searchParams.set('name',u.searchParams.get('name').replace('PROCURATOR','PROCURATOR '+n.slice(0,20)));}
+  l.href=u.href;});});
 })();
 '''
