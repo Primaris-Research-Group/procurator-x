@@ -190,12 +190,12 @@ export function validateMasterPlan(a, builders) {
     paths: master.paths.slice(0, 10), max_minutes: Math.min(60, master.limits.cycle_minutes), master}, mission: null, step: null};
 }
 
-export function masterReview(r, runsOn) {
+export function masterReview(r, runsOn, advice = []) {
   const p = r.plan, m = p.master, L = m.limits, R = m.rigor;
   const window = `${L.share}% of each ${L.window_h}-hour window of your plan`;
   return [`MASTER RUN REVIEW — ${r.id}`,
     `Repo: ${p.repo} (from ${p.base}${p.base_commit ? ' at ' + p.base_commit.slice(0, 12) : ', newest commit when it starts'}) · Claude Code on your plan${p.model ? ' (' + p.model + ')' : ''}`,
-    'Runs on: ' + runsOn, `Title: ${p.title}`, '', 'Goals:', ...m.goals.map(g => `• ${g.id}: ${g.text}`), '',
+    'Runs on: ' + runsOn, `Title: ${p.title}`, ...advice, '', 'Goals:', ...m.goals.map(g => `• ${g.id}: ${g.text}`), '',
     m.checks.length ? `Goal checks (yours, frozen from approval): ${m.checks.map(c => `${c.goal}-${c.name}`).join(', ')}` : 'Goal checks: none in the plan. The planner drafts them first and you approve them (/masterapprove) before any work starts.',
     m.objectives.length ? `Objectives: ${m.objectives.length} from the plan` : 'Objectives: the planner drafts the ledger.',
     `May change: ${m.paths.length ? m.paths.join(', ') : 'any file'} · Never: ${['.procurator/master/', ...m.frozen].join(', ')}`,

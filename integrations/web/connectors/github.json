@@ -1,0 +1,24 @@
+{
+ "manifest_version": 2,
+ "id": "github",
+ "version": "1.0.0",
+ "title": "GitHub (read only)",
+ "description": "Reads the repositories of the owner's connected GitHub accounts and organizations, private ones included: files, code search, pull requests, commits, issues and test runs. Every request is a GET with a read-only token; nothing can be changed.",
+ "class": "general",
+ "source": "core",
+ "plugin": "procurator-web",
+ "auth": {
+  "type": "token"
+ },
+ "tools": {
+  "github_read": {
+   "risk": "read"
+  }
+ },
+ "actions": {
+  "web": [
+   "github_read"
+  ]
+ },
+ "setup": "Dashboard \u203a Builds \u203a GitHub access: one read-only token per account or organization."
+}

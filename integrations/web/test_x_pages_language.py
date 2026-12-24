@@ -46,6 +46,28 @@ class Pages(unittest.TestCase):
         self.assertEqual(P.page(page, 'en'), page)
         self.assertIsNotNone(p.phrase('Approve and queue'))
 
+    def test_github_access_in_spanish(self):
+        """0.3.8: no English sentence of ours is left; the token's own form on GitHub, and what is sent, stay as they are."""
+        import time
+        import dashboard_repos as DR
+        import page_i18n as P
+
+        class One(DR.RepoViews):
+            def __init__(self, rows, can):
+                self._repo_reader = type('R', (), {'accounts': lambda s: rows, 'suggested': lambda s: ['Lab'] if rows else []})()
+                self.can = can
+
+            def need_passkey(self, sid):
+                if not self.can:
+                    raise PermissionError()
+        row = {'account': 'ada', 'repositories': 3, 'private': 1, 'expires': time.time() + 9 * 86400, 'days_left': 9, 'missing': ['issues'], 'refused': False}
+        for view in (One([], True), One([], False), One([row, {**row, 'account': 'old', 'refused': True, 'missing': []}], True)):
+            en = view.github_section('s')
+            es = P.page(en, 'es')
+            words = ' '.join(re.sub(r'<b>[^<]*</b>|<[^>]+>', ' ', es).split())
+            self.assertNotRegex(words, r'\b(the|your|choose|then|account|repositories|token cannot|ends|ended|paste|connect)\b', words)
+            self.assertEqual(re.findall(r'(?:href|name|data-post|data-body|data-gh-\w+)="[^"]*"', en), re.findall(r'(?:href|name|data-post|data-body|data-gh-\w+)="[^"]*"', es))
+
     @unittest.skipUnless(shutil.which('node'), 'no node')
     def test_the_scripts_still_parse(self):
         import dashboard_builds as B

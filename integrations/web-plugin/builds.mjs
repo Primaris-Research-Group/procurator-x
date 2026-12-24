@@ -15,6 +15,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 // PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
 import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
+// 0.3.8: GitHub reading, and the advice that goes with every build the assistant prepares (repos.mjs).
+import {registerRepos, adviceFor, adviceLines, ADVICE, READ_FIRST} from './repos.mjs';
 let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
@@ -381,23 +383,29 @@ export class Builds {
     const heads = this.eligible(plan).filter(b => b.contract >= 2 && b.heads[plan.repo]?.[plan.base]).sort((a, b) => b.heads_at - a.heads_at);
     return heads.length ? heads[0].heads[plan.repo][plan.base] : null;
   }
-  async prepare(args, {deliver = 'telegram'} = {}) {
+  // 0.3.8: advise = the build comes from the assistant's own tool: it must have read the repository, and its advice goes in the review.
+  // Advice is kept beside the plan, not in it: the approval code covers what the builder does.
+  async prepare(args, {deliver = 'telegram', advise = false} = {}) {
+    let said; if (advise) { const {advice, ...rest} = args ?? {}; said = advice; args = rest; }
     const {requestId, plan, mission, step} = args?.master_markdown != null ? validateMasterPlan(args, this.builders()) : validatePlan(args, this.builders());
     const commit = this.pin(plan);
     if (commit) plan.base_commit = commit;
     const hash = digest(plan);
+    let advice = null;
+    if (advise && this.looked) advice = adviceFor(plan.repo, said, await this.looked(plan.repo).catch(() => null));
     const j = this.read();
     const same = j.jobs.find(x => x.requestId === requestId);
     if (same) {
       if (same.hash !== hash) throw new Error('That request_id was already used for a different build; use a new request_id for a revision.');
       if (same.status === 'pending' && same.expiresAt > this.now()) {
+        if (advice) { same.advice = advice; this.save(j); }
         if (deliver === 'telegram') await this.sendReview(same.id);
         return {id: same.id, status: 'awaiting_approval', review_sent: deliver === 'telegram', note: 'Same packet; review re-sent.'};
       }
       return {id: same.id, status: same.status};
     }
     if (j.jobs.filter(x => ACTIVE.includes(x.status) || (x.status === 'pending' && x.expiresAt > this.now())).length >= 5) throw new Error('Five builds are already pending or running; finish or cancel one first.');
-    const r = {id: crypto.randomBytes(8).toString('hex'), requestId, plan, hash, status: 'pending', createdAt: this.now(), expiresAt: this.now() + PENDING_MS, notified: {}, ...(mission ? {mission, step} : {})};
+    const r = {id: crypto.randomBytes(8).toString('hex'), requestId, plan, hash, status: 'pending', createdAt: this.now(), expiresAt: this.now() + PENDING_MS, notified: {}, ...(advice ? {advice} : {}), ...(mission ? {mission, step} : {})};
     j.jobs.push(r); this.save(j);
     if (deliver === 'telegram') await this.sendReview(r.id);
     const online = this.eligible(plan).filter(b => b.online);
@@ -411,11 +419,11 @@ export class Builds {
   }
   review(r) {
     const p = r.plan;
-    if (p.kind === 'master') return masterReview(r, this.runsOn(p));
+    if (p.kind === 'master') return masterReview(r, this.runsOn(p), adviceLines(r.advice));
     return [`BUILD REVIEW — ${r.id}`,
       `Repo: ${p.repo} (from ${p.base}${p.base_commit ? ' at ' + p.base_commit.slice(0, 12) : ', newest commit when it starts'}) · ${AGENTS[p.agent]}${p.model ? ' (' + p.model + ')' : ''}` + (p.review === 'off' ? ' · no independent review' : ` · reviewed by ${p.review && p.review !== 'auto' ? AGENTS[p.review] : 'the other agent'}${p.review_model ? ' (' + p.review_model + ')' : ''}`),
       'Runs on: ' + this.runsOn(p),
-      `Title: ${p.title}`, '', 'Goal:', p.goal,
+      `Title: ${p.title}`, ...adviceLines(r.advice), '', 'Goal:', p.goal,
       ...(p.acceptance.length ? ['', 'Done when:', ...p.acceptance.map(x => '• ' + x)] : []), '',
       'Files it may change: ' + (p.paths.length ? p.paths.join(', ') : 'any file in the repo'),
       `Time limit: ${p.max_minutes} min`, '',
@@ -655,8 +663,8 @@ const OWNER_ANSWERS = 'If the build asks something, only the owner\'s own comman
 
 export function registerBuilds(api, builds, ownerContext) {
   const tools = {
-    build_prepare: {description: 'Prepare a code build on one of the owner\'s own machines (their always-on Windows PC or their Mac; Claude Code or Codex with their subscriptions) and send them the exact packet for /buildapprove. The builder clones the repo, works on a new branch, runs the repo\'s tests and opens a DRAFT pull request; nothing is merged or deployed. Only repos a builder allows: call build_status first and use the exact owner/name it lists; never guess a GitHub owner from an email address. If the repo is not allowed yet, tell the owner the exact add-repo command and which machine to run it on (the error names the builders). Write a precise goal and testable acceptance checks; never put passwords, keys or tokens in a build.',
-      properties: {repo: {type: 'string', description: 'GitHub owner/name, e.g. example-user/website'}, base: {type: 'string', description: 'Branch to start from (default: the builder\'s setting, usually main)'},
+    build_prepare: {description: 'Prepare a code build on one of the owner\'s own machines (their always-on Windows PC or their Mac; Claude Code or Codex with their subscriptions) and send them the exact packet for /buildapprove. The builder clones the repo, works on a new branch, runs the repo\'s tests and opens a DRAFT pull request; nothing is merged or deployed. Only repos a builder allows: call build_status first and use the exact owner/name it lists; never guess a GitHub owner from an email address. If the repo is not allowed yet, tell the owner the exact add-repo command and which machine to run it on (the error names the builders). Write a precise goal and testable acceptance checks; never put passwords, keys or tokens in a build.' + READ_FIRST,
+      properties: {advice: ADVICE, repo: {type: 'string', description: 'GitHub owner/name, e.g. example-user/website'}, base: {type: 'string', description: 'Branch to start from (default: the builder\'s setting, usually main)'},
         agent: {type: 'string', enum: ['claude', 'codex'], description: 'claude = Claude Code (default), codex = OpenAI Codex'},
         model: {type: 'string', description: 'Optional: the model the coding agent should use, as its CLI names it (Claude Code: opus, sonnet, or a full model id; Codex: e.g. gpt-5.3-codex). Empty = the builder\'s default.'},
         review: {type: 'string', enum: ['auto', 'claude', 'codex', 'off'], description: 'Who reviews the diff before the PR opens: auto (default: the other installed agent, else the same one fresh), claude, codex, or off.'},
@@ -669,12 +677,12 @@ export function registerBuilds(api, builds, ownerContext) {
         paths: {type: 'array', items: {type: 'string'}, description: 'Optional: only these repo folders/patterns may change (e.g. "src/", "docs/*.md")'},
         max_minutes: {type: 'integer', description: '5-60, default 30'}, request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same packet'},
         mission: {type: 'string', description: 'Optional: the task packet (mission) this build belongs to, e.g. "sandbox"'}, step: {type: 'string', description: 'Optional: the packet step, e.g. "MAIN/s1"; the PR link and test result are written to it as evidence'}},
-      required: ['request_id'], run: async a => ({...await builds.prepare(a), questions: OWNER_ANSWERS})},
+      required: ['request_id'], run: async a => ({...await builds.prepare(a, {advise: true}), questions: OWNER_ANSWERS})},
     build_status: {description: 'Builders (their Windows PC, their Mac: online, allowed repos, installed agents, models) and recent builds with their pull request links, test results, summaries, and for a running build its live progress and any open question; owner_said is what a build asked and what the owner answered, also after it ended; pass id for one build.',
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
-    master_prepare: {...MASTER_TOOL, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}).then(o => ({...o, questions: OWNER_ANSWERS})); }},
+    master_prepare: {...MASTER_TOOL, description: MASTER_TOOL.description + READ_FIRST, properties: {...MASTER_TOOL.properties, advice: ADVICE}, run: a => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}, {advise: true}).then(o => ({...o, questions: OWNER_ANSWERS})); }},
   };
   for (const [name, d] of Object.entries(tools)) api.registerTool?.(ctx => ctx.agentId === 'main' ? {name, label: name, description: d.description,
     parameters: {type: 'object', properties: d.properties, required: d.required, additionalProperties: false},
@@ -741,6 +749,8 @@ export const addon = Object.freeze({
    buildStore.ownerMessage=text=>broker('owner_message',{text},true).then(r=>r?.sent===true,()=>false);   // 0.34.1: copy buttons on BUILD REVIEW
    buildStore.brokerCall=(action,args)=>broker(action,args,true);   // 0.44.0: dashboard build actions arrive over the owner socket
    buildStore.orchestrate=args=>broker('master_orchestrate',args,true);   // X 0.2.0: a master run's orchestrator, on this droplet's own API key
+   buildStore.looked=repo=>broker('github_read',{op:'looked',repo},true);   // 0.3.8: what the broker read of a repository (repo_reader.py)
+   registerRepos(api,broker);
    const builds=registerBuilds(api,buildStore,ownerContext);
    // A finished build (Nov 6): its coding-agent cost goes to the usage meter and to its packet's budget; the PR becomes step evidence.
    builds.onFinish=async(r,rep)=>{
@@ -754,7 +764,7 @@ export const addon = Object.freeze({
    };
    // A build prepared for a packet step marks that step as waiting for /buildapprove (Phase 3).
    const prepare=builds.prepare.bind(builds);
-   builds.prepare=async a=>{const out=await prepare(a);
+   builds.prepare=async(a,o)=>{const out=await prepare(a,o);
     if(a?.mission&&a?.step&&out?.id&&out.status==='awaiting_approval'){const [thread,step_id]=String(a.step).split('/');
      await broker('mission_thread',{mission:String(a.mission).toLowerCase(),thread,action:'update',step_id,status:'waiting_for_approval',awaiting:'build:'+out.id},true).catch(()=>{});}
     return out;};
@@ -762,7 +772,7 @@ export const addon = Object.freeze({
   },
   // The capability card and the boundaries summary (capabilities.mjs) and the manual section (support.mjs).
   // 0.2.0 (with core 0.59.0): one line, so the card with X stays under core's length check; the full commands are in the manual section.
-  capabilityLines: () => edition() === 'x' ? [`• Builds and master runs (their PC, Mac or workbench box): build_prepare (BUILD.md) or master_prepare (MASTER.md: end goals, frozen checks) → their /buildapprove → a new branch, the repo's tests, ONE draft pull request; they follow with /buildlog or /masterstatus and steer with /buildnote or /masteranswer; build_status, build_cancel. Allowed repos only; nothing merged or deployed; no secrets in a packet.`] : [],
-  boundaryLines: () => ['Code builds (your Windows PC, Mac and workbench box)', '  Asks you: every build and every master run (/buildapprove); goal checks the planner drafted (/masterapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, an API key on the workbench box, running commands on your machines from the server'],
-  manualSections: () => ({builds: ['Code builds', `build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant. Master runs (PROCURATOR-X 0.2.0, the workbench box): master_prepare with a MASTER.md → /buildapprove → cycles until every goal check passes and two rigor passes are clean → one draft pull request. Commands: /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft.`]}),
+  capabilityLines: () => edition() === 'x' ? [`• Code: github_read reads every GitHub repository they connected (read only). Builds and master runs (their PC, Mac or workbench): read the repo, then build_prepare (BUILD.md) or master_prepare (MASTER.md) with your advice → their /buildapprove → a branch, tests, ONE draft pull request; /buildlog, /masterstatus, /buildnote, /masteranswer; build_status, build_cancel. Allowed repos only; nothing merged or deployed.`] : [],
+  boundaryLines: () => ['Code builds (your Windows PC, Mac and workbench box)', '  On its own: reads the GitHub repositories you connected, private ones too (read only); it must read one before it sends you a build for it', '  Asks you: every build and every master run (/buildapprove); goal checks the planner drafted (/masterapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, an API key on the workbench box, running commands on your machines from the server'],
+  manualSections: () => ({builds: ['Code builds', `The assistant reads your GitHub repositories (github_read, read only; connect each account and organization once on the dashboard: Builds, GitHub access) and puts its advice in every BUILD REVIEW it sends. build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant. Master runs (PROCURATOR-X 0.2.0, the workbench box): master_prepare with a MASTER.md → /buildapprove → cycles until every goal check passes and two rigor passes are clean → one draft pull request. Commands: /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft.`]}),
 });

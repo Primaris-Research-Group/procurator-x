@@ -33,7 +33,14 @@
   "Only the owner can act on builds.": "Solo el propietario puede actuar sobre los builds.",
   "Five builds are already pending or running; finish or cancel one first.": "Ya hay cinco builds pendientes o en marcha; termine o cancele uno primero.",
   "No builder set up yet: install a workbench box (or a Windows PC or Mac builder) and register it with sudo procurator machine add NAME KEY --builder.": "Todavía no hay ninguna máquina de builds: instale un servidor de trabajo (o prepare una PC con Windows o una Mac) y regístrela con sudo procurator machine add NOMBRE CLAVE --builder.",
-  "Code builds are part of PROCURATOR-X, the developer edition.": "Los builds de código son parte de PROCURATOR-X, la edición para desarrolladores."
+  "Code builds are part of PROCURATOR-X, the developer edition.": "Los builds de código son parte de PROCURATOR-X, la edición para desarrolladores.",
+  "My advice:": "Mi consejo:",
+  "Verification: verified — the tests passed at this commit": "Verificación: verificado — las pruebas pasaron en este commit",
+  "Verification: verified — the tests passed at this commit, every acceptance check passed": "Verificación: verificado — las pruebas pasaron en este commit y pasaron todas las comprobaciones de aceptación",
+  "Verification: verified — the tests passed at this commit and the review approved": "Verificación: verificado — las pruebas pasaron en este commit y la revisión lo aprobó",
+  "Verification: verified — the tests passed at this commit, every acceptance check passed and the review approved": "Verificación: verificado — las pruebas pasaron en este commit, pasaron todas las comprobaciones de aceptación y la revisión lo aprobó",
+  "I read this repository first: its overview": "Leí primero este repositorio: su resumen",
+  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió"
  },
  "heads": {
   "BUILD REVIEW": "REVISIÓN DE BUILD",
@@ -303,22 +310,6 @@
    "{n} ronda(s) de corrección volvieron a {agent}"
   ],
   [
-   "Verification: verified — the tests passed at this commit",
-   "Verificación: verificado — las pruebas pasaron en este commit"
-  ],
-  [
-   "Verification: verified — the tests passed at this commit, every acceptance check passed",
-   "Verificación: verificado — las pruebas pasaron en este commit y pasaron todas las comprobaciones de aceptación"
-  ],
-  [
-   "Verification: verified — the tests passed at this commit and the review approved",
-   "Verificación: verificado — las pruebas pasaron en este commit y la revisión lo aprobó"
-  ],
-  [
-   "Verification: verified — the tests passed at this commit, every acceptance check passed and the review approved",
-   "Verificación: verificado — las pruebas pasaron en este commit, pasaron todas las comprobaciones de aceptación y la revisión lo aprobó"
-  ],
-  [
    "Verification: NOT VERIFIED — {why}",
    "Verificación: NO VERIFICADO — {why}"
   ],
@@ -485,6 +476,22 @@
   [
    "Done when: every goal check passes and {n} rigor pass(es) in a row find nothing: the suite {r} with no flaky test, a fresh clone, a whole-diff review by a different model, {rest*, }. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified.",
    "Terminado cuando: pasan todas las comprobaciones y {n} revisión(es) rigurosa(s) seguidas no encuentran nada: las pruebas {r} sin resultados inestables, una copia nueva del repositorio, una revisión de todos los cambios por otro modelo, {rest}. El plan pide el laboratorio, que no está disponible en esta versión preliminar: esta ejecución entrega un borrador NO verificado."
+  ],
+  [
+   "I read this repository first: {files} and {n} more",
+   "Leí primero este repositorio: {files} y {n} más"
+  ],
+  [
+   "I read this repository first: {files}",
+   "Leí primero este repositorio: {files}"
+  ],
+  [
+   "I have not read this repository: GitHub access is not connected for {owner} (dashboard: Builds, GitHub access)",
+   "No he leído este repositorio: el acceso a GitHub no está conectado para {owner} (panel: Builds, Acceso a GitHub)"
+  ],
+  [
+   "I have not read this repository: {why}",
+   "No he leído este repositorio: {why}"
   ]
  ]
 }

@@ -28,6 +28,7 @@ import secrets
 import dashboard_assets as A
 from build_actions import BuildActions
 from dashboard_projects import ProjectViews, JS as PROJECTS_JS
+from dashboard_repos import RepoViews, JS as REPOS_JS      # 0.3.8: GitHub access
 import webauthn as W
 
 esc = A.esc
@@ -92,7 +93,7 @@ def D():
     return dashboard
 
 
-class BuildViews(ProjectViews):
+class BuildViews(ProjectViews, RepoViews):
     # ---------------------------------------------------------------- setup
     def builds_init(self):
         """0.46.1: called by dashboard.py for this add-on (addons.py, dashboard.init). Passkeys come from core."""
@@ -101,13 +102,14 @@ class BuildViews(ProjectViews):
     def build_attention_li(self):
         """Overview's inbox items for builds (addons.py, dashboard.attention)."""
         items = self.attention()
-        return ''.join('<li><a href="%s/builds/%s"><b>%s</b>: %s</a> <span class="sub">%s</span></li>' % (D().ROOT, esc(b['id']), esc(why), esc(b['title']), esc(b['repo'])) for b, why in items[:6])
+        return ''.join('<li><a href="%s/builds/%s"><b>%s</b>: %s</a> <span class="sub">%s</span></li>' % (D().ROOT, esc(b['id']), esc(why), esc(b['title']), esc(b['repo'])) for b, why in items[:6]) + self.github_attention_li()
 
     def build_pages(self, rest, query, sid):
         """(body, tab) for a builds page, or None (addons.py, dashboard.pages)."""
         if rest == '/builds':
             pg = (query.get('page') or ['1'])[0]
-            return x_head('Builds') + self.page_builds(int(pg) if pg.isdigit() else 1), 'builds'
+            gh, body = self.github_section(sid), self.page_builds(int(pg) if pg.isdigit() else 1)
+            return x_head('Builds') + (body + gh if self.repo_reader().accounts() else gh + body), 'builds'      # first while nothing is connected
         if re.fullmatch(r'/builds/[a-f0-9]{16}', rest):
             bid = rest.rsplit('/', 1)[1]
             b = self.build(bid) or {}
@@ -190,6 +192,7 @@ class BuildViews(ProjectViews):
              'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if not str(e.get('name') or '').startswith(('master:need', 'master:data'))],
              'verification': self.build_verification(r.get('verification')), 'kind': 'master' if plan.get('kind') == 'master' else 'build',
              'master': self.master_state(r.get('summary')),
+             'advice': self.build_advice(job.get('advice')) if status == 'pending' else None,
              'plan': {k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')} if status == 'pending' else None}
         if status == 'pending':
             bl = builders if builders is not None else self._builder_files()
@@ -197,6 +200,21 @@ class BuildViews(ProjectViews):
             v['eligible'] = [{'name': n, 'label': str(b.get('label') or n)[:30], 'online': self.now() * 1000 - float(b.get('seen_at') or 0) < D().ONLINE_MS,
                               'contract': b.get('contract') if isinstance(b.get('contract'), int) else 1} for n, b in el]
         return v
+
+    @staticmethod
+    def build_advice(a):
+        """0.3.8: the assistant's advice and what it read (repos.mjs adviceFor), only the fields this page shows, checked."""
+        if not isinstance(a, dict) or a.get('basis') not in ('read', 'unread'):
+            return None
+        files = [str(f)[:200] for f in (a.get('files') if isinstance(a.get('files'), list) else [])[:60]]
+        return {'text': str(a.get('text') or '')[:1500], 'read': a['basis'] == 'read', 'files': files, 'why': str(a.get('why') or '')[:300]}
+
+    def advice_html(self, a):
+        if not a:
+            return ''
+        names = ', '.join(a['files'][:6]) + (' and %d more' % (len(a['files']) - 6) if len(a['files']) > 6 else '')
+        from_ = ('I read this repository first: %s' % (names or 'its overview')) if a['read'] else 'I have not read this repository: %s' % a['why']
+        return '%s<p class="sub">%s</p>' % (('<h3>PROCURATOR&#39;s advice</h3><p>%s</p>' % esc(a['text']).replace('\n', '<br>')) if a['text'] else '', esc(from_))
 
     def builds(self, limit=None, offset=0):
         """Every retained build (the plugin keeps 200), newest first; limit/offset page the list."""
@@ -237,6 +255,8 @@ class BuildViews(ProjectViews):
         """None when the path is not a build route (0.46.1: passkey routes moved to dashboard_passkeys.py)."""
         if parts[:2] == ['x', 'projects']:               # X-LAB packet 13
             return self.project_api(method, parts, body, sid)
+        if parts[:2] == ['x', 'github']:                 # 0.3.8: GitHub access (dashboard_repos.py)
+            return self.github_api(method, parts, body, sid)
         if method == 'GET' and parts == ['x', 'terminal-auth']:
             # Caddy's forward_auth for the workbench terminal. 2xx lets the request through; anything else is returned as is.
             if not self.terminal_on():
@@ -370,12 +390,12 @@ class BuildViews(ProjectViews):
                 '<b>Repository</b><span>%s</span><b>Starts from</b><span>%s at %s</span><b>Agent</b><span>%s%s</span><b>Review</b><span>%s</span>'
                 '<b>Builder</b><span>%s</span><b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
                 '<b>Packet</b><span>%s</span><b>Plan digest</b><span><code class="wrap">%s</code></span><b>Expires</b><span>%s</span></div>'
-                '<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s</section>') % (
+                '%s<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s</section>') % (
             esc(b['repo']), esc(b['base']), ('<details class="inline"><summary><code>%s</code></summary><code class="wrap">%s</code></details>' % (esc(b['base_commit'][:12]), esc(b['base_commit']))) if b['base_commit'] else 'the newest commit when it starts (not pinned)', esc(AGENTS.get(b['agent'], b['agent'])), (' (' + esc(b['model']) + ')') if b['model'] else '',
             esc(p.get('review') or 'auto'), builders, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
             esc('the test command saved on %s for this repo (shown in the result)' % (' or '.join(x['label'] for x in el) or 'the builder')),
             (esc(b['mission']) + (' step ' + esc(b['step']) if b['step'] else '')) if b['mission'] else '—', esc(b['hash']), esc(D().when(b['expires'])) if b['expires'] else '—',
-            esc(p.get('goal') or ''), acc, approve)
+            self.advice_html(b.get('advice')), esc(p.get('goal') or ''), acc, approve)
 
     def master_html(self, b):
         m = b.get('master')
@@ -572,4 +592,4 @@ const ap=$('#b-approve');if(ap)ap.addEventListener('click',async()=>{if(ap.disab
 })();
 '''
 
-JS = JS + PROJECTS_JS     # X-LAB packet 13: the project page's actions
+JS = JS + PROJECTS_JS + REPOS_JS     # X-LAB packet 13: the project page's actions

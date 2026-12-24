@@ -10,7 +10,8 @@
       "build_actions_wait": "build_actions:broker_action",
       "build_action_done": "build_actions:broker_action",
       "master_orchestrate": "master_orchestrator:broker_action",
-      "lab_design": "lab_design:broker_action"
+      "lab_design": "lab_design:broker_action",
+      "github_read": "repo_reader:broker_action"
     }
   },
   "dashboard": {
@@ -39,7 +40,8 @@
     ]
   },
   "connectors": [
-    "builds.json"
+    "builds.json",
+    "github.json"
   ],
   "files": [
     "integrations/web/addons/x.json",
@@ -49,6 +51,12 @@
     "integrations/web/test_x_pages_language.py",
     "integrations/web-plugin/builds-language.test.mjs",
     "integrations/web/build_actions.py",
+    "integrations/web/repo_reader.py",
+    "integrations/web/test_repo_reader.py",
+    "integrations/web/dashboard_repos.py",
+    "integrations/web/connectors/github.json",
+    "integrations/web-plugin/repos.mjs",
+    "integrations/web-plugin/repos.test.mjs",
     "integrations/web/dashboard_builds.py",
     "integrations/web/test_dashboard_builds.py",
     "integrations/web/connectors/builds.json",

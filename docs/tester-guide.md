@@ -1,4 +1,4 @@
-# Tester guide: PROCURATOR-X Preview 1 (0.3.7) on a new workbench box
+# Tester guide: PROCURATOR-X Preview 1 (0.3.8) on a new workbench box
 
 This guide takes a new user from a working PROCURATOR droplet to a first verified draft pull request, built on a workbench box of their own. Expect about an hour.
 
@@ -24,7 +24,7 @@ It is the most useful thing you can send back. A blank run sheet: `docs/run-shee
 As root on the PROCURATOR droplet:
 
 ```
-git clone --branch v0.3.7 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.8 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -49,8 +49,8 @@ PROCURATOR first says whether it accepts this release. The script saves what it 
 On the new droplet, as root. Download the installer and the checksums from the release, check the installer, then run it with your PROCURATOR droplet's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.7/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.7/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.8/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.8/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh
 ```

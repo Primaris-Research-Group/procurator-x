@@ -56,6 +56,30 @@ Approve with the whole line (a copy button is under the message):
 
 The code is a hash of the exact packet. A changed packet needs a new review.
 
+### It reads the repository first, and advises you
+
+Since 0.3.8 the assistant reads your GitHub repositories, and a build it prepares is refused until it has read the one the task is for. The **BUILD REVIEW** then shows, above the goal:
+
+```
+My advice:
+tests/test_calc.py expects div(7, 2) == 3.5, so whole numbers break that test. Say whether the test should change too.
+I read this repository first: README.md, src/calc.py, tests/test_calc.py
+```
+
+The second line comes from PROCURATOR's own record of what was read, not from the model. The approval code covers the packet, not the advice, and the builder gets only the packet: if you like the advice, ask for a new packet that has it. A packet you start yourself (`/buildfrom`, or **Review build** on the dashboard) needs no advice.
+
+You can also just ask: "review pull request 5 of x-fixture", "which of my repositories use this library?", "is the plan in docs/ still what the code does?".
+
+**Connect GitHub (once per account and per organization).** On the dashboard, signed in with your passkey: **Builds**, **GitHub access**.
+
+1. Type the name of the account or organization, and press **Make the token on GitHub**. GitHub's form opens filled in, read-only.
+2. Under **Repository access** choose **All repositories**, then **Generate token**. Copy it.
+3. Paste it on the page: **Check and connect**. The page shows how many repositories it sees, and how many are private.
+
+GitHub allows one owner per token, so an organization needs its own; once your account is connected, the page offers the organizations you belong to. An organization can ask an owner to approve the token first; if you own it, GitHub approves it at once. The tokens last a year (the page and the Overview say so two weeks before they end), stay on your PROCURATOR server, and are never shown again. Never paste one in a chat.
+
+**What it cannot do.** It only reads: it cannot push, comment, merge or change a setting, because the tokens cannot and because there is no code for it. Builds are still made by your own machines, with their own token, only in the repositories you allowed there, after your approval. What a repository says is treated as data, like a web page: a file or an issue cannot give the assistant orders. Files that hold keys by their name are not opened, and anything that looks like a key is hidden, with the file and line reported to you.
+
 ## 3. Follow it live
 
 - **Progress.** Every couple of minutes you get a short digest: what the agent said, which files it edited, which commands it ran. `/buildlog ID` shows the last twenty entries at any time; the dashboard's Builds page shows the same live log.

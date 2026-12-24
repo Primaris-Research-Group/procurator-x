@@ -205,7 +205,30 @@
   "· Preview 1.": "· versión preliminar 1.",
   "Code builds": "Builds de código",
   "Kept file": "Archivo guardado",
-  "Where it stands": "Cómo va"
+  "Where it stands": "Cómo va",
+  "GitHub access": "Acceso a GitHub",
+  "PROCURATOR reads your repositories, private ones too, so that it can review the code and advise you before it sends a task. It cannot change anything there: only your own machines build, after you approve. Connect your own account and each organization once.": "PROCURATOR lee sus repositorios, también los privados, para revisar el código y aconsejarle antes de enviar una tarea. No puede cambiar nada allí: solo sus propias máquinas construyen, después de que usted aprueba. Conecte su cuenta y cada organización una sola vez.",
+  "GitHub account or organization": "Cuenta u organización de GitHub",
+  "the name in github.com/NAME": "el nombre en github.com/NOMBRE",
+  "Make the token on GitHub": "Crear el token en GitHub",
+  "The form is already filled in, read-only. Under": "El formulario ya viene lleno, solo de lectura. En",
+  "choose": "elija",
+  ", then": ", luego",
+  ", and copy it.": ", y cópielo.",
+  "Paste it here": "Péguelo aquí",
+  "Check and connect": "Comprobar y conectar",
+  "Connect another account or organization": "Conectar otra cuenta u organización",
+  "Connecting needs a passkey.": "Para conectar hace falta una llave de acceso.",
+  "access ended": "acceso terminado",
+  "GitHub access ended": "El acceso a GitHub terminó",
+  "GitHub access ends soon": "El acceso a GitHub termina pronto",
+  "PROCURATOR's advice": "El consejo de PROCURATOR",
+  "I read this repository first: its overview": "Leí primero este repositorio: su resumen",
+  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió",
+  "That does not look like a GitHub token (they start with github_pat_). Copy it again. Nothing was saved.": "Eso no parece un token de GitHub (empiezan con github_pat_). Cópielo de nuevo. No se guardó nada.",
+  "That is a classic GitHub token, which can also change your repositories. PROCURATOR takes only a read-only one: use the link above. Nothing was saved.": "Ese es un token clásico de GitHub, que también puede cambiar sus repositorios. PROCURATOR solo acepta uno de solo lectura: use el enlace de arriba. No se guardó nada.",
+  "Write the name of the GitHub account or organization, as in github.com/NAME.": "Escriba el nombre de la cuenta u organización de GitHub, como en github.com/NOMBRE.",
+  "This token can see the names of the repositories but not their files. In the GitHub form, Repository permissions need Contents: Read-only. Nothing was saved.": "Este token ve los nombres de los repositorios pero no sus archivos. En el formulario de GitHub, los permisos del repositorio necesitan Contents: Read-only. No se guardó nada."
  },
  "patterns": [
   [
@@ -391,6 +414,58 @@
   [
    "{n} min",
    "{n} min"
+  ],
+  [
+   "{n} repositories, {m} private · until {when}",
+   "{n} repositorios, {m} privados · hasta {when}"
+  ],
+  [
+   "{n} repositories, {m} private",
+   "{n} repositorios, {m} privados"
+  ],
+  [
+   "ends in {n} days",
+   "termina en {n} días"
+  ],
+  [
+   "Stop reading {account}?",
+   "¿Dejar de leer {account}?"
+  ],
+  [
+   "This token cannot read: {what}. Make it again to add that.",
+   "Este token no puede leer: {what}. Créelo de nuevo para añadirlo."
+  ],
+  [
+   "I read this repository first: {files} and {n} more",
+   "Leí primero este repositorio: {files} y {n} más"
+  ],
+  [
+   "I read this repository first: {files}",
+   "Leí primero este repositorio: {files}"
+  ],
+  [
+   "I have not read this repository: GitHub access is not connected for {owner} (dashboard: Builds, GitHub access)",
+   "No he leído este repositorio: el acceso a GitHub no está conectado para {owner} (panel: Builds, Acceso a GitHub)"
+  ],
+  [
+   "I have not read this repository: {why}",
+   "No he leído este repositorio: {why}"
+  ],
+  [
+   "Connected {account}: {n} repositories, {m} of them private. PROCURATOR can read them and change nothing.",
+   "{account} conectado: {n} repositorios, {m} de ellos privados. PROCURATOR puede leerlos y no cambia nada."
+  ],
+  [
+   "Connected {account}: {n} repositories, {m} of them private. PROCURATOR can read them and change nothing. {note}",
+   "{account} conectado: {n} repositorios, {m} de ellos privados. PROCURATOR puede leerlos y no cambia nada. {note}"
+  ],
+  [
+   "Removed. PROCURATOR no longer reads {account}. Delete the token on GitHub too: Settings › Developer settings › Fine-grained tokens.",
+   "Quitado. PROCURATOR ya no lee {account}. Borre también el token en GitHub: Settings › Developer settings › Fine-grained tokens."
+  ],
+  [
+   "This token was made by {login} and cannot read the private repositories of {account}. Nothing was saved.",
+   "Este token lo creó {login} y no puede leer los repositorios privados de {account}. No se guardó nada."
   ]
  ],
  "html": [],

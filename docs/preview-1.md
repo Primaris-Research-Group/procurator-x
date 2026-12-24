@@ -1,14 +1,20 @@
-# PROCURATOR-X 0.3.7: Preview 1
+# PROCURATOR-X 0.3.8: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.7`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, and 0.3.5 to 0.3.7 what the first real builds showed (below) |
+| Version | PROCURATOR-X `0.3.8`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, and 0.3.8 reading your repositories (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.4` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.8: PROCURATOR reads your repositories before it sends a task.**
+- **It sees every GitHub repository you connect**, private ones too, of your own account and of each organization: the files, a search through the code, pull requests with their diffs, issues, commits and test runs. Ask it about your code, or for a review, at any time. Before, it had a repository's name and nothing else.
+- **Every build it prepares comes with its advice.** It must first read the repository; then the **BUILD REVIEW** shows **My advice** above the goal, and which files it read. PROCURATOR's code enforces this and keeps the list of files, not the model. A task that contradicts one of your tests is now found before you approve it, not after the build.
+- **Read only.** One token per account, made from a link that asks for read permissions only; a token that could also write is refused. Files that hold keys (`.env`, `*.pem` ...) are not opened, and a key found in any text is hidden and reported to you.
+- **To turn it on:** `install-x.sh` on the PROCURATOR server, then the dashboard's **Builds** page, **GitHub access**, once per account and organization (`docs/builds.md`, section 2). The workbench needs no change. Until you connect an account, builds work as before and the review says that the repository was not read.
 
 **New in 0.3.7 (from the same builds, run again on 0.3.6):**
 - **Your answers stay with the build.** The reviewer gets them from PROCURATOR, the pull request shows them under **Decided during the build** (in a public repository, to everyone), and the assistant can still tell you what you decided after the build has ended. Before, the reviewer had only the agent's word for it, and the assistant told an owner that his own answer was the builder's invention.
