@@ -149,6 +149,22 @@
    "Qué ocurre: cada ciclo es una sesión nueva de Claude Code en la rama {branch}; se descarta el ciclo que rompa una comprobación o una prueba que ya pasaba, edite una ruta protegida o debilite las pruebas. Al final: UN solo pull request en borrador con el informe. Nada se fusiona ni se despliega."
   ],
   [
+   "Build {id} started on your {on}: {agent} is working on {repo} (“{title}”). I'll message you when the pull request is ready. Stop it: /buildcancel {id2}",
+   "El build {id} empezó en su {on}: {agent} está trabajando en {repo} (“{title}”). Le aviso cuando el pull request esté listo. Para detenerlo: /buildcancel {id2}"
+  ],
+  [
+   "BUILD FAILED — {id} ({repo}, your {on})",
+   "EL BUILD FALLÓ — {id} ({repo}, su {on})"
+  ],
+  [
+   "Change blocked before pushing: outside the allowed paths: {files}. The work stays on your {on} in {dir}.",
+   "Cambio bloqueado antes de subirlo: hay archivos fuera de las rutas permitidas: {files}. El trabajo queda en su {on}, en {dir}."
+  ],
+  [
+   "Change blocked before pushing: {why}. The work stays on your {on} in {dir}.",
+   "Cambio bloqueado antes de subirlo: {why}. El trabajo queda en su {on}, en {dir}."
+  ],
+  [
    "Build {id} started on {on}: {agent} is working on {repo} (“{title}”). I'll message you when the pull request is ready. Stop it: /buildcancel {id2}",
    "El build {id} empezó en {on}: {agent} está trabajando en {repo} (“{title}”). Le aviso cuando el pull request esté listo. Para detenerlo: /buildcancel {id2}"
   ],

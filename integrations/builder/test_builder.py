@@ -199,6 +199,47 @@ class BuilderTest(unittest.TestCase):
     def report(self, build_id):
         return json.load(open(self.t('state', 'procurator-build', 'reports', build_id + '.json')))
 
+    def python_project(self, tracked=None):
+        """A Python project without a .gitignore, whose tests leave __pycache__ behind (Dec 23: the first real builds)."""
+        t = self.t
+        os.makedirs(t('seed', 'tests'))
+        open(t('seed', 'src', 'calc.py'), 'w').write('def add(a, b):\n    return a + b\n')
+        open(t('seed', 'tests', 'test_calc.py'), 'w').write("import sys, unittest\nsys.path.insert(0, 'src')\nimport calc\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(calc.add(2, 3), 5)\n")
+        if tracked:
+            open(t('seed', 'src', 'kept.pyc'), 'w').write(tracked)
+        for c in (['add', '-A'], ['commit', '-qm', 'python'], ['push', '-q', t('remote.git'), 'main']):
+            subprocess.run(['git'] + c, cwd=t('seed'), check=True, env=self.env)
+        self.cfg['repos']['example-user/demo']['test'] = sys.executable + ' -m unittest discover -s tests'
+        json.dump(self.cfg, open(t('builder', 'config.json'), 'w'))
+        self.env.pop('PYTHONDONTWRITEBYTECODE', None)
+        self.env['GIT_CONFIG_GLOBAL'] = os.devnull                # no ignore list of this computer's owner
+
+    def test_python_caches_are_no_part_of_a_change(self):
+        """1.8.2: the tests' own __pycache__ was staged: it went into the pull request, and outside the allowed paths it blocked the build."""
+        self.python_project(tracked='a tracked file')
+        i = self.queue()                                       # only src/ is allowed; running the tests writes tests/__pycache__/
+        out = self.worker('once')
+        r = self.report(i)
+        self.assertEqual((r['status'], r.get('message', '')[:20] if r['status'] == 'failed' else ''), ('done', ''), out.stdout[-800:] + out.stderr[-800:])
+        self.assertEqual(r['files'], ['.procurator/checks/%s/01-hello.sh' % i, 'src/hello.txt'])
+        ls = subprocess.run(['git', '--git-dir', self.t('remote.git'), 'ls-tree', '-r', '--name-only', 'procurator/' + i], capture_output=True, text=True).stdout.split()
+        self.assertEqual([f for f in ls if f.endswith('.pyc')], ['src/kept.pyc'], 'a cache file the project itself tracks is left alone')
+
+    def test_a_cache_the_agent_left_never_stands_in_for_its_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(['git', 'init', '-q', d], check=True)
+            os.makedirs(os.path.join(d, 'a', '__pycache__')); os.makedirs(os.path.join(d, 'b', '__pycache__'))
+            for f in ('a/__pycache__/x.cpython-312.pyc', 'b/__pycache__/y.pyo', 'b/__pycache__/notes.txt', 'top.pyc', 'a/x.py'):
+                open(os.path.join(d, f), 'w').write('x')
+            open(os.path.join(d, '.gitignore'), 'w').write('__pycache__/\n')
+            sys.path.insert(0, HERE)
+            import worker as W
+            self.assertEqual(W.drop_python_caches(d), 3, 'ignored ones too')
+            left = sorted(os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if '.git' + os.sep not in os.path.join(r, f))
+            self.assertEqual(left, ['.gitignore', 'a/x.py', 'b/__pycache__/notes.txt'])
+            self.assertFalse(os.path.exists(os.path.join(d, 'a', '__pycache__')))
+            self.assertEqual(W.drop_python_caches(os.path.join(d, 'nowhere')), 0)
+
     def test_relay_hello_pull_report_contract(self):
         self.assertEqual(self.relay('hello', {'repos': ['example-user/demo'], 'agents': {'claude': True}})['cancel'], [])
         b = json.load(open(self.t('state', 'procurator-build', 'builders', 'mac.json')))

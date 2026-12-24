@@ -663,6 +663,9 @@ class MasterRun:
     def git(self, *args, check=True, timeout=300):
         return self.j.git(*args, check=check, timeout=timeout)
 
+    def stage(self):
+        self.j.stage()                                   # git add -A, without what Python left behind
+
     def head(self):
         return self.git('rev-parse', 'HEAD')[1].strip().splitlines()[-1]
 

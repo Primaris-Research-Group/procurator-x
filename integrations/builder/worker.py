@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, errno, fcntl, fnmatch, glob, hashlib, json, os, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.1'  # 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.2'  # 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -362,6 +362,29 @@ def path_allowed(f, paths):
         if fnmatch.fnmatch(f, p) or f == p or (stem and f.startswith(stem + '/')) or (p.endswith('/') and f.startswith(p)):
             return True
     return False
+
+
+def drop_python_caches(repo, gitbin='git'):
+    """1.8.2: delete the untracked *.pyc / *.pyo files before a change is staged. Running a project's tests writes them, and a project
+    without a .gitignore had them staged: they went into the pull request, or, outside the allowed paths, blocked a correct build. Deleted
+    rather than ignored, so the tests that follow never run a cache the agent left in place of its source. Tracked files are never touched."""
+    try:
+        r = subprocess.run([gitbin, '-C', str(repo), 'ls-files', '-o', '-z', '--', '*.pyc', '*.pyo'], capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    gone = 0
+    for name in r.stdout.decode('utf-8', 'surrogateescape').split('\0') if r.returncode == 0 else []:
+        path = os.path.join(str(repo), name)
+        if not name or not name.endswith(('.pyc', '.pyo')):
+            continue
+        try:
+            os.unlink(path)
+            gone += 1
+            if os.path.basename(os.path.dirname(path)) == '__pycache__':
+                os.rmdir(os.path.dirname(path))            # only when it is empty
+        except OSError:
+            pass
+    return gone
 
 
 def check_changes(files, added_lines, paths):
@@ -828,7 +851,7 @@ class Job(threading.Thread):
         job, v = self.job, self.verification
         v['ran'] = True
         v['checks'], v['tests'] = [], {'status': 'not_run', 'state': 'not_run'}
-        self.git('add', '-A')
+        self.stage()
         _, names = self.git('diff', '--cached', '--name-only', self.base_sha)
         files = [n for n in names.strip().splitlines() if n]
         _, diff = self.git('diff', '--cached', '-U0', self.base_sha, timeout=120)
@@ -854,7 +877,7 @@ class Job(threading.Thread):
             self.report('testing', message='Running ' + job['test'])
             v['tests'] = self.test_round()
             resolve_test_gate(v['checks'], v['tests'])
-            self.git('add', '-A')                        # test runs can create files; the final check_changes runs again in run()
+            self.stage()                        # test runs can create files; the final check_changes runs again in run()
             text_ = test_feedback(v['tests'], job['test'])
             if text_:
                 fb = self._feedback('TESTS', text_)
@@ -1091,6 +1114,11 @@ class Job(threading.Thread):
             self.git('commit', '-q', '-m', 'PROCURATOR build %s: screenshots of the preview' % self.id, check=False)
         return {'status': 'ok' if files else 'failed', 'files': files, 'note': note}
 
+    def stage(self):
+        """Everything the change is, and nothing Python left behind (drop_python_caches)."""
+        drop_python_caches(self.repo_dir, self.gitbin)
+        self.git('add', '-A')
+
     def git(self, *args, check=True, timeout=300):
         return self.run_cmd([self.gitbin, '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'] + list(args), self.repo_dir, timeout, check=check)
 
@@ -1202,7 +1230,7 @@ class Job(threading.Thread):
         v = self.verification
 
         # The gates ran inside the agent loop (self.verify); on the one-shot path (live: false) or an early agent exit they may not have.
-        self.git('add', '-A')
+        self.stage()
         _, names = self.git('diff', '--cached', '--name-only', base_sha)
         files = [n for n in names.strip().splitlines() if n]
         if not files:

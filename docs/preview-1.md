@@ -1,14 +1,20 @@
-# PROCURATOR-X 0.3.4: Preview 1
+# PROCURATOR-X 0.3.5: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.4`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo and 0.3.4 PROCURATOR 0.59 (below) |
+| Version | PROCURATOR-X `0.3.5`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo 0.3.4 PROCURATOR 0.59 and 0.3.5 what the first real builds showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.1` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.2` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.5 (from the first real builds, on a new user's workbench box):**
+- **Python's own cache files are no part of a change** (`__pycache__`, `*.pyc`; builder 1.8.2). Running a project's tests writes them, and a project without a `.gitignore` had them staged: the first build carried them into its pull request, and the second, allowed to change only `app/`, was blocked by one in `tests/`. They are deleted before a change is staged, so the tests also never run a cache in place of its source. A file the project itself tracks is left alone. The same for master runs.
+- The test project has a `.gitignore`.
+- In Spanish, "started on your Workbench", "build failed" and the reason a change was blocked are in Spanish. What the coding agent writes itself is still in English.
+- **To update a builder you already have,** run its installer from this release again. Your tokens and allowed repositories stay. `install-x.sh` on the PROCURATOR server is needed only for the Spanish words; restart the assistant after it: `docker restart -t 60 procurator-openclaw-gateway-1`.
 
 **New in 0.3.4 (PROCURATOR 0.59; builds, master runs and how it looks are unchanged from 0.3.3):**
 - It works with PROCURATOR 0.59.0 and later 0.59 releases. Run PROCURATOR's installer again first, then this one. On PROCURATOR 0.58.8 or 0.58.9, stay on X 0.3.3.
