@@ -360,6 +360,18 @@ class Page(unittest.TestCase):
         st, out = self.req('/api/x/github/remove', {'account': ORG}); self.assertEqual(st, 200, out)
         self.assertEqual([a['account'] for a in self.dash._repo_reader.accounts()], [ME])
 
+    def test_the_model_reaches_it_through_the_broker(self):
+        """The way a tool call takes on the server: the allow-list of the model's socket, the broker, the fences and the vault's filter."""
+        import connectors
+        from guard import model_view
+        old = R._shared.get('x'); R._shared['x'] = self.dash._repo_reader
+        self.addCleanup(lambda: R._shared.pop('x') if old is None else R._shared.update(x=old))
+        self.dash._repo_reader.add(ME, PAT)
+        self.assertIsNone(connectors.Registry(mode='enforce', edition='x').gate('github_read', False, 'web'))
+        out = self.b.vault.redact(model_view(self.b.call('github_read', {'op': 'read', 'repo': 'calc', 'paths': ['README.md']}, False)))
+        self.assertIn('# Calc', out['text']); self.assertEqual(out['text'].count('<untrusted'), 1, 'fenced once')
+        self.assertTrue(self.b.call('github_read', {'op': 'looked', 'repo': ME + '/calc'}, True)['looked'])
+
     def test_the_overview_says_when_a_token_ends(self):
         self.enroll()
         self.gh.expires = time.strftime('%Y-%m-%d 05:00:00 UTC', time.gmtime(time.time() + 5 * 86400))
