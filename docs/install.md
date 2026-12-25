@@ -23,7 +23,13 @@ git clone --branch v0.3.8 https://github.com/Primaris-Research-Group/procurator-
 cd procurator-x && sudo bash install-x.sh
 ```
 
-PROCURATOR first says whether it takes this release, then the script saves what it replaces, copies the add-on's files and restarts PROCURATOR. The dashboard shows a **Builds** tab. It all speaks the language your server already has, English or Spanish (`/language es` in Telegram changes it). `sudo bash install-x.sh --undo` puts back what was there; `--remove` takes the add-on off.
+PROCURATOR first says whether it takes this release ("ok: x fits PROCURATOR …"), then the script saves what it replaces, copies the add-on's files and runs PROCURATOR's own installer in place. That restarts the services, but an assistant that is already running stays as it is, and it reads its programs only when it starts. So restart it once:
+
+```
+docker restart -t 60 procurator-openclaw-gateway-1
+```
+
+After about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`. Send `/new` in Telegram. The dashboard shows a **Builds** tab. It all speaks the language your server already has, English or Spanish (`/language es` in Telegram changes it). `sudo bash install-x.sh --undo` puts back what was there; `--remove` takes the add-on off.
 
 ## 2. The workbench box
 
@@ -61,7 +67,73 @@ sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check
 
 `add-repo` refuses a repository whose default branch is not protected on GitHub. On GitHub's free plan, branch protection needs a **public** repository.
 
+## 5. Let the assistant read your repositories (GitHub access)
+
+The assistant reads a repository before it sends you a build for it, and puts its advice in the review. That needs a second, **read-only** token, typed on the dashboard, never in a chat:
+
+1. Send `/panel` in Telegram, open the link and sign in with your passkey. **Builds**, then **GitHub access**.
+2. Type the name of your account and press **Make the token on GitHub**. GitHub's form opens filled in.
+3. Under **Repository access** choose **All repositories**, then **Generate token**. Copy it.
+4. Paste it on the page: **Check and connect**. The page says how many repositories it sees.
+
+Once per account, and once per organization (the page offers yours). Details and what the token cannot do: `docs/builds.md`, section 2.
+
+**GitHub is connected with these two tokens, not with a browser.** Neither builds nor reading need a sign-in to github.com in the assistant's browser: no vault login, no `/homesignin`, no password.
+
+| Token | Typed where | Can do |
+|---|---|---|
+| The box's | The workbench box's console (step 4) | Write, only in the repositories you allowed with `add-repo` |
+| The assistant's | The dashboard: Builds, GitHub access | Read, every repository of that account |
+
 Then give the assistant a BUILD.md in Telegram ("Build this:" and the file) and approve the review it shows. Builds: `docs/builds.md`. Master runs: `docs/master-runs.md`.
+
+## Update to a newer release
+
+With no build or master run in progress. The server goes first, because the add-on asks the server whether its release is one it works with.
+
+**0. Take a snapshot** of the PROCURATOR server at your provider. The add-on has `--undo`; PROCURATOR itself has no one-command way back.
+
+**1. PROCURATOR itself,** on the PROCURATOR server's console (Core's guide, *Upgrade, back up, uninstall*; `/manual updating` in Telegram). One line; it passes when the last line shows the new release:
+
+```
+curl -fsSL https://raw.githubusercontent.com/Primaris-Research-Group/procurator-core/main/bin/install.sh -o install.sh && sudo bash install.sh --repo https://github.com/Primaris-Research-Group/procurator-core.git && sudo procurator version
+```
+
+**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.8`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
+
+```
+cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh
+```
+
+**3. Restart the assistant,** once for both updates:
+
+```
+docker restart -t 60 procurator-openclaw-gateway-1
+```
+
+After about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`. In Telegram send `/new`, then `/manual releases`: its first line is the release the assistant itself runs.
+
+**4. The workbench box,** on its own console, with your PROCURATOR server's address:
+
+```
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/vNEW/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/vNEW/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
+sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
+sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check
+```
+
+`sha256sum` must print `install-procurator-builder-server.sh: OK`. The check ends with the new builder number and `READY`. The Claude token, the GitHub token, the box's key and the allowed repositories stay, and the box is not registered again: skip the `machine add` line the installer prints.
+
+**5. GitHub access,** if the release you came from had none (before 0.3.8): section 5 above.
+
+| You see | It means | Do this |
+|---|---|---|
+| The Builds page has no **GitHub access**, or the assistant offers to sign in to github.com in a browser | The add-on is older than 0.3.8 | Update (steps 1 to 3), then section 5 |
+| After the update the assistant answers as before | It was not restarted | Step 3 |
+| A build is blocked or fails over `__pycache__` or `.pyc` files | The builder is older than 1.8.2 | Step 4 |
+| "a call may be in progress … Nothing changed" during step 1 or 2 | PROCURATOR skipped only its end-of-call fix, because its call record shows a call that has not ended. Everything else was updated | Core's guide, *Upgrade*: `/callstatus`, then `sudo bash bin/patch-openclaw-endcall.sh` in `/opt/procurator` |
+| A GitHub token that ends after 30 days | It was made with 0.3.8's link, which asked for more days than GitHub's form takes | On GitHub's form choose **Custom** and a date within a year; later releases ask for 364 days |
 
 ## Other builders
 

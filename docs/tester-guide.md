@@ -28,7 +28,13 @@ git clone --branch v0.3.8 https://github.com/Primaris-Research-Group/procurator-
 cd procurator-x && sudo bash install-x.sh
 ```
 
-PROCURATOR first says whether it accepts this release. The script saves what it replaces, copies the add-on's files and restarts PROCURATOR. **Pass:** the dashboard shows the **Builds** tab, with the Preview 1 note at the top. `sudo bash install-x.sh --undo` goes back.
+PROCURATOR first says whether it accepts this release ("ok: x fits PROCURATOR …"). The script saves what it replaces, copies the add-on's files and runs PROCURATOR's installer in place. An assistant that is already running is not restarted by it, so restart it once:
+
+```
+docker restart -t 60 procurator-openclaw-gateway-1
+```
+
+**Pass:** after about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`, and the dashboard shows the **Builds** tab, with the Preview 1 note at the top. `sudo bash install-x.sh --undo` goes back.
 
 **In Spanish:** if the droplet's language is Spanish (`/language es` in Telegram), the script, the build messages and the Builds pages are in Spanish too. Note any sentence that reads badly on the run sheet: no fluent reader has reviewed the wording yet. The box's own installer (section 3) is in English.
 
@@ -89,6 +95,9 @@ On the workbench box:
 3. **Allow the test repository.** `add-repo` refuses a repository whose default branch is not protected:
    `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py add-repo <you>/x-fixture --test "python3 -m unittest discover -s tests -v"`
 4. **Check.** `sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check` prints `PROCURATOR builder 1.8.4` and a line for each tool. Logs: `journalctl -u procurator-builder -f`.
+5. **GitHub access for the assistant.** Not on the box: on the dashboard (`/panel` in Telegram, passkey sign-in), **Builds**, **GitHub access**. Type your account's name, press **Make the token on GitHub**, choose **All repositories**, generate, paste the token on the page and press **Check and connect**. **Pass:** the page says how many repositories it sees, and the assistant answers "Which GitHub repositories can you see?" with your test repository in the list. This token only reads; the one from step 2 is the one that writes. Nobody signs in to github.com in a browser for any of this.
+
+No token goes into a chat, a photo or the run sheet. Write "saved", or the error text.
 
 ## 6. First builds (gate A4)
 
@@ -132,6 +141,21 @@ sudo bash x-report.sh > x-report-$(hostname).txt
 ```
 
 It collects versions, `procurator doctor`, the edition, the builder's status and the end of the install logs. It never includes keys, tokens, mail, transcripts or the contents of your repositories, and it hides anything that looks like a key or token. Read it before you send it with your run sheet.
+
+## 10. Updating to a newer release
+
+When a newer release is out, with no build running. The order matters: PROCURATOR, the add-on, one restart, then the box. `docs/install.md`, *Update to a newer release*, has each line and the table of what you may see.
+
+| Step | Where | Pass |
+|---|---|---|
+| A snapshot of the PROCURATOR droplet | Your provider | It exists |
+| PROCURATOR itself: its installer again | PROCURATOR droplet | The last line shows the new release |
+| The add-on: check out the new tag, `sudo bash install-x.sh` | PROCURATOR droplet | "ok: x fits PROCURATOR …" |
+| Restart the assistant | PROCURATOR droplet | `(healthy)`; `/manual releases` in Telegram shows the new release |
+| The box's installer from the new release, then `worker.py check` | Workbench box | The new builder number and `READY`; tokens and repositories kept |
+| GitHub access, when you come from before 0.3.8 | Dashboard | The page counts your repositories |
+
+Note on the run sheet which release you came from and anything the update asked you.
 
 ## When something goes wrong
 

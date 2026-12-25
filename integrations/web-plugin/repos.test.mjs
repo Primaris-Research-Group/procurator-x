@@ -94,6 +94,10 @@ test('github_read goes to the broker\'s model socket, for the main agent only', 
   const bad = await t.execute('x', {op: 'read'});
   assert.ok(bad.isError); assert.match(bad.content[0].text, /No such file/);
   assert.match(GITHUB_READ.description, /cannot change, merge or comment/);
+  // Dec 25 2026: asked to "connect GitHub", the assistant offered a vault sign-in to github.com. The tool says where the connection is.
+  assert.match(GITHUB_READ.description, /dashboard \(Builds, GitHub access\)/);
+  assert.match(GITHUB_READ.description, /never by a browser or vault sign-in to github\.com and never with a token in chat/);
+  assert.match(GITHUB_READ.description, /procurator_manual section=xsetup/);
 });
 
 test('the add-on brings the tool and asks the broker over the owner socket what was read', async () => {
@@ -107,4 +111,25 @@ test('the add-on brings the tool and asks the broker over the owner socket what 
   calls.length = 0;
   assert.deepEqual(await store.looked('a/b', 'c1'), READ); assert.deepEqual(calls[0], ['github_read', {op: 'looked', repo: 'a/b', by: 'c1'}, true]);
   assert.match(addon.capabilityLines()[0], /github_read reads every GitHub repository/);
+});
+
+test('the manual section the add-on brings says how to set up, connect GitHub and update, for the assistant to guide', () => {
+  const sections = addon.manualSections();
+  assert.deepEqual(Object.keys(sections), ['builds', 'xsetup']);
+  const [title, text] = sections.xsetup;
+  assert.match(title, /set up, connect GitHub, update/);
+  assert.match(text, /^For the assistant: .*You cannot do any of it and must not say you did/);
+  assert.match(text, /Never ask for a token, key or password in chat or in a photo/);
+  // GitHub: the dashboard, with a token; not the browser.
+  assert.match(text, /opens Builds, then GitHub access/);
+  assert.match(text, /never by signing in to github\.com in a browser: no vault login, no \/homesignin and no password/);
+  // The update: the server first, the add-on, one restart, then the box; nothing is registered again.
+  const order = ['/manual updating', 'sudo bash install-x.sh', 'docker restart -t 60 procurator-openclaw-gateway-1', 'install-procurator-builder-server.sh and SHA256SUMS.txt', 'READY'];
+  const at = order.map(w => text.indexOf(w, text.indexOf('UPDATE,')));
+  assert.ok(at.every(i => i > 0) && at.every((i, n) => n === 0 || i > at[n - 1]), at.join(' '));
+  assert.match(text, /nothing is registered again/);
+  // No owner literals: no address, no account name.
+  assert.doesNotMatch(text, /\b\d{1,3}(\.\d{1,3}){3}\b/);
+  // Each paragraph is one line, so a search answers with the paragraph that has the words.
+  assert.equal(text.split('\n').length, 5);
 });

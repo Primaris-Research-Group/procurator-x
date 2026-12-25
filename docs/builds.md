@@ -70,7 +70,7 @@ The last line comes from PROCURATOR's own record of what was read in this conver
 
 You can also just ask: "review pull request 5 of x-fixture", "which of my repositories use this library?", "is the plan in docs/ still what the code does?".
 
-**Connect GitHub (once per account and per organization).** On the dashboard, signed in with your passkey: **Builds**, **GitHub access**.
+**Connect GitHub (once per account and per organization).** On the dashboard (`/panel` in Telegram), signed in with your passkey: **Builds**, **GitHub access**. This is the whole connection: nobody signs in to github.com in the assistant's browser, and no vault login is needed. If the page has no **GitHub access**, the add-on is older than 0.3.8: update it (`docs/install.md`, *Update to a newer release*).
 
 1. Type the name of the account or organization, and press **Make the token on GitHub**. GitHub's form opens filled in, read-only.
 2. Under **Repository access** choose **All repositories**, then **Generate token**. Copy it.

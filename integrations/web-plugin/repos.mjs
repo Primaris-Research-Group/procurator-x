@@ -23,7 +23,9 @@ export const GITHUB_READ = {
   description: 'Read the owner\'s GitHub repositories: all of the accounts and organizations they connected, private ones included. Read only: it cannot change, merge or comment. ' +
     'op repos: list them (query narrows). overview: one repository\'s README, files, open pull requests and issues, latest commits and test runs. files: a folder. read: up to 8 files (paths; start_line to go on). ' +
     'search: text in the code (query, a|b for either; without repo: which files in all repositories have it). changes: a pull request (pr), a commit, or base and head, with the diff. ' +
-    'Use it for every question about their code or repositories, and before every build. Say what you read; never guess what a file holds.',
+    'Use it for every question about their code or repositories, and before every build. Say what you read; never guess what a file holds. ' +
+    'This is how GitHub is connected: when the owner asks to connect GitHub, they do it once on the dashboard (Builds, GitHub access) with a read-only token, ' +
+    'never by a browser or vault sign-in to github.com and never with a token in chat. Setting up or updating PROCURATOR-X: procurator_manual section=xsetup.',
   properties: {op: {type: 'string', enum: ['repos', 'overview', 'files', 'read', 'search', 'changes']},
     repo: {type: 'string', maxLength: 200, description: 'owner/name, or the name alone when only one account has it'},
     ref: {type: 'string', maxLength: 200, description: 'Branch, tag or commit (default: the default branch)'},

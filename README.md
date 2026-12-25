@@ -18,7 +18,7 @@ own where Claude Code runs on your Claude plan) and a MASTER.md of end goals tha
 tightening until every goal check passes and two rigor passes find nothing, with one approval at the start and one draft
 pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
 experiments, team schedules and model-designed scenarios ship as code but are **not available in this preview**.
-Installing: `docs/install.md`; standing up a box step by step, with the checks: `docs/tester-guide.md`.
+Installing, connecting GitHub and updating to a newer release: `docs/install.md`; standing up a box step by step, with the checks: `docs/tester-guide.md`.
 On the web: [how it works](https://procurator.primaris-research.org/x/) and the [user guide](https://procurator.primaris-research.org/x/guide/).
 
 **English and Spanish.** From 0.3.2, `install-x.sh`, the build and master-run messages and the Builds pages use the language
@@ -43,8 +43,9 @@ the builds connector, the Builds tab, the build-action channel, the master-run o
    ```
 
    PROCURATOR first says whether it takes this release; the script then saves what it replaces, copies the add-on's files and
-   restarts PROCURATOR with them. The Builds tab appears on the dashboard. `sudo bash install-x.sh --undo` goes back; `--remove`
-   takes the add-on off.
+   runs PROCURATOR's installer in place. An assistant that is already running is not restarted by it: restart it once with
+   `docker restart -t 60 procurator-openclaw-gateway-1`. The Builds tab appears on the dashboard. `sudo bash install-x.sh --undo`
+   goes back; `--remove` takes the add-on off.
 3. Set up a builder: the workbench box (a second server; its installer is a release asset, `install-procurator-builder-server.sh`,
    with `SHA256SUMS.txt`), or your Mac or Windows PC. Register it with the one line its installer prints, on the PROCURATOR
    droplet's console: `sudo procurator machine add NAME 'KEY' --builder`. Builders pull approved work over their own
