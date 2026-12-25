@@ -19,7 +19,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.8 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.9 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -36,8 +36,8 @@ After about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.8/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.8/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.9/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.9/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```
@@ -99,7 +99,7 @@ With no build or master run in progress. The server goes first, because the add-
 curl -fsSL https://raw.githubusercontent.com/Primaris-Research-Group/procurator-core/main/bin/install.sh -o install.sh && sudo bash install.sh --repo https://github.com/Primaris-Research-Group/procurator-core.git && sudo procurator version
 ```
 
-**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.8`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
+**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.9`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
 
 ```
 cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh
@@ -133,7 +133,7 @@ sudo -u procurator -H python3 ~procurator/Procurator/builder/worker.py check
 | After the update the assistant answers as before | It was not restarted | Step 3 |
 | A build is blocked or fails over `__pycache__` or `.pyc` files | The builder is older than 1.8.2 | Step 4 |
 | "a call may be in progress … Nothing changed" during step 1 or 2 | PROCURATOR skipped only its end-of-call fix, because its call record shows a call that has not ended. Everything else was updated | Core's guide, *Upgrade*: `/callstatus`, then `sudo bash bin/patch-openclaw-endcall.sh` in `/opt/procurator` |
-| A GitHub token that ends after 30 days | It was made with 0.3.8's link, which asked for more days than GitHub's form takes | On GitHub's form choose **Custom** and a date within a year; later releases ask for 364 days |
+| A GitHub token that ends after 30 days | It was made with 0.3.8's link, which asked for more days than GitHub's form takes | On GitHub's form choose **Custom** and a date within a year; 0.3.9 and later ask for 364 days and give each token its own name |
 
 ## Other builders
 

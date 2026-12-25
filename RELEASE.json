@@ -1,7 +1,7 @@
 {
   "product": "PROCURATOR-X",
-  "version": "0.3.8",
-  "numbering": "X's own numbers from 0.2.0 (final build plan, Dec 19 2026: phase A = 0.1.x, phase B = 0.2.0); 0.56.1 followed core's; 0.3.0 = Preview 1 (Dec 21 2026): S01, S02 and S08 on top of X-LAB 01-17; 0.3.1 = Preview 1 for new users (Dec 21 2026): builders registered from the server console (Core 0.58.6), release assets, install gate, x-report.sh; 0.3.2 = the same in Spanish (Dec 21 2026): install-x.sh, build messages and the Builds and Projects pages in the language PROCURATOR has (Core 0.58.8); 0.3.3 = the same with its own logo and the website's look (Dec 21 2026); 0.3.4 = 0.3.3 for Core 0.59 (Dec 22 2026): the Core range and the CI pin only; 0.3.5 = what the first real builds showed (Dec 23 2026): Python's cache files are no part of a change (builder 1.8.2); 0.3.6 = what the first four finished builds showed (Dec 23 2026): a question stays open until it is answered, no note is lost, the verdict comes first (builder 1.8.3); 0.3.7 = the owner's answers stay with the build, and a question waits 60 minutes (Dec 24 2026, builder 1.8.4); 0.3.8 = the assistant reads your GitHub repositories, and advises before every build (Dec 24 2026; the builder is unchanged)",
+  "version": "0.3.9",
+  "numbering": "X's own numbers from 0.2.0 (final build plan, Dec 19 2026: phase A = 0.1.x, phase B = 0.2.0); 0.56.1 followed core's; 0.3.0 = Preview 1 (Dec 21 2026): S01, S02 and S08 on top of X-LAB 01-17; 0.3.1 = Preview 1 for new users (Dec 21 2026): builders registered from the server console (Core 0.58.6), release assets, install gate, x-report.sh; 0.3.2 = the same in Spanish (Dec 21 2026): install-x.sh, build messages and the Builds and Projects pages in the language PROCURATOR has (Core 0.58.8); 0.3.3 = the same with its own logo and the website's look (Dec 21 2026); 0.3.4 = 0.3.3 for Core 0.59 (Dec 22 2026): the Core range and the CI pin only; 0.3.5 = what the first real builds showed (Dec 23 2026): Python's cache files are no part of a change (builder 1.8.2); 0.3.6 = what the first four finished builds showed (Dec 23 2026): a question stays open until it is answered, no note is lost, the verdict comes first (builder 1.8.3); 0.3.7 = the owner's answers stay with the build, and a question waits 60 minutes (Dec 24 2026, builder 1.8.4); 0.3.8 = the assistant reads your GitHub repositories, and advises before every build (Dec 24 2026; the builder is unchanged); 0.3.9 = what the first day of GitHub reading and the first update of a new owner's servers showed (Dec 25 2026): the token link asks for 364 days and names each token, a reading counts for its own conversation, and the manual tells the assistant how X is set up, connected to GitHub and updated (the builder is unchanged)",
   "channel": "preview",
   "kind": "add-on",
   "requires": {
@@ -16,7 +16,7 @@
     "builder-worker": "1.8.4",
     "builder-master": "1.0.0"
   },
-  "status": "Preview 1 for testers: unit, overlay and browser suites on Core 0.59.0 (CI pin); live gate A4 passed on Dec 23 and 24 with builders 1.8.2 and 1.8.3 (five builds, the project owner's workbench box and server); 0.3.7, 0.3.8 and gates G1-G7 still to come",
+  "status": "Preview 1 for testers: unit, overlay and browser suites on Core 0.59.0 (CI pin); live gate A4 passed on Dec 23 and 24 with builders 1.8.2 and 1.8.3 (five builds, the project owner's workbench box and server); GitHub reading (0.3.8) ran live on Dec 24 on that server; on Dec 25 the add-on and the box of a new owner were updated from 0.3.4 to 0.3.8 by the steps now in docs/install.md; 0.3.9 itself and gates G1-G7 still to come",
   "released": null,
   "preview": {
     "name": "Preview 1",

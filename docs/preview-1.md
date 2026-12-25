@@ -1,14 +1,20 @@
-# PROCURATOR-X 0.3.8: Preview 1
+# PROCURATOR-X 0.3.9: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.8`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, and 0.3.8 reading your repositories (below) |
+| Version | PROCURATOR-X `0.3.9`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, and 0.3.9 what its first day and the first update of a new owner's servers showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.4` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.9 (from the first day of GitHub reading, and the first update of a new owner's servers):**
+- **The assistant can guide you through set-up and updates.** Its manual now has the parts of PROCURATOR-X, which token is typed where, how GitHub is connected, and the update in order (the server, the add-on, one restart, the workbench box), with what each step should show: `/manual xsetup`. It gives the steps; it never runs them. Before, asked to "connect GitHub", it could offer a browser sign-in to github.com, which builds do not need.
+- **The GitHub token lasts a year.** The link asked for 366 days; GitHub's form takes at most 365 and fell back to 30. It now asks for 364, and each token gets its own name (the account and the day), as GitHub requires.
+- **A reading counts for its own conversation.** After `/new` the assistant reads the repository again before it prepares a build; the review lists what it opened, last first, and names a pull request as one.
+- **The guides have the restart and the update.** `install-x.sh` does not restart an assistant that is already running, so `docs/install.md` and the tester guide now say to restart it once, and both have the update to a newer release.
 
 **New in 0.3.8: PROCURATOR reads your repositories before it sends a task.**
 - **It sees every GitHub repository you connect**, private ones too, of your own account and of each organization: the files, a search through the code, pull requests with their diffs, issues, commits and test runs. Ask it about your code, or for a review, at any time. Before, it had a repository's name and nothing else.
