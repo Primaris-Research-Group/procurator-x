@@ -45,7 +45,14 @@
   "The run goes on with the other work meanwhile.": "Mientras tanto, la ejecución sigue con el resto del trabajo.",
   "It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.": "No los toca hasta que usted decida; mientras tanto, la ejecución sigue con los demás objetivos.",
   "Allow exactly these files with the entire plain-text line:": "Permita exactamente estos archivos enviando la línea completa:",
-  "Needs: a browser. No builder that allows this repository has one now; it waits until one does.": "Necesita: un navegador. Ahora ninguna máquina que permita este repositorio tiene uno; espera hasta que alguna lo tenga."
+  "Needs: a browser. No builder that allows this repository has one now; it waits until one does.": "Necesita: un navegador. Ahora ninguna máquina que permita este repositorio tiene uno; espera hasta que alguna lo tenga.",
+  "Now: getting the repository ready, less than a minute": "Ahora: preparando el repositorio, menos de un minuto",
+  "Now: Claude Code is planning the run, less than a minute": "Ahora: Claude Code está planificando la ejecución, menos de un minuto",
+  "Now: Claude Code is rewriting the goal checks, less than a minute": "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto",
+  "Now: running the tests, less than a minute": "Ahora: ejecutando las pruebas, menos de un minuto",
+  "Now: running the goal checks, less than a minute": "Ahora: ejecutando las comprobaciones, menos de un minuto",
+  "Now: writing the report and the pull request, less than a minute": "Ahora: escribiendo el informe y el pull request, menos de un minuto",
+  "Now: waiting for your answer (its question is above in this chat)": "Ahora: esperando su respuesta (la pregunta está más arriba en este chat)"
  },
  "heads": {
   "BUILD REVIEW": "REVISIÓN DE BUILD",
@@ -532,6 +539,118 @@
   [
    "• {p} (every file that matches)",
    "• {p} (todos los archivos que coincidan)"
+  ],
+  [
+   "Now: no word from the box for {t} min. It reports every minute while the builder runs.",
+   "Ahora: sin noticias del servidor de trabajo desde hace {t} min. Informa cada minuto mientras el builder funciona."
+  ],
+  [
+   "Now: sleeping until {t}: {why}",
+   "Ahora: durmiendo hasta las {t}: {why}"
+  ],
+  [
+   "Now: getting the repository ready, {t} min",
+   "Ahora: preparando el repositorio, {t} min"
+  ],
+  [
+   "Now: getting the repository ready, less than a minute of at most {m}",
+   "Ahora: preparando el repositorio, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: getting the repository ready, {t} min of at most {m}",
+   "Ahora: preparando el repositorio, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min",
+   "Ahora: Claude Code está planificando la ejecución, {t} min"
+  ],
+  [
+   "Now: Claude Code is planning the run, less than a minute of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, less than a minute of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min",
+   "Ahora: ejecutando las pruebas, {t} min"
+  ],
+  [
+   "Now: running the tests, less than a minute of at most {m}",
+   "Ahora: ejecutando las pruebas, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min of at most {m}",
+   "Ahora: ejecutando las pruebas, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min",
+   "Ahora: ejecutando las comprobaciones, {t} min"
+  ],
+  [
+   "Now: running the goal checks, less than a minute of at most {m}",
+   "Ahora: ejecutando las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min of at most {m}",
+   "Ahora: ejecutando las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute",
+   "Ahora: revisión final, pase {n}, menos de un minuto"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min",
+   "Ahora: revisión final, pase {n}, {t} min"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute of at most {m}",
+   "Ahora: revisión final, pase {n}, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min of at most {m}",
+   "Ahora: revisión final, pase {n}, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min",
+   "Ahora: escribiendo el informe y el pull request, {t} min"
+  ],
+  [
+   "Now: writing the report and the pull request, less than a minute of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, {t} min, de {m} como máximo"
   ]
  ]
 }

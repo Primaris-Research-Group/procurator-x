@@ -241,6 +241,21 @@ export function masterReview(r, runsOn, advice = [], needs = []) {
     'Approve within 30 minutes with the entire plain-text line:', `/buildapprove ${r.id} ${r.hash}`, `Cancel: /buildcancel ${r.id}`].join('\n');
 }
 
+// 0.3.12 (builder 1.8.8): what a run is doing now, in the same words as the box's own `master status` (master.py NOW).
+const NOW = {start: 'getting the repository ready', plan: 'Claude Code is planning the run', redraft: 'Claude Code is rewriting the goal checks', agent: 'Claude Code is working on {o} (cycle {n})',
+  tests: 'running the tests', checks: 'running the goal checks', rigor: 'final review, pass {n}', finish: 'writing the report and the pull request'};
+const span = (ms, most) => { const n = Math.floor(ms / 60000); return (n > 0 ? `${n} min` : 'less than a minute') + (most ? ` of at most ${most}` : ''); };
+const QUIET_MS = 5 * 60000;      // a builder reports every minute; after five without a word that is what to say
+// status: the build's own status; seen: when the box last reported (ms).
+export function nowLine(st, clock, {status = '', seen = 0, now = Date.now()} = {}) {
+  if (['done', 'failed', 'cancelled', 'expired', 'rejected'].includes(status)) return '';
+  if (seen && now - seen > QUIET_MS) return `Now: no word from the box for ${span(now - seen)}. It reports every minute while the builder runs.`;
+  if (st?.sleep_until > now) return `Now: sleeping until ${clock(st.sleep_until)}: ${st.sleep_why}`;
+  if (status === 'waiting_owner') return 'Now: waiting for your answer (its question is above in this chat)';
+  const a = st?.doing;
+  return a ? `Now: ${NOW[a.kind].replace('{o}', a.objective || 'the objective').replace('{n}', a.n || 1)}, ${span(now - a.since, a.minutes)}` : '';
+}
+
 // The box's MASTER-STATE summary line.
 export function masterState(summary) {
   const s = String(summary ?? '');
@@ -250,15 +265,16 @@ export function masterState(summary) {
   const n = x => typeof x === 'number' && Number.isFinite(x) ? x : 0;
   const objectives = (Array.isArray(v.o) ? v.o : []).slice(0, 40).filter(o => Array.isArray(o) && o.length === 4)
     .map(o => ({id: clean(o[0], 16), status: {o: 'open', d: 'done', p: 'parked'}[o[1]] ?? '?', attempts: n(o[2]), title: clean(o[3], 60)}));
-  const gp = Array.isArray(v.gp) && v.gp.length === 2 ? v.gp : [0, 0];
+  const gp = Array.isArray(v.gp) && v.gp.length === 2 ? v.gp : [0, 0], w = v.nw && typeof v.nw === 'object' ? v.nw : null;
   return {phase: clean(v.ph, 12), cycle: n(v.c), kept: n(v.k), discarded: n(v.x), clean_passes: n(v.cp), checks_passing: n(gp[0]), checks_total: n(gp[1]),
-    sleep_until: n(v.sl) * 1000, sleep_why: clean(v.why, 80), agent_min: n(v.am), budget_min: n(v.ab), objectives, more: n(v.more)};
+    sleep_until: n(v.sl) * 1000, sleep_why: clean(v.why, 80), agent_min: n(v.am), budget_min: n(v.ab), objectives, more: n(v.more),
+    ...(w && Object.hasOwn(NOW, w.k) ? {doing: {kind: w.k, since: n(w.s) * 1000, n: n(w.n), objective: GID.test(w.o ?? '') ? w.o : '', minutes: n(w.m)}} : {})};
 }
 
-export function statusText(r, st, clock) {
+export function statusText(r, st, clock, about = {}) {
   if (!st) return `Master run ${r.id} (${r.plan.title}): ${r.status.replace(/_/g, ' ')}. No state from the box yet.`;
-  const phase = {setup: 'setting up', cycles: 'building', rigor: 'rigor pass', finish: 'finishing', done: 'done'}[st.phase] ?? st.phase;
-  return [`Master run ${r.id} · ${r.plan.title} · ${r.plan.repo}`,
+  const phase = {setup: 'setting up', cycles: 'building', rigor: 'rigor pass', finish: 'finishing', done: 'done'}[st.phase] ?? st.phase, doing = nowLine(st, clock, {status: r.status, ...about});
+  return [`Master run ${r.id} · ${r.plan.title} · ${r.plan.repo}`, ...(doing ? [doing] : []),
     `${phase} · cycle ${st.cycle} (${st.kept} kept, ${st.discarded} discarded) · goal checks ${st.checks_passing}/${st.checks_total} · clean rigor passes ${st.clean_passes}`,
     `Plan window: ${st.agent_min} of ${st.budget_min} min of agent time` + (st.sleep_until > Date.now() ? ` · sleeping until ${clock(st.sleep_until)}: ${st.sleep_why}` : ''),
     '', ...st.objectives.map(o => `${o.status === 'done' ? '✔' : o.status === 'parked' ? '⏸' : '•'} ${o.id} ${o.title}${o.attempts ? ` (${o.attempts} attempts)` : ''}`),

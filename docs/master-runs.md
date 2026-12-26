@@ -99,6 +99,8 @@ JS
 - **When GitHub refuses the run's branch** (0.3.10), the run stops and says why. A run that adds a file under
   `.github/workflows/` needs the box's token to have the **Workflows** permission for that repository; without it GitHub
   refuses the upload. Change the token on GitHub, then `/mastercontinue ID`.
+- `/masterstatus ID` starts with what the run is doing **now** and since when (0.3.12): the cycle and its objective, the tests, the final review; or that it
+  sleeps, waits for your answer, or that the box has not been heard from for five minutes. The journal only gets a line when a cycle ends.
 - Once a day: a short digest of the day, and a reminder for each parked objective.
 - The dashboard's Builds tab shows a **Master run** card: phase, cycles kept and discarded, goal checks passing,
   agent time used in the window, sleeping and why, and each objective.

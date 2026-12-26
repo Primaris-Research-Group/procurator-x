@@ -515,5 +515,43 @@ class ScopeChange(Fixture):
             self.assertEqual(run.inbox, want)
 
 
+@only_own
+class WhatItIsDoing(Fixture):
+    """Dec 26: five minutes into a cycle, `master status` looked exactly as before it. The owner could not tell a run that works from one that hangs."""
+
+    def status(self, i):
+        out = self.worker('master', 'status', i).stdout
+        return next(l for l in out.splitlines() if l.startswith('Now: '))
+
+    def test_status_says_what_the_run_does_from_the_first_minute_to_the_end(self):
+        i = self.queue_master(master=self.master_plan())
+        p = self.start(FAKE_SLOW='cycle 2')
+        self.until(self.slow_pid, p)
+        self.assertRegex(self.status(i), r'^Now: Claude Code is working on o1 \(cycle 2\), less than a minute of at most 5\.   \(this box says \d\d:\d\d \S+\)$')
+        self.until(lambda: '"nw":{"k":"agent"' in self.report(i).get('summary', ''), p)
+        nw = json.loads(self.report(i)['summary'].split(' ', 1)[1])['nw']
+        self.assertEqual({k: nw[k] for k in ('k', 'n', 'o', 'm')}, {'k': 'agent', 'n': 2, 'o': 'o1', 'm': 5}); self.assertLess(abs(time.time() - nw['s']), 60)
+        p.kill(); p.wait(20); os.kill(self.slow_pid(), signal.SIGKILL)
+        self.assertIn('Now: nothing: the builder that ran it is not running. When it starts, the run goes on by itself.', self.status(i))
+        self.assertEqual(self.worker('once', timeout=170).returncode, 0)
+        self.assertEqual(self.report(i)['status'], 'done')
+        self.assertTrue(self.status(i).startswith('Now: finished (done). https://github.com/example-user/demo/pull/7'), self.status(i))
+
+    def test_waiting_sleeping_and_a_run_of_an_older_builder(self):
+        M, d, t = master(), self.t('run'), time.time()
+        os.makedirs(d)
+        st = {'phase': 'cycles'}
+        self.assertEqual(M.now_line(d, st, t), 'working (this builder does not say on what).')
+        json.dump({'k': 'agent', 'n': 14, 'o': 'o9', 'm': 35, 's': int(t) - 330, 'pid': os.getpid()}, open(os.path.join(d, 'activity.json'), 'w'))
+        self.assertEqual(M.now_line(d, st, t), 'Claude Code is working on o9 (cycle 14), 5 min of at most 35.')
+        self.assertIn('waiting for you: Master run x is waiting', M.now_line(d, dict(st, awaiting='Master run x is waiting on'), t))
+        self.assertRegex(M.now_line(d, dict(st, sleep={'until': t + 600, 'why': 'quiet hours (22:00-06:00)'}), t), r'^sleeping until \w{3} \d\d:\d\d: quiet hours \(22:00-06:00\)\. It goes on by itself\.$')
+        for bad in ('', '[]', '{"k": "agent"}', '{"pid": "x"}'):
+            open(os.path.join(d, 'activity.json'), 'w').write(bad)
+            self.assertIn('working', M.now_line(d, st, t), bad)
+        self.assertEqual([M.now_words({'k': k, 's': t, 'n': 1, 'o': 'o1'}, t) == '' for k in M.NOW], [False] * 8)
+        self.assertEqual(M.now_words({'k': 'nonsense', 's': t}, t), '')
+
+
 if __name__ == '__main__':
     unittest.main()

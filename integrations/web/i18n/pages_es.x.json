@@ -232,7 +232,14 @@
   "Reference files": "Archivos de referencia",
   "Copied to the builder for this build, where the agent reads them. Your approval covers exactly these files.": "Se copian al builder para este build, donde el agente los lee. Su aprobación cubre exactamente estos archivos.",
   "Needs": "Necesita",
-  "a browser: no builder that allows this repository has one now, so it waits": "un navegador: ahora ninguna máquina que permita este repositorio tiene uno, así que espera"
+  "a browser: no builder that allows this repository has one now, so it waits": "un navegador: ahora ninguna máquina que permita este repositorio tiene uno, así que espera",
+  "Now": "Ahora",
+  "getting the repository ready, less than a minute": "preparando el repositorio, menos de un minuto",
+  "Claude Code is planning the run, less than a minute": "Claude Code está planificando la ejecución, menos de un minuto",
+  "Claude Code is rewriting the goal checks, less than a minute": "Claude Code está reescribiendo las comprobaciones, menos de un minuto",
+  "running the tests, less than a minute": "ejecutando las pruebas, menos de un minuto",
+  "running the goal checks, less than a minute": "ejecutando las comprobaciones, menos de un minuto",
+  "writing the report and the pull request, less than a minute": "escribiendo el informe y el pull request, menos de un minuto"
  },
  "patterns": [
   [
@@ -474,6 +481,110 @@
   [
    "a browser: {b} has {v}",
    "un navegador: {b} tiene {v}"
+  ],
+  [
+   "getting the repository ready, {t} min",
+   "preparando el repositorio, {t} min"
+  ],
+  [
+   "getting the repository ready, less than a minute of at most {m}",
+   "preparando el repositorio, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "getting the repository ready, {t} min of at most {m}",
+   "preparando el repositorio, {t} min, de {m} como máximo"
+  ],
+  [
+   "Claude Code is planning the run, {t} min",
+   "Claude Code está planificando la ejecución, {t} min"
+  ],
+  [
+   "Claude Code is planning the run, less than a minute of at most {m}",
+   "Claude Code está planificando la ejecución, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Claude Code is planning the run, {t} min of at most {m}",
+   "Claude Code está planificando la ejecución, {t} min, de {m} como máximo"
+  ],
+  [
+   "Claude Code is rewriting the goal checks, {t} min",
+   "Claude Code está reescribiendo las comprobaciones, {t} min"
+  ],
+  [
+   "Claude Code is rewriting the goal checks, less than a minute of at most {m}",
+   "Claude Code está reescribiendo las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Claude Code is rewriting the goal checks, {t} min of at most {m}",
+   "Claude Code está reescribiendo las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Claude Code is working on {o} (cycle {n}), less than a minute",
+   "Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto"
+  ],
+  [
+   "Claude Code is working on {o} (cycle {n}), {t} min",
+   "Claude Code está trabajando en {o} (ciclo {n}), {t} min"
+  ],
+  [
+   "Claude Code is working on {o} (cycle {n}), less than a minute of at most {m}",
+   "Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Claude Code is working on {o} (cycle {n}), {t} min of at most {m}",
+   "Claude Code está trabajando en {o} (ciclo {n}), {t} min, de {m} como máximo"
+  ],
+  [
+   "running the tests, {t} min",
+   "ejecutando las pruebas, {t} min"
+  ],
+  [
+   "running the tests, less than a minute of at most {m}",
+   "ejecutando las pruebas, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "running the tests, {t} min of at most {m}",
+   "ejecutando las pruebas, {t} min, de {m} como máximo"
+  ],
+  [
+   "running the goal checks, {t} min",
+   "ejecutando las comprobaciones, {t} min"
+  ],
+  [
+   "running the goal checks, less than a minute of at most {m}",
+   "ejecutando las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "running the goal checks, {t} min of at most {m}",
+   "ejecutando las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "final review, pass {n}, less than a minute",
+   "revisión final, pase {n}, menos de un minuto"
+  ],
+  [
+   "final review, pass {n}, {t} min",
+   "revisión final, pase {n}, {t} min"
+  ],
+  [
+   "final review, pass {n}, less than a minute of at most {m}",
+   "revisión final, pase {n}, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "final review, pass {n}, {t} min of at most {m}",
+   "revisión final, pase {n}, {t} min, de {m} como máximo"
+  ],
+  [
+   "writing the report and the pull request, {t} min",
+   "escribiendo el informe y el pull request, {t} min"
+  ],
+  [
+   "writing the report and the pull request, less than a minute of at most {m}",
+   "escribiendo el informe y el pull request, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "writing the report and the pull request, {t} min of at most {m}",
+   "escribiendo el informe y el pull request, {t} min, de {m} como máximo"
   ]
  ],
  "html": [],

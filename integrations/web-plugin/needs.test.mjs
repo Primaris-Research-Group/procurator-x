@@ -182,3 +182,40 @@ test('the review of a plan with limits on what it may change says that it can as
   await f.master(md());
   assert.ok(f.sent.at(-1).includes('If other files must change too, it asks you with the exact paths (SCOPE CHANGE) and leaves them alone until you approve.'));
 });
+
+// ---------------------------------------------------------------------------------------------------- what it is doing now
+test('/masterstatus says what the run is doing, in the words the box itself uses', async () => {
+  const words = JSON.parse(spawnSync('python3', ['-c', 'import sys,json,time\nsys.path.insert(0,sys.argv[1])\nimport master as M\nprint(json.dumps({k: M.now_words({"k": k, "s": 1000, "n": 3, "o": "o9", "m": 35 if k == "agent" else 0}, 1000 + 330) for k in M.NOW}))', BUILDER], {encoding: 'utf8', env: {...process.env, PYTHONDONTWRITEBYTECODE: '1'}}).stdout);
+  const clock = () => '6:00 PM', now = 1330000;
+  for (const [k, want] of Object.entries(words)) {
+    const st = M.masterState('MASTER-STATE ' + JSON.stringify({ph: 'cycles', nw: {k, s: 1000, n: 3, o: 'o9', ...(k === 'agent' ? {m: 35} : {})}}));
+    assert.equal(M.nowLine(st, clock, {status: 'running', now}), 'Now: ' + want);
+  }
+  assert.equal(Object.keys(words).length, 8);
+  assert.equal(words.agent, 'Claude Code is working on o9 (cycle 3), 5 min of at most 35');
+  const st = M.masterState('MASTER-STATE ' + JSON.stringify({ph: 'cycles', sl: 2000, why: 'quiet hours', nw: {k: 'agent', s: 1000}}));
+  assert.equal(M.nowLine(st, clock, {status: 'running', now}), 'Now: sleeping until 6:00 PM: quiet hours');
+  assert.equal(M.nowLine({...st, sleep_until: 0}, clock, {status: 'waiting_owner', now}), 'Now: waiting for your answer (its question is above in this chat)');
+  assert.equal(M.nowLine(st, clock, {status: 'running', seen: now - 12 * 60000, now}), 'Now: no word from the box for 12 min. It reports every minute while the builder runs.');
+  for (const status of ['done', 'failed', 'cancelled']) assert.equal(M.nowLine(st, clock, {status, seen: 1, now}), '');
+  for (const nw of [undefined, 'x', {k: 'constructor'}, {k: 'rm -rf'}]) assert.equal(M.nowLine(M.masterState('MASTER-STATE ' + JSON.stringify({ph: 'cycles', nw})), clock, {status: 'running', now}), '', 'an older builder, or nonsense: nothing is said');
+});
+
+test('/masterstatus through the command, and in Spanish', async () => {
+  const f = await running(), at = Math.floor(f.builds.now() / 1000);
+  f.report({summary: 'MASTER-STATE ' + JSON.stringify({ph: 'cycles', c: 13, nw: {k: 'agent', s: at - 330, n: 14, o: 'o9', m: 35}}), updated_at: f.builds.now()});
+  await f.builds.sweep();
+  const text = await f.run('masterstatus', f.id);
+  assert.equal(text.split('\n')[1], 'Now: Claude Code is working on o9 (cycle 14), 5 min of at most 35');
+  const i18n = await import('./i18n.mjs').catch(() => null);
+  if (i18n && i18n.tr('SCOPE CHANGE — a', 'es') !== 'SCOPE CHANGE — a')
+    for (const [en, es] of [[text.split('\n')[1], 'Ahora: Claude Code está trabajando en o9 (ciclo 14), 5 min, de 35 como máximo'], ['Now: running the tests, less than a minute', 'Ahora: ejecutando las pruebas, menos de un minuto'],
+      ['Now: waiting for your answer (its question is above in this chat)', 'Ahora: esperando su respuesta (la pregunta está más arriba en este chat)']]) assert.equal(i18n.tr(en, 'es'), es);
+});
+
+test('a build that waits for the owner says that it is not approved', async () => {
+  const f = fixture(box({features: HAS})), out = await f.master(md());
+  assert.match(f.builds.status(out.id).build.approval, /^NOT approved\. Nothing runs until the owner sends the \/buildapprove line/);
+  f.builds.approve(out.id, f.builds.find(f.builds.read(), out.id).hash);
+  assert.equal(f.builds.status(out.id).build.approval, undefined);
+});

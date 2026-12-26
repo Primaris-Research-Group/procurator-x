@@ -157,7 +157,18 @@ class BuildViews(ProjectViews, RepoViews):
         return {'phase': str(v.get('ph') or '')[:12], 'cycle': int(num(v.get('c'))), 'kept': int(num(v.get('k'))), 'discarded': int(num(v.get('x'))),
                 'clean_passes': int(num(v.get('cp'))), 'checks_passing': int(num(gp[0])), 'checks_total': int(num(gp[1])), 'sleep_until': num(v.get('sl')),
                 'sleep_why': str(v.get('why') or '')[:80], 'agent_min': num(v.get('am')), 'budget_min': num(v.get('ab')), 'objectives': objs,
-                'more': int(num(v.get('more'))), 'awaiting': str(v.get('q') or '')[:60]}
+                'more': int(num(v.get('more'))), 'awaiting': str(v.get('q') or '')[:60], 'doing': BuildViews.doing(v.get('nw'))}
+
+    # 0.3.12 (builder 1.8.8): what a run is doing now, in the words of the box's own `master status` (master.py NOW).
+    NOW = {'start': 'getting the repository ready', 'plan': 'Claude Code is planning the run', 'redraft': 'Claude Code is rewriting the goal checks', 'agent': 'Claude Code is working on %(o)s (cycle %(n)d)',
+           'tests': 'running the tests', 'checks': 'running the goal checks', 'rigor': 'final review, pass %(n)d', 'finish': 'writing the report and the pull request'}
+
+    @staticmethod
+    def doing(w):
+        if not isinstance(w, dict) or w.get('k') not in BuildViews.NOW or not isinstance(w.get('s'), (int, float)):
+            return None
+        n = w.get('n') if isinstance(w.get('n'), int) else 1
+        return {'text': BuildViews.NOW[w['k']] % {'o': str(w.get('o') or 'the objective')[:16], 'n': n}, 'since': w['s'], 'minutes': w['m'] if isinstance(w.get('m'), int) else 0}
 
     def _view(self, job, builders=None):
         jid = str(job.get('id') or '')
@@ -431,16 +442,20 @@ class BuildViews(ProjectViews, RepoViews):
         if m['sleep_until'] and m['sleep_until'] > self.now():
             sleep = '<div class="msg">Sleeping until %s: %s.</div>' % (esc(D().when(m['sleep_until'])), esc(m['sleep_why'] or ''))
         chip = {'done': 'ok', 'open': '', 'parked': 'warn'}
+        doing = ''
+        if m.get('doing') and b['status'] not in FINAL and b['status'] != 'waiting_owner' and not sleep:
+            mins = int(max(0, self.now() - m['doing']['since']) // 60)
+            doing = '<b>Now</b><span>%s, %s</span>' % (esc(m['doing']['text']), ('%d min' % mins if mins else 'less than a minute') + (' of at most %d' % m['doing']['minutes'] if m['doing']['minutes'] else ''))
         rows = ''.join('<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
             esc(o['id']), A.chip(o['status'], chip.get(o['status'], '')), esc(o['title']), o['attempts'] or '') for o in m['objectives'])
         if m['more']:
             rows += '<tr><td colspan="4" class="sub">%d more (see ledger.json on the branch)</td></tr>' % m['more']
-        return ('<section class="card wide" aria-labelledby="m-h"><h2 id="m-h">Master run</h2>%s<div class="kv"><b>Phase</b><span>%s</span><b>Cycles</b><span>%d (%d kept, %d discarded)</span>'
+        return ('<section class="card wide" aria-labelledby="m-h"><h2 id="m-h">Master run</h2>%s<div class="kv">%s<b>Phase</b><span>%s</span><b>Cycles</b><span>%d (%d kept, %d discarded)</span>'
                 '<b>Goal checks</b><span>%d of %d pass</span><b>Clean rigor passes</b><span>%d in a row</span><b>Plan window</b><span>%s of %s min of agent time</span></div>'
                 '<table class="mini"><thead><tr><th>Objective</th><th>Status</th><th>Title</th><th>Attempts</th></tr></thead><tbody>%s</tbody></table>'
                 '<p class="sub">Steer: a note goes to the next cycle. Pause, resume, answers and limits: /masterpause, /masterresume, /masteranswer, /masterextend in Telegram. '
                 'Ledger and journal: <code>.procurator/master/</code> on branch <code>procurator/%s</code>.</p></section>') % (
-            sleep, esc(phase), m['cycle'], m['kept'], m['discarded'], m['checks_passing'], m['checks_total'], m['clean_passes'],
+            sleep, doing, esc(phase), m['cycle'], m['kept'], m['discarded'], m['checks_passing'], m['checks_total'], m['clean_passes'],
             esc('%g' % m['agent_min']), esc('%g' % m['budget_min']), rows or '<tr><td colspan="4" class="sub">No objectives yet.</td></tr>', esc(b['id']))
 
     def page_build(self, bid, sid=None):

@@ -41,7 +41,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.3.0'             # 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.3.1'             # 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -560,6 +560,21 @@ def scope_request(listed, allowed, frozen, blocked=lambda p: False, permitted=la
     return (sorted(out), '') if out else ([], 'you may change those files already')
 
 
+# 1.3.1: what a run can be doing, in the words the owner reads (the plugin and the Builds page have the same: master.mjs NOW).
+NOW = {'start': 'getting the repository ready', 'plan': 'Claude Code is planning the run', 'redraft': 'Claude Code is rewriting the goal checks',
+       'agent': 'Claude Code is working on {o} (cycle {n})', 'tests': 'running the tests', 'checks': 'running the goal checks',
+       'rigor': 'final review, pass {n}', 'finish': 'writing the report and the pull request'}
+
+
+def now_words(act, t):
+    """'Claude Code is working on o9 (cycle 14), 5 min of at most 35' from what doing() keeps, else ''."""
+    if not isinstance(act, dict) or act.get('k') not in NOW:
+        return ''
+    s = NOW[act['k']].format(o=act.get('o') or 'the objective', n=act.get('n') or 1)
+    mins = max(0, int((t - float(act.get('s') or t)) // 60))
+    return '%s, %s%s' % (s, '%d min' % mins if mins else 'less than a minute', ' of at most %d' % act['m'] if act.get('m') else '')
+
+
 def outside_allowed(files, allowed):
     """Packet 09: the changed files a repair objective may not touch (its incident's allowed files)."""
     if not allowed:
@@ -684,6 +699,22 @@ class MasterRun:
             if t and not (re.match(r'(?i)^CONTROL:\s*approve-checks\b', t) and self.j.packet.get('hash') != 'local'):
                 self.inbox.append(t)
 
+    def doing(self, kind, n=None, o=None, minutes=None):
+        """1.3.1: what the run does from now on, for everyone who asks: activity.json beside state.json (master status reads it) and the
+        state line. A review's own tests and checks stay "final review". It is only a sign: a write that fails is no trouble."""
+        if kind in ('tests', 'checks') and (getattr(self, 'st', None) or {}).get('phase') == 'rigor':
+            return
+        act = {'k': kind, 's': int(time.time())}
+        act.update({k: v for k, v in (('n', n), ('o', o), ('m', minutes)) if v})
+        self.act = act
+        try:
+            p = os.path.join(self.dir, 'activity.json')
+            with open(p + '.tmp', 'w') as f:
+                json.dump(dict(act, pid=os.getpid()), f)
+            os.replace(p + '.tmp', p)
+        except (OSError, AttributeError):
+            pass
+
     def progress(self, kind, text_, name=None):
         e = {'t': kind, 'text': str(text_ or '')[:400], 'at': int(time.time() * 1000)}
         if name:
@@ -701,6 +732,8 @@ class MasterRun:
              'why': (st.get('sleep') or {}).get('why', '')[:80], 'am': round(st['win_used'] / 60, 1),
              'ab': round(lim['share'] / 100.0 * lim['window_h'] * 60, 1), 'q': st.get('awaiting', '')[:40], 'o': objs,
              'nu': round(st.get('notional_usd', 0.0), 2)}
+        if getattr(self, 'act', None):
+            v['nw'] = self.act
         s = 'MASTER-STATE ' + json.dumps(v, separators=(',', ':'))
         while len(s) > 2990 and v['o']:
             v['o'] = v['o'][:-1]
@@ -839,6 +872,7 @@ class MasterRun:
 
     def run_checks(self):
         """Every frozen goal check, from the copy outside the clone (a cycle cannot change what is run). -> names that pass."""
+        self.doing('checks')
         passing, outputs, self.check_out = [], {}, {}
         env = dict(self.j.test_env or os.environ)
         env['PROCURATOR_MASTER'] = self.id
@@ -869,6 +903,7 @@ class MasterRun:
         if not self.jobd['test']:
             return {'status': 'not_run', 'state': 'not_run', 'failures': [], 'flaky': [], 'structured': False, 'output_tail': ''}
         self.beat_msg = 'Running %s' % self.jobd['test']
+        self.doing('tests')
         stop = threading.Event()
 
         def beat():
@@ -1170,6 +1205,7 @@ class MasterRun:
 
     def start_fresh(self):
         W, j, job = self.W, self.j, self.jobd
+        self.doing('start')
         shutil.rmtree(self.repo, ignore_errors=True)
         self.report('preparing', agent='claude', base=job['base'], branch=self.branch, message='Cloning %s (%s) for master run %s' % (job['repo'], job['base'], self.id))
         j.run_cmd([self.gh, 'repo', 'clone', job['repo'], self.repo, '--', '--branch', job['base'], '--single-branch', '--filter=blob:none'], self.job_dir, 600, check=True)
@@ -1297,6 +1333,7 @@ class MasterRun:
         """A planner session drafts the ledger (and the goal checks when the plan has none). Whatever it changes outside the
         draft folder is thrown away. Falls back to one objective per goal."""
         self.beat_msg = 'Planning the run'
+        self.doing('redraft' if amend else 'plan', minutes=min(30, self.spec['limits']['cycle_minutes']))
         self.report('running', message='Planning: Claude Code reads the repository and drafts the objectives' + (' and the goal checks' if draft_checks else ''))
         allowed = 'Read,Glob,Grep,LS,Write,Edit,Bash'
         code, summary, raw, limit = self.claude(self.plan_prompt(draft_checks, feedback, amend), min(30, self.spec['limits']['cycle_minutes']), 'planner.log', allowed=allowed, denied=','.join(d for d in BOX_DENIED.split(',') if '.procurator' not in d))
@@ -1618,6 +1655,7 @@ class MasterRun:
         st = self.st
         n = st['cycle'] + 1
         self.beat_msg = 'Cycle %d: %s' % (n, o['title'][:120])
+        self.doing('agent', n=n, o=o['id'], minutes=self.spec['limits']['cycle_minutes'])
         self.report('running', message=self.beat_msg)
         code, summary, raw, limit = self.claude(self.cycle_prompt(o, brief), self.spec['limits']['cycle_minutes'], 'cycle-%03d.log' % n)
         if limit is not None:
@@ -1940,6 +1978,7 @@ class MasterRun:
         rec, findings, checks = {'round': rnd, 'identity': ident}, [], {}
         timeout = int(self.cfg.get('test_timeout_s', 900))
         self.beat_msg = 'Rigor pass %d' % rnd
+        self.doing('rigor', n=rnd)
         self.report('testing', message='Rigor pass %d on %s: the goal checks, the suite %d times, a fresh clone, the review%s' % (rnd, cand[:12], sp['rigor']['reruns'], ', adversarial tests' if sp['rigor']['adversarial'] else ''))
         # T0: the frozen goal checks, again, on the candidate (the copy outside the clone is the one run)
         passing, outputs = self.run_checks()
@@ -2350,6 +2389,7 @@ class MasterRun:
         read again just before the pull request, and the verdict is bound to it. Restartable: the report is in the run's folder,
         the pull request link is saved as soon as it exists, and a restart finds an open one instead of making a second."""
         st, W, j = self.st, self.W, self.j
+        self.doing('finish')
         crash_at = os.environ.get('PROCURATOR_MASTER_TEST_CRASH_AT', '')   # tests only: a hard crash at a point of publication
         if self.head() != st['kept']:
             self.git('reset', '-q', '--hard', st['kept'], check=False)
@@ -2410,6 +2450,27 @@ class MasterRun:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the box's own CLI
+def now_line(d, st, t=None):
+    """1.3.1: one line for `master status`: working, sleeping, waiting for the owner, finished, or no builder running."""
+    t = time.time() if t is None else t
+    if st.get('phase') in ('done', 'failed', 'stopped'):
+        return 'finished (%s).%s' % (st['phase'], ' ' + st['pr_url'] if st.get('pr_url') else '')
+    try:
+        with open(os.path.join(d, 'activity.json')) as f:
+            act = json.load(f)
+        alive = os.path.exists('/proc/%d' % int(act['pid'])) if os.path.isdir('/proc') else True
+    except (OSError, ValueError, KeyError, TypeError):
+        act, alive = None, None
+    if alive is False:
+        return 'nothing: the builder that ran it is not running. When it starts, the run goes on by itself. See: systemctl status procurator-builder'
+    if st.get('sleep'):
+        return 'sleeping until %s: %s. It goes on by itself.' % (time.strftime('%a %H:%M', time.localtime(st['sleep']['until'])), st['sleep'].get('why') or '')
+    if st.get('awaiting'):
+        return 'waiting for you: %s' % st['awaiting']
+    words = now_words(act, t)
+    return words + '.' if words else 'working (this builder does not say on what).'
+
+
 def cli(args, W):
     """worker.py master run|status|pause|resume|stop|note: a master run started on the box itself (no droplet involved)."""
     cfg = W.load_config()
@@ -2468,6 +2529,7 @@ def cli(args, W):
             return 1
         print('Master run %s: %s · cycle %d · kept %d · discarded %d · checks passing %d/%d · clean passes %d' % (
             bid, st['phase'], st['cycle'], st.get('kept_total', 0), st['discarded'], len(st['passing']), len(st.get('checks') or []), st['clean_passes']))
+        print('Now: ' + now_line(d, st) + time.strftime('   (this box says %H:%M %Z)'))
         for o in st['objectives']:
             print('  %s %-7s %s%s' % (o['id'], o['status'], o['title'][:90], ('  [%s]' % o['question'][:120]) if o.get('question') else ''))
         for line in st['journal'][-8:]:

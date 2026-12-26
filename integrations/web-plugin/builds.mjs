@@ -340,8 +340,8 @@ export class Builds {
     return {id: r.id, queued: true};
   }
   masterStatus(id) {
-    const r = this.find(this.read(), id);
-    return statusText(r, masterState(this.report(r.id)?.summary), clock);
+    const r = this.find(this.read(), id), rep = this.report(r.id);
+    return statusText(r, masterState(rep?.summary), clock, {seen: rep?.updated_at ?? 0, now: this.now()});
   }
   progressLine(e) {
     const t = e.at ? clock(e.at) + ' ' : '';
@@ -500,7 +500,8 @@ export class Builds {
   view(r) {
     const rep = this.report(r.id);
     const status = r.status === 'pending' && r.expiresAt <= this.now() ? 'expired' : r.status;
-    return {id: r.id, status, kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
+    // 0.3.12: the assistant read "pending" as "approved and waiting its turn" and said the approval had gone through (Dec 24).
+    return {id: r.id, status, ...(status === 'pending' ? {approval: 'NOT approved. Nothing runs until the owner sends the /buildapprove line of its review themselves; never say it went through while the status is pending.'} : {}), kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
       repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined,
       ...(r.plan.references?.length ? {reference_files: r.plan.references.map(x => x.name)} : {}), created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
       ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on'} : {}),
