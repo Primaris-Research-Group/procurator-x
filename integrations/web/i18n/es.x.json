@@ -492,6 +492,10 @@
   [
    "I have not read this repository: {why}",
    "No he leído este repositorio: {why}"
+  ],
+  [
+   "Reference files ({n}, {size} in all): copied to the builder for this build, where the agent reads them. This approval covers exactly these files.",
+   "Archivos de referencia ({n}, {size} en total): se copian al builder para este build, donde el agente los lee. Esta aprobación cubre exactamente estos archivos."
   ]
  ]
 }

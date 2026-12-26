@@ -228,7 +228,9 @@
   "That does not look like a GitHub token (they start with github_pat_). Copy it again. Nothing was saved.": "Eso no parece un token de GitHub (empiezan con github_pat_). Cópielo de nuevo. No se guardó nada.",
   "That is a classic GitHub token, which can also change your repositories. PROCURATOR takes only a read-only one: use the link above. Nothing was saved.": "Ese es un token clásico de GitHub, que también puede cambiar sus repositorios. PROCURATOR solo acepta uno de solo lectura: use el enlace de arriba. No se guardó nada.",
   "Write the name of the GitHub account or organization, as in github.com/NAME.": "Escriba el nombre de la cuenta u organización de GitHub, como en github.com/NOMBRE.",
-  "This token can see the names of the repositories but not their files. In the GitHub form, Repository permissions need Contents: Read-only. Nothing was saved.": "Este token ve los nombres de los repositorios pero no sus archivos. En el formulario de GitHub, los permisos del repositorio necesitan Contents: Read-only. No se guardó nada."
+  "This token can see the names of the repositories but not their files. In the GitHub form, Repository permissions need Contents: Read-only. Nothing was saved.": "Este token ve los nombres de los repositorios pero no sus archivos. En el formulario de GitHub, los permisos del repositorio necesitan Contents: Read-only. No se guardó nada.",
+  "Reference files": "Archivos de referencia",
+  "Copied to the builder for this build, where the agent reads them. Your approval covers exactly these files.": "Se copian al builder para este build, donde el agente los lee. Su aprobación cubre exactamente estos archivos."
  },
  "patterns": [
   [

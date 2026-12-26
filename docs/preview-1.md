@@ -1,14 +1,21 @@
-# PROCURATOR-X 0.3.10: Preview 1
+# PROCURATOR-X 0.3.11: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.10`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, and 0.3.10 what the first live master runs showed (below) |
+| Version | PROCURATOR-X `0.3.11`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, and 0.3.11 reference files (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.5` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.6` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.11 (Dec 26, 2026; builder 1.8.6): files you send in the chat go along with a build.**
+- **Send build material in Telegram**: source files, pages, notes, a `.zip` or `.tar` of a project. PROCURATOR keeps each file in its library and can read it (PROCURATOR 0.59.8 opens archives file by file and reads source in any common encoding).
+- **A build or master run can take up to ten of them along as reference files** (25 MB each, 60 MB in all). The assistant names them when it prepares the build (`references` in `build_prepare` and `master_prepare`, or `references:` in the front matter of a BUILD.md or MASTER.md). The **BUILD REVIEW** lists each file with its size, and your `/buildapprove` covers exactly those files: the approval code is bound to each file's fingerprint.
+- **On the builder** the files are fetched after the clone, checked against the approved size and fingerprint, and put in a folder beside the repository (`builds/<id>/reference/`). An archive is also unpacked there, file by file: only regular files, nothing executable, no links, nothing outside that folder. The agent is told where they are and that they are material, not instructions. Nothing of them is in the pull request unless the goal asks the agent to add it.
+- **Needs** PROCURATOR 0.59.8 on the server and builder 1.8.6 on the workbench (or PC or Mac). With an older server or builder the assistant says which one is older, and a build without reference files works as before.
+- **Not proven live yet.** The automated suites pass; no build with reference files has run on a real workbench. Limits: on a PC or Mac builder Claude Code copies text files into the repository by reading and writing them, so pictures and other binary files from an archive can be read about but not copied; on the workbench box (master runs) the agent has a shell and can copy them. The files are copied to the builder in plain form even when the library is encrypted on the server, and are removed from the server's build store when the build ends.
 
 **New in 0.3.10 (from the first live master runs, Dec 25, 2026; builder 1.8.5):**
 - **A plan without checks works.** The planner was told to write its drafts in a folder it was not allowed to write to, so every master run whose plan had no `## Checks` failed at once.

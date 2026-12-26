@@ -19,7 +19,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.10 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.11 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -36,8 +36,8 @@ After about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.10/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.10/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.11/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.11/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```
@@ -99,7 +99,7 @@ With no build or master run in progress. The server goes first, because the add-
 curl -fsSL https://raw.githubusercontent.com/Primaris-Research-Group/procurator-core/main/bin/install.sh -o install.sh && sudo bash install.sh --repo https://github.com/Primaris-Research-Group/procurator-core.git && sudo procurator version
 ```
 
-**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.10`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
+**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.11`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
 
 ```
 cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh
