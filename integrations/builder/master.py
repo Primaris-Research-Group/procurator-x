@@ -1536,7 +1536,7 @@ class MasterRun:
                 o['depends'] = []                        # what they wait on is parked or gone: let them try
             self.journal('Open objectives were waiting on objectives that cannot finish now; their order is released.')
         elif parked:
-            qs = ' | '.join('%s: %s' % (o['id'], o.get('question', '')[:400 if o.get('scope') else 200]) for o in parked)
+            qs = ' | '.join('%s: %s' % (o['id'], o.get('question', '')[:460 if o.get('scope') else 200]) for o in parked)
             self.ask_owner('Master run %s is waiting on parked objective(s): %s. Answer with /masteranswer %s <objective> <answer>. If a goal check itself is wrong '
                            'or broken, have the checks redrafted: /masterredraft %s <what is wrong>'
                            % (self.id, qs[:1000], self.id, self.id), lambda: self.sync_tools() or any(o['status'] == 'open' for o in st['objectives']), amendable=True)
@@ -1874,8 +1874,10 @@ class MasterRun:
         """A SCOPE CHANGE for the owner: the exact paths and a code over them (digest_scope). /masterapprove ID CODE allows exactly
         these; /masteranswer refuses and says what to do instead."""
         why = ' '.join(why.split())[:300]
+        names = ', '.join(paths)                         # the approval first: a server older than X 0.3.12 shows this text only, shortened at its end
+        names = names if len(names) <= 260 else '%d files, listed in the SCOPE CHANGE message' % len(paths)
         o.update({'status': 'parked', 'scope': {'paths': paths, 'digest': d, 'reason': why},
-                  'question': ('May it also change %s? %s  Allow exactly these: /masterapprove %s %s' % (', '.join(paths)[:260], why[:200], self.id, d))[:600]})
+                  'question': ('It asks to change files outside the plan. To allow exactly these, /masterapprove %s %s   Files: %s. Why: %s' % (self.id, d, names, why))[:600]})
         self.journal('%s asks for a scope change (%s): %s. Why: %s' % (o['id'], d, ', '.join(paths), why))
         self.save()
         self.report('running', progress=[self.progress('info', '%s %s' % (d, p), 'master:scope-path') for p in paths] +

@@ -483,6 +483,10 @@ class ScopeChange(Fixture):
         said = run.owner_must(o, 'scope: bin, tools/new.py: both are needed')
         d = M.digest_scope('f' * 16, ['bin/', 'tools/new.py'])
         self.assertEqual([e['text'] for e in sent], [d + ' bin/', d + ' tools/new.py', 'o1 %s 2 both are needed' % d]); self.assertIn('bin/, tools/new.py', said)
+        self.assertIn('/masterapprove %s %s   Files: bin/, tools/new.py. Why: both are needed' % ('f' * 16, d), o['question'])
+        long = {'id': 'o2', 'status': 'open', 'title': 'x'}
+        run.park_scope(long, ['d%d/%s.py' % (n, 'x' * 60) for n in range(9)], 'a' * 16, 'w' * 300)
+        self.assertIn('Files: 9 files, listed in the SCOPE CHANGE message', long['question'][:460]); self.assertIn('/masterapprove', long['question'][:200])
         run.allow_scope(d)
         self.assertEqual(run.spec['paths'], ['src/', 'bin/', 'tools/new.py']); self.assertEqual((o['status'], o['answer']), ('open', 'The owner allows you to change bin/, tools/new.py too.'))
         self.assertTrue(W.path_allowed('bin/x.py', run.spec['paths'])); self.assertFalse(W.path_allowed('binary.py', run.spec['paths']))
