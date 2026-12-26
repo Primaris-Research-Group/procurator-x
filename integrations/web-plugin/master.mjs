@@ -343,7 +343,7 @@ export async function masterSweep(builds, r, rep, {send, now}) {
     if (r.notified[key] || (!q.whole && now() - q.at < 2 * 60000)) continue;
     const never = r.plan.master?.frozen ?? [];
     await send(key, q.whole
-      ? [`SCOPE CHANGE — ${r.id} (${title})`, `Objective ${q.oid} asks to change files your plan does not allow:`, ...q.paths.map(p => '• ' + p), `Why, in the agent's words: ${q.why}`, '',
+      ? [`SCOPE CHANGE — ${r.id} (${title})`, `Objective ${q.oid} asks to change files your plan does not allow:`, ...q.paths.map(p => '• ' + p + (p.includes('*') ? ' (every file that matches)' : p.endsWith('/') ? ' (the whole folder)' : '')), `Why, in the agent's words: ${q.why}`, '',
          'It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.', ...(never.length ? [`Still never changed: ${never.join(', ')}`] : []), '',
          'Allow exactly these files with the entire plain-text line:', `/masterapprove ${r.id} ${q.digest}`, `Or say what to do instead: /masteranswer ${r.id} ${q.oid} <your answer>`].join('\n')
       : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} <your answer>\nThe run goes on with the other objectives meanwhile.`);

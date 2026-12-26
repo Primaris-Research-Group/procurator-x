@@ -472,6 +472,21 @@ class ScopeChange(Fixture):
         self.assertEqual(len(self.progress(i, 'master:scope')), 1, 'the same request is not sent twice')
         p.kill()
 
+    def test_a_folder_is_asked_for_as_a_folder(self):
+        W, M = self.here(), master()
+        run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {}}, W.load_config()), W)
+        run.dir = run.repo = self.t('run'); os.makedirs(os.path.join(run.dir, 'bin'))
+        run.spec = M.normalize_spec(self.master_plan())
+        o = {'id': 'o1', 'status': 'open', 'title': 'x', 'attempts': 0}
+        run.st, sent = {'cycle': 0, 'objectives': [o], 'journal': []}, []
+        run.report = lambda status, progress=None, **f: sent.extend(progress or [])
+        said = run.owner_must(o, 'scope: bin, tools/new.py: both are needed')
+        d = M.digest_scope('f' * 16, ['bin/', 'tools/new.py'])
+        self.assertEqual([e['text'] for e in sent], [d + ' bin/', d + ' tools/new.py', 'o1 %s 2 both are needed' % d]); self.assertIn('bin/, tools/new.py', said)
+        run.allow_scope(d)
+        self.assertEqual(run.spec['paths'], ['src/', 'bin/', 'tools/new.py']); self.assertEqual((o['status'], o['answer']), ('open', 'The owner allows you to change bin/, tools/new.py too.'))
+        self.assertTrue(W.path_allowed('bin/x.py', run.spec['paths'])); self.assertFalse(W.path_allowed('binary.py', run.spec['paths']))
+
     def test_a_kept_cycle_that_ends_blocked_parks_its_objective_at_once(self):
         """The run of Dec 26 tried o9 for two more cycles after it had said what it needed."""
         i = self.queue_master(master=self.master_plan())

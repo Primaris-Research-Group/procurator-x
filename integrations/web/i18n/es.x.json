@@ -524,6 +524,14 @@
   [
    "Scope change approved for master run {id}: it may now change {paths} too.",
    "Cambio de alcance aprobado para la ejecución maestra {id}: ahora también puede cambiar {paths}."
+  ],
+  [
+   "• {p} (the whole folder)",
+   "• {p} (toda la carpeta)"
+  ],
+  [
+   "• {p} (every file that matches)",
+   "• {p} (todos los archivos que coincidan)"
   ]
  ]
 }

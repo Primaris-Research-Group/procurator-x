@@ -1849,6 +1849,8 @@ class MasterRun:
         paths, problem = scope_request(m.group(1), self.spec['paths'], self.spec['frozen'],
                                        blocked=lambda p: bool(W.FORBIDDEN_FILE.search(p) or W.FORBIDDEN_DIR.match(p.rstrip('/') + '/')),
                                        permitted=lambda p, allowed: W.path_allowed(p, allowed))
+        # a folder is written as one ("bin/"), so that the owner sees that all of it is meant
+        paths = sorted({p.rstrip('/') + '/' if '*' not in p and os.path.isdir(os.path.join(self.repo, p)) else p for p in paths})
         d = digest_scope(self.id, paths) if paths else ''
         if d and d in (st.get('scope_refused') or []):
             problem = 'the owner was asked about these files and did not allow them'

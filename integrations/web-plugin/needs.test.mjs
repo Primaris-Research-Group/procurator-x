@@ -129,7 +129,7 @@ test('SCOPE CHANGE: the owner sees every path and the reason, once; the approval
   await f.builds.sweep(); await f.builds.sweep();
   const cards = f.sent.filter(m => m.startsWith('SCOPE CHANGE'));
   assert.equal(cards.length, 1);
-  for (const want of [`SCOPE CHANGE — ${f.id} (The page)`, 'Objective o9 asks to change files your plan does not allow:', '\n• bin/build_guides.py\n• docs/*.md\n', "Why, in the agent's words: the manual page must be listed there",
+  for (const want of [`SCOPE CHANGE — ${f.id} (The page)`, 'Objective o9 asks to change files your plan does not allow:', '\n• bin/build_guides.py\n• docs/*.md (every file that matches)\n', "Why, in the agent's words: the manual page must be listed there",
     'Still never changed: LICENSE', `\n/masterapprove ${f.id} ${code}\n`, `/masteranswer ${f.id} o9 <your answer>`]) assert.ok(cards[0].includes(want), want);
   assert.deepEqual(f.notes(), [], 'asking changes nothing');
   assert.equal(await f.run('masterapprove', `${f.id} ${code}`), `Scope change approved for master run ${f.id}: it may now change bin/build_guides.py, docs/*.md too.`);
@@ -161,6 +161,20 @@ test('a goal check that cannot run on the box is told at once, also when no obje
   f.progress([{t: 'question', name: 'master:needs', text: 'Goal check g1-01-page.sh cannot run on this workbench: it needs a browser, and there is none here.'}]);
   await f.builds.sweep(); await f.builds.sweep();
   assert.equal(f.sent.filter(m => m.startsWith('MASTER RUN QUESTION — ' + f.id) && m.includes('cannot run on this workbench')).length, 1);
+});
+
+test('a whole folder is called one, and the card is in the owner\'s language where PROCURATOR can', async () => {
+  const f = await running(), paths = ['bin/'];
+  f.progress(ask(f.id, paths, M.scopeDigest(f.id, paths), 1));
+  await f.builds.sweep();
+  const card = f.sent.find(m => m.startsWith('SCOPE CHANGE'));
+  assert.ok(card.includes('\n• bin/ (the whole folder)\n'));
+  const i18n = await import('./i18n.mjs').catch(() => null);
+  if (!i18n || i18n.tr('SCOPE CHANGE — a', 'es') === 'SCOPE CHANGE — a') return;                      // PROCURATOR 0.58.8 or later reads the add-on's words
+  const es = i18n.tr(card, 'es');
+  for (const want of ['CAMBIO DE ALCANCE — ' + f.id, 'El objetivo o9 pide cambiar archivos que su plan no permite:', '• bin/ (toda la carpeta)', 'Motivo, en palabras del agente: the manual page must be listed there',
+    'Sigue sin poder cambiarse: LICENSE', '/masterapprove ' + f.id, 'O diga qué hacer en su lugar: /masteranswer ' + f.id + ' o9 <su respuesta>']) assert.ok(es.includes(want), want + '\n' + es);
+  assert.ok(!/It leaves|Allow exactly/.test(es), es);
 });
 
 test('the review of a plan with limits on what it may change says that it can ask', async () => {
