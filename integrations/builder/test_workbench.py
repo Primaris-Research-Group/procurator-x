@@ -553,5 +553,62 @@ class WhatItIsDoing(Fixture):
         self.assertEqual(M.now_words({'k': 'nonsense', 's': t}, t), '')
 
 
+@only_own
+class WhatAChecksResultMeans(Fixture):
+    """Dec 26, live: goal check g10 passed while its browser tests were skipped. With a browser it ran past 120 seconds and was cut off.
+    1.3.0 kept it as passing ("10/10"), so the next cycle was discarded for having broken it, and every later one would have been."""
+
+    def run_(self, checks, passing):
+        W, M = self.here(), master()
+        run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {}}, W.load_config()), W)
+        run.dir, run.repo = self.t('run'), self.t('repo')
+        for d in (os.path.join(run.dir, 'goals'), os.path.join(run.dir, 'logs'), run.repo):
+            os.makedirs(d)
+        for f, body in checks.items():
+            open(os.path.join(run.dir, 'goals', f), 'w').write(body)
+        run.checks = [{'file': f, 'goal': f.split('-')[0], 'name': f} for f in checks]
+        run.jobd, run.lines = {'needs': None, 'test_env': None, 'test': '', 'references': []}, []
+        run.st = {'phase': 'cycles', 'cycle': 13, 'passing': list(passing), 'journal': [], 'objectives': [
+            {'id': 'o9', 'status': 'parked', 'waits_for': 'browser', 'goals': ['g9'], 'question': 'q', 'attempts': 3}, {'id': 'o10', 'status': 'done', 'goals': ['g10']}]}
+        for name in ('restore', 'write_branch_state', 'save', 'doing'):
+            setattr(run, name, lambda *a, **k: None)
+        run.commit, run.journal = lambda *a: 'c' * 40, run.lines.append
+        run.report = lambda *a, **k: None
+        return run
+
+    def test_a_check_that_fails_once_there_is_a_browser_is_no_longer_counted_as_passing(self):
+        run = self.run_({'g9-01.sh': 'test -n "$PROCURATOR_TEST_CHROME"\n', 'g10-01.sh': 'echo "ok 1 - a"; test -z "$PROCURATOR_TEST_CHROME" || { echo "not ok 2 - a page that goes somewhere else"; exit 1; }\n',
+                         'g1-01.sh': 'true\n'}, ['g10-01.sh', 'g1-01.sh'])
+        self.browser()
+        self.assertTrue(run.sync_tools())
+        self.assertEqual(run.st['passing'], ['g9-01.sh', 'g1-01.sh'])
+        self.assertIn('With a browser on the workbench: 1 goal check(s) pass that did not before (2/3); o9 goes on. 1 that passed before does not pass now: g10-01.sh '
+                      "(not ok 2 - a page that goes somewhere else). It is work to do, not a cycle's fault.", run.lines)
+        self.assertEqual([o['status'] for o in run.st['objectives']], ['done', 'done'])
+        run.next_without_pick()                                           # nothing open is about it: it gets an objective of its own
+        self.assertEqual((run.st['phase'], run.st['objectives'][-1]['title'], run.st['objectives'][-1]['status']), ('cycles', 'Make goal check g10-01.sh pass', 'open'))
+
+    def test_a_check_has_ten_minutes_and_one_that_is_cut_off_says_so(self):
+        run = self.run_({'g1-01.sh': 'echo "ok 1 - first"; exec sleep 30\n', 'g2-01.sh': 'echo "FAIL: test_x (test_y.Z)"; echo ----; echo "FAILED (failures=1)"; exit 1\n', 'g3-01.sh': 'true\n'}, [])
+        limits, real = [], run.j.run_cmd
+        run.j.run_cmd = lambda argv, cwd, timeout, **k: (limits.append(timeout), real(argv, cwd, 1, **k))[1]
+        passing, out = run.run_checks()
+        self.assertEqual((passing, limits), (['g3-01.sh'], [600, 600, 600]))
+        self.assertEqual(out, {'g1-01.sh': 'it was stopped after 600 seconds, the limit for one check; until then: ok 1 - first', 'g2-01.sh': 'FAIL: test_x (test_y.Z); FAILED (failures=1)', 'g3-01.sh': ''})
+        run.cfg['check_timeout_s'] = 900; limits.clear(); run.run_checks()
+        self.assertEqual(limits, [900, 900, 900], 'a longer limit in the settings holds')
+        run.mcfg['check_timeout_s'] = 5; limits.clear(); run.run_checks()
+        self.assertEqual(limits, [5, 5, 5])
+        self.assertEqual(open(os.path.join(run.dir, 'logs', 'check-g2-01.sh.log')).read().count('FAIL:'), 1, 'the words of this time only')
+
+    def test_the_line_says_what_failed(self):
+        M = master()
+        tap = "TAP version 13\nok 1 - a\n  ---\n  type: 'test'\n  ...\nnot ok 2 - known # TODO later\nnot ok 3 - hostile words\n  ---\n  error: 'x'\n  ...\n1..3\n# fail 1\n"
+        self.assertEqual(M.why_failed(1, tap, 600), 'not ok 3 - hostile words')
+        self.assertEqual(M.why_failed(1, 'Traceback (most recent call last):\n  File "x"\nAssertionError: 1 != 2\n', 600), 'AssertionError: 1 != 2')
+        self.assertEqual(M.why_failed(1, 'one\ntwo\nthree\n.......\n', 600), 'two; three')
+        self.assertEqual((M.why_failed(1, '', 600), M.why_failed(124, '.....', 600)), ('', 'it was stopped after 600 seconds, the limit for one check'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -41,7 +41,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.3.1'             # 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.3.1'             # 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -508,6 +508,21 @@ def lab_outcome(answer, candidate, objectives, run=None, base=None, project=None
     return rigor_check('failed', reason='the lab says %s%s' % (verdict, (': %d repair objective(s)' % len(findings)) if findings else '')), findings, parks
 
 
+CHECK_S = 600   # seconds one goal check may take. A build's own limit (check_timeout_s, 120) is for one small script; a goal check may run a whole suite
+TELLING = re.compile(r'^\s*(?:not ok\b|FAIL(?:ED)?\b|ERROR\b|\u2716|(?:[\w.]*(?:Error|Exception)|Timeout\w*)\b.*:?)')
+
+
+def why_failed(code, out, limit):
+    """One line for the journal and the next cycle: what a failed goal check itself said, or that it was cut off. A cut-off check says
+    nothing about the work."""
+    lines = [l.strip() for l in str(out or '').splitlines() if l.strip().strip('.-=')]
+    said = [l for l in lines if TELLING.match(l) and '# TODO' not in l][-3:] or lines[-2:]
+    text_ = '; '.join(l[:120] for l in said)[:300]
+    if code == 124:
+        return 'it was stopped after %d seconds, the limit for one check' % limit + ('; until then: ' + text_ if text_ else '')
+    return text_
+
+
 def missing_tool(code, out):
     """(kind, name) when a goal check stopped because something is not on this box, else None: ('browser', ''), ('program',
     'php') for one of PROGRAMS, ('package', name) for a library. A check that is simply not met yet gives None."""
@@ -874,17 +889,21 @@ class MasterRun:
         """Every frozen goal check, from the copy outside the clone (a cycle cannot change what is run). -> names that pass."""
         self.doing('checks')
         passing, outputs, self.check_out = [], {}, {}
+        limit = int(self.mcfg.get('check_timeout_s') or max(CHECK_S, int(self.cfg.get('check_timeout_s', 120))))
+        logs = os.path.join(self.dir, 'logs')
         env = dict(self.j.test_env or os.environ)
         env['PROCURATOR_MASTER'] = self.id
         for c in self.checks:
+            log_ = os.path.join(logs, 'check-%s.log' % c['file'])
             try:
-                code, out = self.j.run_cmd(['bash', os.path.join(self.dir, 'goals', c['file'])], self.repo, int(self.cfg.get('check_timeout_s', 120)),
-                                           logpath=os.path.join(self.dir, 'logs', 'checks.log'), env=env)
+                if os.path.exists(log_):
+                    os.remove(log_)                      # 1.3.1: each check's own words only, of this time; one shared log mixed them
+                code, out = self.j.run_cmd(['bash', os.path.join(self.dir, 'goals', c['file'])], self.repo, limit, logpath=log_, env=env)
             except self.W.Cancelled:
                 raise
             except Exception as e:  # noqa: BLE001
                 code, out = 1, str(e)
-            outputs[c['file']] = out.strip()[-300:]
+            outputs[c['file']] = '' if code == 0 else why_failed(code, out, limit)
             self.check_out[c['file']] = (code, out[-4000:])
             if code == 0:
                 passing.append(c['file'])
@@ -1746,7 +1765,7 @@ class MasterRun:
         passing, outputs = self.run_checks()
         lost = [c for c in st['passing'] if c not in passing]
         if lost:
-            return 'discard', 'goal checks that passed now fail: ' + ', '.join(lost[:6]) + ((' (' + outputs.get(lost[0], '')[:160] + ')') if outputs.get(lost[0]) else ''), None, t
+            return 'discard', 'goal checks that passed now fail: ' + ', '.join(lost[:6]) + ((' (' + outputs.get(lost[0], '')[:200] + ')') if outputs.get(lost[0]) else ''), None, t
         return 'keep', '', passing, t
 
     def mark_done(self, passing, t, current=None):
@@ -1857,14 +1876,20 @@ class MasterRun:
             o.pop('waits_for', None)
         st['told'] = [k for k in st.get('told') or [] if k not in came]
         if st['phase'] == 'cycles':
-            passing, _ = self.run_checks()
+            passing, outputs = self.run_checks()
             new = [f for f in passing if f not in st['passing']]
-            st['passing'] = [c['file'] for c in self.checks if c['file'] in passing or c['file'] in st['passing']]
-            self.mark_done(st['passing'], None)
+            # 1.3.1: what passes now, and nothing else. A check whose browser tests were skipped until today can fail with one; kept as
+            # passing (1.3.0), it made every later cycle look as if it had broken something, and all of them were discarded.
+            lost = [f for f in st['passing'] if f not in passing]
+            st['passing'] = passing
+            self.mark_done(passing, None)
             st['last_progress'] = st['cycle']
             line = 'With %s on the workbench: %d goal check(s) pass that did not before (%d/%d)%s.' % (
                 ' and '.join('a browser' if c == 'browser' else c[8:] for c in came), len(new), len(st['passing']), len(self.checks),
                 '; %s go%s on' % (', '.join(o['id'] for o in back), 'es' if len(back) == 1 else '') if back else '')
+            if lost:
+                line += ' %d that passed before do%s not pass now: %s (%s). It is work to do, not a cycle\'s fault.' % (
+                    len(lost), 'es' if len(lost) == 1 else '', ', '.join(lost[:4]), outputs.get(lost[0], '')[:200])
             self.journal(line)
             self.tell_missing()
             self.write_branch_state()
@@ -1938,7 +1963,7 @@ class MasterRun:
             if o.get('paths'):
                 o['paths'] = o['paths'] + [p for p in s['paths'] if p not in o['paths']]
             o.update({'status': 'open', 'attempts': 0, 'answer': 'The owner allows you to change %s too.' % ', '.join(s['paths'])})
-            for k in ('question', 'scope', 'last_reason'):
+            for k in ('question', 'scope'):              # 1.3.1: why the cycle that asked was discarded stays for the next one
                 o.pop(k, None)
             st['last_progress'] = st['cycle']
 

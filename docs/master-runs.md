@@ -87,6 +87,8 @@ JS
 - **A goal check that is wrong or broken** (0.3.10): `/masterredraft ID <what is wrong>` also works while the run is under way. The planner
   writes the whole set again, the run asks you to approve it (`/masterapprove ID DIGEST`), and only then does it replace the
   frozen one. If no draft is usable, or three in a row are not approved, the run goes on with the checks it had.
+- **Time.** One goal check may take 10 minutes (0.3.12; it was 2). A longer one: `"master": {"check_timeout_s": 900}` in the builder's `config.json`,
+  then a restart of the builder. A check that is cut off counts as not passing and the journal says that it was cut off.
 - **When something is missing on the box** (0.3.12): a goal check that stops because there is no browser, or a program such as `php` is not
   installed, is asked about as soon as it shows, at the start of the run for most. Objectives that wait on such checks alone are parked;
   the rest goes on. When the browser or the program is there, the run goes on with them by itself. A missing package (`npm`, `pip`) is
