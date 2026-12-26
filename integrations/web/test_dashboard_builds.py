@@ -232,6 +232,22 @@ class Builds(unittest.TestCase):
         st, out = self.req('/api/builds/%s/approve' % ('a' * 16), {'request_id': 'appr-000003', 'ceremony': o2['ceremony'], 'credential_id': cred, 'response': resp, 'hash': 'd' * 16, 'base_commit': C1})
         self.assertEqual(st, 400); self.assertIn('different build', out['error'])
 
+    def test_the_review_lists_the_reference_files_the_approval_covers(self):
+        """0.3.11: files the owner sent in the chat go along with a build; the review page names each one and its size."""
+        self.enroll()
+        nj = job(7, status='pending', hash='d' * 16, expiresAt=int(time.time() * 1000) + 1800000)
+        nj['plan'].update(base_commit=C1, references=[{'id': 'lib_0123456789ab', 'name': 'site <b>.zip', 'bytes': 5 * 1048576, 'sha256': 'a' * 64},
+                                                        {'id': 'lib_ffffffffffff', 'name': 'notes.md', 'bytes': 27, 'sha256': 'b' * 64}])
+        plain = job(8, status='pending', hash='e' * 16, expiresAt=int(time.time() * 1000) + 1800000)
+        plain['plan']['base_commit'] = C1
+        self.seed([nj, plain], builders={'mac': {'label': 'Mac', 'seen_at': time.time() * 1000, 'repos': ['owner/demo'], 'contract': 2}})
+        _, page = self.req('/builds/' + nj['id'])
+        for want in ('<h3>Reference files</h3>', 'Your approval covers exactly these files.', 'site &lt;b&gt;.zip', '(5.0 MB)', 'notes.md', '(27 bytes)'):
+            self.assertIn(want, page)
+        self.assertNotIn('a' * 64, page, 'the fingerprint is in the plan digest, not on the page')
+        _, other = self.req('/builds/' + plain['id'])
+        self.assertNotIn('Reference files', other)
+
     def test_recovery_code_only_adds_a_passkey(self):
         key, codes = self.enroll()
         self.cookie = None

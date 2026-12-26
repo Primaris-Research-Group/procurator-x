@@ -7,6 +7,8 @@
 //   * /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft.
 // The box never holds an API key; the API key never leaves the control droplet.
 import crypto from 'node:crypto';
+// 0.3.11: reference files the owner sent with the plan (references.mjs).
+import {referenceIds, referenceLines} from './references.mjs';
 
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
@@ -95,7 +97,7 @@ export function parseMasterMarkdown(md) {
     if (k in lm) limits[n] = num(lm[k]);
   if ('quiet' in lm) limits.quiet = ['off', 'none'].includes(lm.quiet.toLowerCase()) ? '' : lm.quiet.replace(/\s/g, '');
   for (const k of ['timezone', 'tz']) if (k in lm) limits.tz = lm[k];
-  return {repo: front.repo ?? '', base: front.base ?? '', builder: front.builder ?? '', model: front.model ?? '', title: front.title || title,
+  return {repo: front.repo ?? '', base: front.base ?? '', builder: front.builder ?? '', model: front.model ?? '', title: front.title || title, references: front.references ?? '',
     master: {goals, checks, objectives, paths: split(scope['may change']), frozen: split(scope['never change']), rigor, limits, ask: (sections.ask ?? []).join('\n').trim().slice(0, 2000)}};
 }
 
@@ -190,7 +192,9 @@ export function validateMasterPlan(a, builders) {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(requestId)) throw new Error('request_id must be 8-64 letters, digits, _ or - (reuse it when retrying the same plan).');
   const goal = clean(`Master run toward ${master.goals.length} goal(s): ` + master.goals.map(g => `${g.id}: ${g.text}`).join('; '), 4000);
   return {requestId, plan: {kind: 'master', repo, base, agent: 'claude', ...(model ? {model} : {}), builder: b.name, title, goal, acceptance: [],
-    paths: master.paths.slice(0, 10), max_minutes: Math.min(60, master.limits.cycle_minutes), master}, mission: null, step: null};
+    paths: master.paths.slice(0, 10), max_minutes: Math.min(60, master.limits.cycle_minutes), master}, mission: null, step: null,
+    // 0.3.11: reference files, by library item id (the tool's list, or "references:" in the front matter); builds.mjs prepare() does the rest.
+    references: referenceIds(args.references != null && args.references !== '' ? args.references : parsed.references)};
 }
 
 export function masterReview(r, runsOn, advice = []) {
@@ -207,6 +211,7 @@ export function masterReview(r, runsOn, advice = []) {
     `Done when: every goal check passes and ${R.passes} rigor pass(es) in a row find nothing: the suite ${R.reruns}× with no flaky test, a fresh clone, a whole-diff review by a different model` +
       (R.adversarial ? ', adversarial tests' : '') + (R.coverage !== null ? `, coverage ≥ ${R.coverage}%` : '') + (R.mutation !== null ? `, mutation score ≥ ${R.mutation}%` : '') +
       (R.lab === 'required' ? '. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified' : '') + '.', '',
+    ...referenceLines(p.references),
     'While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.',
     'What happens: each cycle is a fresh Claude Code session on branch procurator/' + r.id + '; a cycle that breaks a passing check or a test, edits a frozen path or weakens tests is thrown away. ' +
       'At the end: ONE draft pull request with the report. Nothing is merged or deployed.', '',

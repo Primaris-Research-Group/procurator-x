@@ -193,7 +193,7 @@ class BuildViews(ProjectViews, RepoViews):
              'verification': self.build_verification(r.get('verification')), 'kind': 'master' if plan.get('kind') == 'master' else 'build',
              'master': self.master_state(r.get('summary')),
              'advice': self.build_advice(job.get('advice')) if status == 'pending' else None,
-             'plan': {k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')} if status == 'pending' else None}
+             'plan': {**{k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')}, 'references': self.build_references(plan.get('references'))} if status == 'pending' else None}
         if status == 'pending':
             bl = builders if builders is not None else self._builder_files()
             el = [(n, b) for n, b in bl.items() if (plan.get('builder') in (None, '', 'any') or n == plan.get('builder')) and plan.get('repo') in (b.get('repos') or [])]
@@ -372,8 +372,21 @@ class BuildViews(ProjectViews, RepoViews):
                 ('· <a href="%s/builds?page=%d">Older &rarr;</a>' % (D().ROOT, page + 1)) if page < pages else '')
         return preview_note() + self.terminal_html() + self.projects_section() + '<section class="card"><div class="row"><h2 class="inline">Builds (%d)</h2>%s</div><ul class="builds">%s</ul>%s</section>' % (total, new, ''.join(rows), nav)
 
+    @staticmethod
+    def build_references(refs):
+        """0.3.11: the reference files a plan names, as the review shows them: [{'name', 'size'}] (never more than the plan may hold)."""
+        out = []
+        for r in (refs if isinstance(refs, list) else [])[:10]:
+            if isinstance(r, dict) and isinstance(r.get('name'), str) and isinstance(r.get('bytes'), int):
+                n = r['bytes']
+                out.append({'name': r['name'][:200], 'size': '%d bytes' % n if n < 1024 else '%.1f KB' % (n / 1024) if n < 1048576 else '%.1f MB' % (n / 1048576)})
+        return out
+
     def build_review_html(self, b, can_act):
         p = b['plan'] or {}
+        refs = p.get('references') or []
+        refs_html = ('<h3>Reference files</h3><p class="sub">Copied to the builder for this build, where the agent reads them. Your approval covers exactly these files.</p><ul>%s</ul>'
+                     % ''.join('<li>%s <span class="sub">(%s)</span></li>' % (esc(r['name']), esc(r['size'])) for r in refs)) if refs else ''
         el = b.get('eligible') or []
         builders = ', '.join('%s (%s%s)' % (esc(x['label']), 'online' if x['online'] else 'offline', '' if x['contract'] >= 2 else '; worker older than 1.7.0, cannot pin the commit') for x in el) or 'none allows this repo'
         acc = ''.join('<li>%s</li>' % esc(x) for x in (p.get('acceptance') or [])) or '<li class="sub">No acceptance checks.</li>'
@@ -390,12 +403,12 @@ class BuildViews(ProjectViews, RepoViews):
                 '<b>Repository</b><span>%s</span><b>Starts from</b><span>%s at %s</span><b>Agent</b><span>%s%s</span><b>Review</b><span>%s</span>'
                 '<b>Builder</b><span>%s</span><b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
                 '<b>Packet</b><span>%s</span><b>Plan digest</b><span><code class="wrap">%s</code></span><b>Expires</b><span>%s</span></div>'
-                '%s<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s</section>') % (
+                '%s<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s%s</section>') % (
             esc(b['repo']), esc(b['base']), ('<details class="inline"><summary><code>%s</code></summary><code class="wrap">%s</code></details>' % (esc(b['base_commit'][:12]), esc(b['base_commit']))) if b['base_commit'] else 'the newest commit when it starts (not pinned)', esc(AGENTS.get(b['agent'], b['agent'])), (' (' + esc(b['model']) + ')') if b['model'] else '',
             esc(p.get('review') or 'auto'), builders, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
             esc('the test command saved on %s for this repo (shown in the result)' % (' or '.join(x['label'] for x in el) or 'the builder')),
             (esc(b['mission']) + (' step ' + esc(b['step']) if b['step'] else '')) if b['mission'] else '—', esc(b['hash']), esc(D().when(b['expires'])) if b['expires'] else '—',
-            self.advice_html(b.get('advice')), esc(p.get('goal') or ''), acc, approve)
+            self.advice_html(b.get('advice')), esc(p.get('goal') or ''), acc, refs_html, approve)
 
     def master_html(self, b):
         m = b.get('master')
