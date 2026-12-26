@@ -19,6 +19,7 @@ its one objective, the ledger and the end of the journal from its prompt; the ru
   builds/<id>/master/state.json   the run's state (phase, counters, objectives, window use), saved after every step
   builds/<id>/master/packet.json  the approved packet, so a restarted worker resumes the run (worker.recover)
   builds/<id>/master/goals/       the frozen goal checks that are run (copied at approval)
+  builds/<id>/reference/          1.2.0: the reference files the owner sent with the plan (worker.fetch_references), outside the clone
   .procurator/master/             ledger.json, journal.md, goals/ on the branch, for the owner to read (up to the tested commit)
   builds/<id>/master/report.md    the final report, also the pull request's body; never committed (X-LAB packet 02: nothing
                                   is committed after the passes that verify the candidate)
@@ -37,7 +38,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.1.0'             # 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.2.0'             # 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -749,6 +750,8 @@ class MasterRun:
         model = self.model if model is None else model
         argv = [W.tool(self.cfg, 'claude'), '-p', prompt, '--output-format', 'json', '--permission-mode', permission,
                 '--allowedTools', allowed, '--disallowedTools', denied] + (['--model', model] if model else [])
+        if getattr(self, 'ref_files', None):
+            argv += ['--add-dir', self.ref_dir]            # 1.2.0: the reference folder is outside the clone
         env = W.agent_env(self.cfg)
         t0 = time.time()
         code, raw = self.run_long(argv, int(minutes * 60), logname, env=env)
@@ -1026,6 +1029,10 @@ class MasterRun:
                 self.st = json.load(f)
         except (OSError, ValueError):
             self.st = None
+        # 1.2.0: the files the owner sent with the plan. Fetched once and kept beside the clone; a restarted run finds them there.
+        self.ref_dir, self.ref_files = os.path.join(self.job_dir, W.REF_DIR), []
+        if self.jobd.get('references'):
+            self.ref_files = W.fetch_references(j, self.jobd['references'], self.ref_dir)
         if not self.st or not os.path.isdir(os.path.join(self.repo, '.git')):
             self.start_fresh()
         else:
@@ -1111,6 +1118,11 @@ class MasterRun:
         self.st['checks'] = self.checks
 
     # --- planning ------------------------------------------------------------------------------------------------------
+    def reference_lines(self):
+        """1.2.0: what a session is told about the reference files (the words a build's agent gets, with the goals in place of GOAL)."""
+        return [l.replace('the GOAL says', 'the goals say').replace('the GOAL asks for it', 'a goal asks for it').replace('the name the GOAL gives', 'the name the goal gives')
+                for l in self.W.reference_lines(getattr(self, 'ref_files', None) or [], getattr(self, 'ref_dir', ''))]
+
     def plan_prompt(self, draft_checks, feedback='', amend=False):
         sp = self.spec
         if amend:
@@ -1130,6 +1142,7 @@ class MasterRun:
         lines += ['%s: %s' % (g['id'], g['text']) for g in sp['goals']]
         if sp['ask']:
             lines += ['', 'The owner\'s rules for what to decide and what to ask:', sp['ask']]
+        lines += self.reference_lines()
         lines += ['', 'Write %s/ledger.json: {"objectives": [{"id": "o1", "title": "...", "detail": "...", "goals": ["g1"], "depends": []}]}' % DRAFT_DIR,
                   '- 2 to 25 objectives, smallest useful slices first, each finishable in one session of about %d minutes.' % sp['limits']['cycle_minutes'],
                   '- goals: the goal ids the objective moves forward; depends: ids of objectives that must be done first.']
@@ -1429,6 +1442,7 @@ class MasterRun:
             L += ['', 'OWNER NOTES (newest last):'] + st['notes'][-5:]
         if sp['ask']:
             L += ['', 'THE OWNER\'S RULES FOR WHAT TO DECIDE AND WHAT TO ASK:', sp['ask']]
+        L += self.reference_lines()
         mine = [c for c in self.checks if c['goal'] in (o.get('goals') or [])] or self.checks
         L += ['', 'GOAL CHECKS (frozen; they decide when a goal is met; %d of %d pass now). Run one with: bash %s/<file>' % (len(st['passing']), len(self.checks), GOALS_DIR)]
         L += ['- %s (%s)' % (c['file'], 'passing' if c['file'] in st['passing'] else 'failing') for c in mine][:20]
