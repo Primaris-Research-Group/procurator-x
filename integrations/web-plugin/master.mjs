@@ -59,13 +59,16 @@ export function parseMasterMarkdown(md) {
     if (h) { cur = h[1].trim().toLowerCase(); sections[cur] ??= []; continue; }
     if (cur !== null) sections[cur].push(line);
   }
-  const goals = bullets(sections.goals ?? []).map((b, i) => { const m = /^([a-z][a-z0-9-]{0,15})\s*:\s*(.+)$/.exec(b); return m ? {id: m[1], text: m[2].trim()} : {id: 'g' + (i + 1), text: b.trim()}; });
+  const goals = bullets(sections.goals ?? []).map((b, i) => { const m = /^([a-z][a-z0-9-]{0,15}|[A-Z]{1,4}\d{0,3})\s*:\s*(.+)$/.exec(b); return m ? {id: m[1].toLowerCase(), text: m[2].trim()} : {id: 'g' + (i + 1), text: b.trim()}; });
   const checks = [];
   let ck = null, buf = [], inFence = false;
   for (const line of sections.checks ?? []) {
-    const h = !inFence && /^###\s+([a-z][a-z0-9-]{0,15})\s+([a-z0-9][a-z0-9-]{0,40})\s*$/.exec(line);
-    if (h) { ck = {goal: h[1], name: h[2], script: ''}; continue; }
+    // 0.3.10: "### G1 01-x" is g1 (it was dropped without a word, and the plan then had no checks); what is not understood is an error.
+    const h = !inFence && /^###\s+([A-Za-z][A-Za-z0-9-]{0,15})\s+([A-Za-z0-9][A-Za-z0-9-]{0,40})\s*$/.exec(line);
+    if (h) { ck = {goal: h[1].toLowerCase(), name: h[2].toLowerCase(), script: ''}; continue; }
+    if (!inFence && line.startsWith('###')) throw new Error(`## Checks: "${line.trim().slice(0, 80)}" is not a check heading. Write "### <goal id> <NN-name>", e.g. "### g1 01-tests", then the script in a \`\`\`sh block.`);
     if (line.trim().startsWith('```')) {
+      if (!inFence && !ck) throw new Error('## Checks: a script has no "### <goal id> <NN-name>" heading before it.');
       if (inFence && ck) { ck.script = buf.join('\n').replace(/\s+$/, '') + '\n'; checks.push(ck); ck = null; }
       inFence = !inFence; buf = []; continue;
     }
@@ -75,7 +78,7 @@ export function parseMasterMarkdown(md) {
     const m = /^(?:([a-z][a-z0-9-]{0,15})\s*)?(?:\[([^\]]*)\])?\s*:?\s*(.+)$/.exec(b);
     const body = (m ? m[3] : b).trim();
     const [t, ...rest] = body.split(/\s+[—–]\s+|\s+--\s+/);
-    return {id: m?.[1] || 'o' + (i + 1), title: t.trim(), detail: rest.join(' — ').trim(), goals: (m?.[2] ?? '').split(',').map(x => x.trim()).filter(Boolean), depends: []};
+    return {id: m?.[1] || 'o' + (i + 1), title: t.trim(), detail: rest.join(' — ').trim(), goals: (m?.[2] ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), depends: []};
   });
   const scope = kv(sections.scope ?? []), rg = kv(sections.rigor ?? []), lm = kv(sections.limits ?? []);
   const split = v => String(v ?? '').split(/[,\s]+/).map(x => x.trim()).filter(Boolean);

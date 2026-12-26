@@ -1,14 +1,22 @@
-# PROCURATOR-X 0.3.9: Preview 1
+# PROCURATOR-X 0.3.10: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.9`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, and 0.3.9 what its first day and the first update of a new owner's servers showed (below) |
+| Version | PROCURATOR-X `0.3.10`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, and 0.3.10 what the first live master runs showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.4` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.5` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.10 (from the first live master runs, Dec 25, 2026; builder 1.8.5):**
+- **A plan without checks works.** The planner was told to write its drafts in a folder it was not allowed to write to, so every master run whose plan had no `## Checks` failed at once.
+- **A drafted check is never cut.** A check longer than 4,000 characters was cut at 4,000 and sent for approval; the cut script could never pass. It is now refused, and the planner is asked once more for a shorter one, with the reason.
+- **You can have the goal checks redrafted while a run is under way:** `/masterredraft ID what is wrong`. The planner writes the set again, you approve it with `/masterapprove`, and objectives that waited on a check that could not pass get their tries back. Before, a wrong or broken check ended the run for good. The run's own messages now name the command.
+- **A refused upload stops the run and says why.** When GitHub refuses the run's branch (the token cannot write, or the run added a file under `.github/workflows/` and the token has no Workflows permission), the run asks at once, says where to change it, and goes on after `/mastercontinue`. Before, it was a line in the box's log, and the run failed at the very end.
+- **A check heading with a capital goal id is read** (`### G1 01-name` is g1). It was dropped without a word, and the plan then counted as having no checks. A heading or script under `## Checks` that cannot be read is now an error that says so.
+- Not fixed yet: a master run's own files (`.procurator/master/`) are still on the branch of its pull request; a repository without a test command on the box ends "not verified"; the result message lists at most 10 checks.
 
 **New in 0.3.9 (from the first day of GitHub reading, and the first update of a new owner's servers):**
 - **The assistant can guide you through set-up and updates.** Its manual now has the parts of PROCURATOR-X, which token is typed where, how GitHub is connected, and the update in order (the server, the add-on, one restart, the workbench box), with what each step should show: `/manual xsetup`. It gives the steps; it never runs them. Before, asked to "connect GitHub", it could offer a browser sign-in to github.com, which builds do not need.

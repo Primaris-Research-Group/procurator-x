@@ -4,7 +4,7 @@ A **master run** takes a plan of end goals (`MASTER.md`) and keeps building, tes
 box until every goal check passes and two rigor passes in a row find nothing. You approve once at the start, answer when a
 parked objective needs you, and merge the one draft pull request at the end. Nothing is merged or deployed by X.
 
-Status: built and tested against a scratch PROCURATOR tree. **Not yet run on a real box** (live gates A4 and G1–G7 below).
+Status: built and tested against a scratch PROCURATOR tree. **First live runs on Dec 25, 2026** (a tester's workbench): one run of 12 objectives ended with its draft pull request; a second showed the faults 0.3.10 fixes. The live gates G1–G7 below are still open.
 
 ## The pieces
 
@@ -66,6 +66,12 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 - `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall) ·
   `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective) ·
   `/masterapprove ID DIGEST` / `/masterredraft ID <what to change>` (drafted checks) · `/buildcancel ID` stops it.
+- **A goal check that is wrong or broken** (0.3.10): `/masterredraft ID <what is wrong>` also works while the run is under way. The planner
+  writes the whole set again, the run asks you to approve it (`/masterapprove ID DIGEST`), and only then does it replace the
+  frozen one. If no draft is usable, or three in a row are not approved, the run goes on with the checks it had.
+- **When GitHub refuses the run's branch** (0.3.10), the run stops and says why. A run that adds a file under
+  `.github/workflows/` needs the box's token to have the **Workflows** permission for that repository; without it GitHub
+  refuses the upload. Change the token on GitHub, then `/mastercontinue ID`.
 - Once a day: a short digest of the day, and a reminder for each parked objective.
 - The dashboard's Builds tab shows a **Master run** card: phase, cycles kept and discarded, goal checks passing,
   agent time used in the window, sleeping and why, and each objective.

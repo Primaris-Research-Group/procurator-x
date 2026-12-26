@@ -1140,10 +1140,15 @@ if '--permission-mode' in sys.argv and sys.argv[sys.argv.index('--permission-mod
 if prompt.startswith('You are the planner'):
     open(log, 'a').write(json.dumps(['master-planner', 'GOAL CHECKS' in prompt]) + '\n')
     d = '.procurator/master/draft'
+    # Like the real Claude Code: a file under a denied Edit/Write path is not written (Dec 25 2026: the planner was denied its own draft folder).
+    deny = sys.argv[sys.argv.index('--disallowedTools') + 1].split(',') if '--disallowedTools' in sys.argv else []
+    if any(x.startswith(('Edit(', 'Write(')) and (d + '/').startswith(x[x.index('(') + 1:-1].rstrip('*')) for x in deny):
+        done('File is in a directory that is denied by your permission settings.')
     os.makedirs(d + '/goals', exist_ok=True)
     json.dump({'objectives': [{'id': 'o1', 'title': 'Say hola in src/hello.txt', 'detail': 'one line', 'goals': ['g1'], 'depends': []}]}, open(d + '/ledger.json', 'w'))
     if 'GOAL CHECKS' in prompt:
-        open(d + '/goals/g1-01-hola.sh', 'w').write('#!/bin/sh\ngrep -q hola src/hello.txt\n')
+        long = os.environ.get('FAKE_PLAN') == 'long' and 'could not be used' not in prompt   # 1.8.5: a first draft over the limit
+        open(d + '/goals/g1-01-hola.sh', 'w').write('#!/bin/sh\ngrep -q hola src/hello.txt\n' + ('# padding\n' * 500 if long else ''))
     open('README.md', 'a').write('the planner must not change this\n')
     done('Planned one objective.')
 if 'ADVERSARIAL' in prompt:
@@ -1740,6 +1745,107 @@ class MasterRunTests(BuilderTest):
         self.assertNotIn('the planner must not change this', self.branch_file(i, 'README.md'))
         self.assertIn(['master-planner', True], self.calls())
 
+    def wait_for(self, i, p, want, seconds=120):
+        """The run's report once it says `want` in its status, question or message."""
+        deadline, r = time.time() + seconds, {}
+        while time.time() < deadline and p.poll() is None:
+            try:
+                r = self.report(i)
+                if want in (r.get('status') or '') or want in (r.get('question') or ''):
+                    return r
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.3)
+        return r
+
+    def note(self, i, text, n):
+        notes = self.t('state', 'procurator-build', 'notes', i); os.makedirs(notes, exist_ok=True)
+        json.dump({'text': text, 'at': n}, open(os.path.join(notes, '17000000000%02d-aaaa.json' % n), 'w'))
+
+    def test_a_drafted_check_over_the_limit_is_never_cut_the_planner_is_asked_again(self):
+        """1.8.5 (Dec 25 2026, a tester's run): a drafted check of more than 4,000 characters was cut at 4,000 and sent for
+        approval; the cut script could never pass. Now it is refused and the planner is asked once more, with the reason."""
+        m = json.loads(json.dumps(ONE_GOAL))
+        m.pop('checks'); m.pop('objectives')
+        m['rigor'].update({'passes': 1, 'adversarial': False})
+        i = self.queue_master(master=m)
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE='ok', FAKE_PLAN='long'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            r = self.wait_for(i, p, 'drafted 1 goal check(s)')
+            self.assertIn('drafted 1 goal check(s)', r.get('question', ''))
+            self.assertEqual(self.branch_file(i, '.procurator/master/goals/g1-01-hola.sh'), '#!/bin/sh\ngrep -q hola src/hello.txt\n', 'the short second draft, whole')
+            self.assertIn('g1-01-hola.sh is 5036 characters; the limit is 4000', self.branch_file(i, '.procurator/master/journal.md'))
+        finally:
+            p.kill()
+        self.assertEqual([c for c in self.calls() if c[0] == 'master-planner'], [['master-planner', True]] * 2)
+
+    def test_the_owner_has_a_broken_check_redrafted_while_the_run_is_under_way(self):
+        """1.8.5: a goal check that can never pass (here: exit 1) parks its objective; /masterredraft has the planner write the
+        set again, the owner approves it by its digest, and the run goes on to the end. A wrong digest approves nothing."""
+        m = json.loads(json.dumps(ONE_GOAL))
+        m['checks'][0]['script'] = '#!/bin/sh\nexit 1\n'
+        m['rigor'].update({'passes': 1, 'adversarial': False})
+        i = self.queue_master(master=m)
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE='ok'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            r = self.wait_for(i, p, 'waiting on parked objective')
+            self.assertIn('/masterredraft %s' % i, r.get('question', ''), 'the question says how to have a broken check redrafted')
+            self.note(i, 'CONTROL: redraft the check always fails; it should look for hola', 1)
+            r = self.wait_for(i, p, 'redrafted the goal checks')
+            q = r.get('question', '')
+            self.assertIn('redrafted the goal checks (1)', q)
+            digest = q.split('/masterapprove %s ' % i)[1].split()[0]
+            self.note(i, 'CONTROL: approve-checks 0000000000000000', 2)
+            time.sleep(2.5)
+            self.assertEqual(self.report(i)['status'], 'waiting_owner', 'a wrong digest approves nothing')
+            self.note(i, 'CONTROL: approve-checks ' + digest, 3)
+            p.wait(150)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r.get('message'))
+        journal = self.branch_file(i, '.procurator/master/journal.md')
+        self.assertIn('The owner asked for the goal checks to be redrafted: the check always fails', journal)
+        self.assertIn('The owner approved the redrafted goal checks (digest %s): 1 of 1 pass now.' % digest, journal)
+        self.assertEqual(self.branch_file(i, '.procurator/master/goals/g1-01-hola.sh'), '#!/bin/sh\ngrep -q hola src/hello.txt\n')
+        self.assertNotIn('the planner must not change this', self.branch_file(i, 'README.md'))
+
+    def test_a_refused_upload_stops_the_run_and_tells_the_owner_what_to_do(self):
+        """1.8.5: GitHub refuses the branch (here: a workflow file without the Workflows permission). Until now that was a log
+        line and the run failed at the very end. Now it asks at once, and goes on after the owner fixed it and said continue."""
+        hook = self.t('remote.git', 'hooks', 'pre-receive'); os.makedirs(os.path.dirname(hook), exist_ok=True)
+        open(hook, 'w').write('#!/bin/sh\n[ -f "$GIT_DIR/allow" ] && exit 0\necho "refusing to allow a Personal Access Token to create or update workflow .github/workflows/ci.yml without workflow scope" >&2\nexit 1\n')
+        os.chmod(hook, 0o755)
+        m = json.loads(json.dumps(ONE_GOAL))
+        m['rigor'].update({'passes': 1, 'adversarial': False})
+        i = self.queue_master(master=m)
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE='ok'), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            r = self.wait_for(i, p, 'cannot upload its branch')
+            self.assertIn('Workflows: Read and write', r.get('question', ''))
+            self.assertIn('/mastercontinue %s' % i, r['question'])
+            self.assertNotIn('master-cycle', [c[0] for c in self.calls()], 'no work was done on a branch that cannot be uploaded')
+            open(self.t('remote.git', 'allow'), 'w').write('')
+            self.note(i, 'CONTROL: continue', 1)
+            p.wait(150)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(self.report(i)['status'], 'done')
+
+    def test_the_plan_reader_keeps_details_takes_capital_ids_and_refuses_what_it_cannot_read(self):
+        """1.8.5: an objective's detail was dropped; "### G1 01-x" was dropped without a word, and the plan then had no checks."""
+        sys.path.insert(0, HERE)
+        import master as M
+        md = '# T\n## Goals\n- G1: the first goal of the plan\n## Checks\n### G1 01-Uno\n```sh\ntrue\n```\n## Objectives\n- o1 [G1]: Title — the detail stays\n'
+        s = M.normalize_spec(M.parse_master_md(md)['master'])
+        self.assertEqual([(c['goal'], c['name']) for c in s['checks']], [('g1', '01-uno')])
+        self.assertEqual((s['objectives'][0]['goals'], s['objectives'][0]['detail']), (['g1'], 'the detail stays'))
+        for bad in ('### g1\n```sh\ntrue\n```\n', '```sh\ntrue\n```\n', '### meta uno: dos\n```sh\ntrue\n```\n'):
+            with self.assertRaises(ValueError):
+                M.parse_master_md('# T\n## Goals\n- g1: the first goal of the plan\n## Checks\n' + bad)
+
     def test_governor_sleeps_for_the_window_share_quiet_hours_and_the_limit_and_asks_on_a_stall(self):
         """G4: the pacing decisions, without waiting for real windows."""
         sys.path.insert(0, HERE)
@@ -1761,7 +1867,7 @@ class MasterRunTests(BuilderTest):
             calls.append(('sleep', round(until - now), why))
             run.st['win_used'] = 0; run.st['limit_until'] = 0; run.spec['limits']['quiet'] = ''
         run.sleep = sleep
-        run.ask_owner = lambda q, done: (calls.append(('ask', q)), run.st.update(last_progress=run.st['cycle']))
+        run.ask_owner = lambda q, done, amendable=False: (calls.append(('ask', q)), run.st.update(last_progress=run.st['cycle']))
         run.governor()
         self.assertEqual(calls[0][0], 'sleep'); self.assertAlmostEqual(calls[0][1], 5 * 3600 - 60, delta=3); self.assertIn("window's share", calls[0][2])
         run.st['limit_until'] = now + 900
