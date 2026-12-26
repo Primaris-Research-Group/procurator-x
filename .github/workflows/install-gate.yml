@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - name: the workbench box installer, refusal and removal
+      - name: the workbench box installer, its browser, an update with a run open, refusal and removal
         run: bash .github/ci/install-gate-x.sh workbench
       - name: the logs
         if: always()

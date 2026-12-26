@@ -71,6 +71,7 @@
     "integrations/builder/README.md",
     "integrations/builder/test_builder.py",
     "integrations/builder/test_references.py",
+    "integrations/builder/test_workbench.py",
     "integrations/web/master_orchestrator.py",
     "integrations/web/test_master_orchestrator.py",
     "integrations/web/project_store.py",

@@ -38,7 +38,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.2.0'             # 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.3.0'             # 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -754,9 +754,11 @@ class MasterRun:
             argv += ['--add-dir', self.ref_dir]            # 1.2.0: the reference folder is outside the clone
         env = W.agent_env(self.cfg)
         t0 = time.time()
-        code, raw = self.run_long(argv, int(minutes * 60), logname, env=env)
-        self.st['win_used'] += time.time() - t0
-        self.st['agent_s'] = self.st.get('agent_s', 0) + (time.time() - t0)
+        try:
+            code, raw = self.run_long(argv, int(minutes * 60), logname, env=env)
+        finally:                                          # 1.3.0: also when a stop of the builder cut the session short
+            self.st['win_used'] += time.time() - t0
+            self.st['agent_s'] = self.st.get('agent_s', 0) + (time.time() - t0)
         res = W.parse_claude(raw)
         summary = str(res.get('result') or '')
         if isinstance(res.get('total_cost_usd'), (int, float)):
@@ -1033,17 +1035,55 @@ class MasterRun:
         self.ref_dir, self.ref_files = os.path.join(self.job_dir, W.REF_DIR), []
         if self.jobd.get('references'):
             self.ref_files = W.fetch_references(j, self.jobd['references'], self.ref_dir)
-        if not self.st or not os.path.isdir(os.path.join(self.repo, '.git')):
-            self.start_fresh()
+        try:
+            self.go()
+        except W.Cancelled:
+            if getattr(j, 'pausing', False):
+                self.keep_for_later()
+            raise
+
+    def go(self):
+        """From the beginning, or from where the last builder left it."""
+        j, st = self.j, self.st
+        has_repo = os.path.isdir(os.path.join(self.repo, '.git'))
+        if not st or not has_repo or (st.get('phase') == 'setup' and not st.get('draft')):
+            self.start_fresh()                           # 1.3.0: also a run stopped before it had anything to keep (nothing was uploaded)
         else:
-            self.checks = self.st['checks']
-            self.journal('Resumed after a builder restart (cycle %d).' % self.st['cycle'])
-            self.git('reset', '-q', '--hard', self.st['kept'], check=False)   # a half-done cycle is dropped
-            self.git('clean', '-fdq', check=False)
-            j.base_sha = self.st['base']
-            j.baseline = self.st.get('baseline')
-            self.report('running', message='Master run resumed after a builder restart, at cycle %d' % self.st['cycle'])
+            self.checks = st['checks']
+            j.base_sha = st['base']
+            j.baseline = st.get('baseline')
+            if st['phase'] == 'setup':
+                # 1.3.0: stopped while the owner was reading the drafted goal checks, or right after. The same draft stands.
+                self.git('reset', '-q', '--hard', 'HEAD', check=False)
+                self.git('clean', '-fdq', check=False)
+                self.journal('Resumed after a builder restart, with the drafted goal checks.')
+                self.save()
+                self.push_or_ask()
+                self.setup()
+            else:
+                self.journal('Resumed after a builder restart (cycle %d).' % st['cycle'])
+                self.git('reset', '-q', '--hard', st['kept'], check=False)   # a half-done cycle is dropped
+                self.git('clean', '-fdq', check=False)
+                self.report('running', message='Master run resumed after a builder restart, at cycle %d' % st['cycle'])
         self.loop()
+
+    def keep_for_later(self):
+        """1.3.0: the builder is being stopped. What is on disk is the last state that was complete; to it come the notes that
+        had arrived and were not read yet (the droplet hands each over once) and the agent time used since."""
+        mem = getattr(self, 'st', None)
+        try:
+            with open(os.path.join(self.dir, 'state.json')) as f:
+                disk = json.load(f)
+        except (OSError, ValueError):
+            return
+        if isinstance(mem, dict):
+            for k in ('win_used', 'agent_s', 'notional_usd'):
+                if mem.get('win_start') == disk.get('win_start') or k != 'win_used':
+                    disk[k] = max(disk.get(k) or 0, mem.get(k) or 0)
+        self.st = disk
+        self.journal('Paused: the builder was stopped (an update or a restart).')
+        self.handle_inbox()
+        self.save()
 
     def start_fresh(self):
         W, j, job = self.W, self.j, self.jobd
@@ -1063,15 +1103,21 @@ class MasterRun:
         self.report('preparing', base_commit=base_sha, message='Starting master run from %s at %s' % (job['base'], base_sha[:12]))
         self.git('switch', '-c', self.branch)
         self.git('remote', 'set-url', '--push', 'origin', 'https://invalid.invalid/push-disabled-during-build')
-        now = time.time()
+        now, before = time.time(), self.st or {}
         self.st = {'version': 1, 'phase': 'setup', 'base': base_sha, 'kept': base_sha, 'cycle': 0, 'kept_total': 0, 'discarded': 0,
                    'last_progress': 0, 'clean_passes': 0, 'rigor_round': 0, 'started': now, 'win_start': now, 'win_used': 0.0, 'agent_s': 0.0,
                    'passing': [], 'known_failing': [], 'kept_suite': None, 'objectives': [], 'journal': [], 'notes': [], 'paused': False,
                    'sleep': None, 'awaiting': '', 'rigor': [], 'gaps': [], 'checks': [], 'notional_usd': 0.0}
+        self.st.update({k: before[k] for k in ('notes', 'paused') if before.get(k)})   # 1.3.0: said before a restart, still true
         self.journal('Run %s started from %s at %s.' % (self.id, job['base'], base_sha[:12]))
         self.save()
         j.baseline = j.run_baseline() if job['test'] else None
         self.st['baseline'] = j.baseline
+        self.setup()
+
+    def setup(self):
+        """The goal checks (the plan's, or drafted and approved) and the ledger, frozen on the branch; then the starting state.
+        1.3.0: entered again after a restart when the drafted checks were already with the owner (st['draft'])."""
         if self.spec['checks']:
             self.set_checks(self.spec['checks'])
             self.st['approved_digest'] = digest_checks(self.spec['checks'])
@@ -1093,6 +1139,7 @@ class MasterRun:
         self.st['kept_suite'] = t.get('state')
         self.mark_done(passing, t)
         self.st['phase'] = 'cycles'
+        self.st.pop('draft', None)
         self.write_branch_state()
         self.st['kept'] = self.commit('PROCURATOR master run %s: starting state (%d of %d goal checks pass)' % (self.id, len(passing), len(self.checks)))
         self.save()
@@ -1314,24 +1361,31 @@ class MasterRun:
 
     def approve_drafted_checks(self):
         """The plan came without checks: the planner drafts them and the owner approves them (bound to their digest) before
-        any work starts. /masterredraft asks for another draft (up to 3)."""
+        any work starts. /masterredraft asks for another draft (up to 3). 1.3.0: the draft and what the owner said about it are
+        kept (st['draft']), so a restart while they are being read, or right after the approval, goes on from there."""
         st = self.st
-        drafts = 0
-        checks = self.draft_checks()
+        dr = st.get('draft') or {'n': 0, 'digest': None, 'feedback': ''}
         while True:
-            if self.st.get('limit_until', 0) > time.time():
+            if dr.get('ok'):
+                return
+            if st.get('limit_until', 0) > time.time():
                 self.sleep(st['limit_until'], "the Claude plan's usage limit")
-                checks = self.draft_checks()
                 continue
-            if not checks:
-                raise self.W.JobError('The planner could not draft usable goal checks: %s. Prepare the run again, or write the checks in MASTER.md (## Checks).'
-                                      % ('; '.join(self.plan_problems)[:400] or 'no reason was recorded'))
-            self.set_checks(checks)
-            d = digest_checks(checks)
-            self.write_branch_state()
-            self.commit('PROCURATOR master run %s: drafted goal checks for the owner to approve (%s)' % (self.id, d))
-            self.push_or_ask()
-            st['approved_digest'], st['redraft'] = None, None
+            if not dr['digest']:
+                checks = self.draft_checks(dr['feedback'])
+                if st.get('limit_until', 0) > time.time():
+                    continue
+                if not checks:
+                    raise self.W.JobError('The planner could not draft usable goal checks: %s. Prepare the run again, or write the checks in MASTER.md (## Checks).'
+                                          % ('; '.join(self.plan_problems)[:400] or 'no reason was recorded'))
+                self.set_checks(checks)
+                dr['digest'] = digest_checks(checks)
+                self.write_branch_state()
+                self.commit('PROCURATOR master run %s: drafted goal checks for the owner to approve (%s)' % (self.id, dr['digest']))
+                st['approved_digest'], st['redraft'], st['draft'] = None, None, dr
+                self.save()
+                self.push_or_ask()
+            d = dr['digest']
             listing = '; '.join(c['file'] for c in self.checks)[:900]
             self.ask_owner(('Master run %s: the planner drafted %d goal check(s) and %d objective(s). Read them on branch %s, folder %s '
                             '(%s). Approve them and start: /masterapprove %s %s   Ask for changes: /masterredraft %s <what to change>')
@@ -1339,13 +1393,15 @@ class MasterRun:
                            lambda: st.get('approved_digest') == d or bool(st.get('redraft')))
             if st.get('approved_digest') == d:
                 self.journal('The owner approved the drafted goal checks (digest %s).' % d)
+                dr['ok'] = True
+                self.save()
                 return
-            drafts += 1
-            if drafts > 3:
+            dr['n'] += 1
+            if dr['n'] > 3:
                 raise self.W.JobError('Three redrafts of the goal checks were not approved. Write them in MASTER.md and prepare the run again.')
-            feedback = st.pop('redraft')
-            self.journal('The owner asked for another draft: ' + feedback[:200])
-            checks = self.draft_checks(feedback)
+            dr['feedback'], dr['digest'] = st.pop('redraft'), None
+            self.journal('The owner asked for another draft: ' + dr['feedback'][:200])
+            self.save()
 
     # --- the loop ------------------------------------------------------------------------------------------------------
     def loop(self):

@@ -42,7 +42,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```
 
-It installs git, gh, Python and Claude Code for an unprivileged user `procurator` (no sudo), turns on the firewall (SSH in, nothing else), and starts the builder. It ends with **"7/7 What you do next"**.
+It installs git, gh, Python and Claude Code for an unprivileged user `procurator` (no sudo), turns on the firewall (SSH in, nothing else), and starts the builder. It ends with **"8/8 What you do next"**.
 
 ## 3. Register the box (once)
 

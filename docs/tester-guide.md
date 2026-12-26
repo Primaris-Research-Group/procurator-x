@@ -70,7 +70,7 @@ The installer does five things:
 - installs Claude Code for that user;
 - starts the builder.
 
-It ends with **"7/7 What you do next"** and a line that starts `sudo procurator machine add workbench`. Copy that line.
+It ends with **"8/8 What you do next"** and a line that starts `sudo procurator machine add workbench`. Copy that line.
 
 ## 4. Register the box with your PROCURATOR droplet (once)
 

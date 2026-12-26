@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, base64, errno, fcntl, fnmatch, glob, hashlib, io, json, os, queue, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.6'  # 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.7'  # 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -163,6 +163,13 @@ class Cancelled(Exception):
     pass
 
 
+class Paused(Exception):
+    """1.8.7: the builder is being stopped while a master run is open; the run is not over."""
+
+
+PAUSED_TEXT = 'Paused: the builder on this box is being stopped (an update or a restart). Nothing is lost; the run continues by itself when the builder starts again.'
+
+
 def log(msg):
     os.makedirs(os.path.dirname(LOGFILE), exist_ok=True)
     try:
@@ -286,6 +293,156 @@ def branch_heads(cfg, now=None, api=None):
     return out, now
 
 
+# --- a browser for tests (1.8.7) --------------------------------------------------------------------------------------------
+# The workbench installer (--browser on) puts Google Chrome and a pinned playwright-core on the box, proves as this user and
+# under the service's own restrictions that Chrome starts with its sandbox on (browser-check below), and writes what it found
+# to BROWSER_FILE, which root owns. Checks, tests and agent sessions are told where the browser is. It is for test pages: it
+# has no profile, no sign-in and no password, and every launch starts empty.
+BROWSER_FILE = os.environ.get('PROCURATOR_BROWSER_FILE') or '/opt/procurator-browser/browser.json'
+BROWSER_CHROME, BROWSER_PLAYWRIGHT = '/opt/google/chrome/chrome', '/opt/procurator-browser/node_modules/playwright-core'
+_CHROME_SEEN = {}
+
+
+def chrome_version(path):
+    """What this Chrome says it is ('151.0.7922.34'), asked again only when the program changed (an update)."""
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ''
+    if key not in _CHROME_SEEN:
+        try:
+            out = subprocess.run([path, '--version'], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ''
+        m = re.search(r'\d+(?:\.\d+){1,3}', out)
+        _CHROME_SEEN.clear()
+        _CHROME_SEEN[key] = m.group(0) if m else ''
+    return _CHROME_SEEN[key]
+
+
+def browser_info():
+    """{'chrome', 'playwright', 'chrome_version', 'playwright_version'} when this box has a browser that passed its proof,
+    else None. Read each time, so turning it on or off needs no restart of the builder."""
+    try:
+        with open(BROWSER_FILE) as f:
+            b = json.load(f)
+        chrome, pw = b['chrome'], b['playwright']
+        if b.get('ok') is not True or not all(isinstance(p, str) and os.path.isabs(p) for p in (chrome, pw)) or not os.access(chrome, os.X_OK):
+            return None
+        with open(os.path.join(pw, 'package.json')) as f:
+            pv = str(json.load(f)['version'])[:20]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    v = chrome_version(chrome)
+    return {'chrome': chrome, 'playwright': pw, 'chrome_version': v, 'playwright_version': pv} if v else None
+
+
+def browser_env(b):
+    """The names tests look for. CHROME_BIN and PUPPETEER_EXECUTABLE_PATH are what Karma and Puppeteer read; the last one keeps
+    an npm install from downloading browsers of its own."""
+    return {'PROCURATOR_TEST_CHROME': b['chrome'], 'PROCURATOR_PLAYWRIGHT_PATH': b['playwright'], 'CHROME_BIN': b['chrome'],
+            'PUPPETEER_EXECUTABLE_PATH': b['chrome'], 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD': '1'} if b else {}
+
+
+def browser_line(b):
+    return 'Chrome %s · Playwright %s' % (b['chrome_version'], b['playwright_version']) if b else ''
+
+
+def features():
+    """What this builder can do besides building, for the droplet's relay (Core 0.59.8) and the review card."""
+    b = browser_info()
+    return dict({'references': ''}, **({'browser': browser_line(b)} if b else {}))
+
+
+def browser_lines(cfg, shell=False):
+    """What an agent is told about the browser. On a computer that is not the workbench box and has none, nothing is said."""
+    b = browser_info()
+    if b:
+        return ['', 'BROWSER: this box has %s for tests, headless and with its sandbox on.' % browser_line(b),
+                '- Where: PROCURATOR_TEST_CHROME (also CHROME_BIN) is the Chrome program, PROCURATOR_PLAYWRIGHT_PATH the playwright-core folder. Both are set for',
+                '  the tests, the checks%s. In Node: const {chromium} = require(process.env.PROCURATOR_PLAYWRIGHT_PATH || "playwright-core");' % (' and your own commands' if shell else ''),
+                '  chromium.launch({headless: true, chromiumSandbox: true, executablePath: process.env.PROCURATOR_TEST_CHROME})',
+                '- Use it for test pages only: pages the test serves itself or intercepts (page.route). Never open a real website or sign in anywhere with it.',
+                '- Never start it without its sandbox and never install or download another browser.']
+    if cfg.get('subscription_only'):
+        return ['', 'BROWSER: this box has none. Do not write a test or a check that needs one: it could not be run here. If the work cannot be done without a',
+                '  browser, say so at once with a line BLOCKED: <what needs it>.']
+    return []
+
+
+# Run by node in browser-check: a page of its own (the address does not exist; every request is answered here or refused), a
+# button pressed, the answer read; and the sandbox looked at from outside: every page process of this Chrome must be in a
+# process namespace of its own with a system call filter. Chrome refuses to start without a sandbox unless it is told to.
+BROWSER_PROOF = r"""
+const fs = require('node:fs');
+const say = o => console.log('BROWSER-PROOF ' + JSON.stringify(o));
+(async () => {
+  const {chromium} = require(process.env.PROCURATOR_PLAYWRIGHT_PATH);
+  const browser = await chromium.launch({headless: true, chromiumSandbox: true, executablePath: process.env.PROCURATOR_TEST_CHROME, timeout: 60000});
+  try {
+    const ctx = await browser.newContext({serviceWorkers: 'block'}), asked = [], url = 'https://browser-check.invalid/';
+    await ctx.route('**/*', r => r.request().url() === url
+      ? r.fulfill({contentType: 'text/html; charset=utf-8', body: '<title>check</title><button onclick="document.querySelector(\'output\').textContent=\'ready \'+(6*7)">Go</button><output></output>'})
+      : (asked.push(r.request().url()), r.abort()));
+    const page = await ctx.newPage(); page.setDefaultTimeout(20000);
+    await page.goto(url); await page.click('button');
+    const said = await page.textContent('output');
+    const status = p => { try { return fs.readFileSync(`/proc/${p}/status`, 'utf8'); } catch { return ''; } };
+    const parent = p => Number(/^PPid:\s+(\d+)/m.exec(status(p))?.[1] ?? 0);
+    const mine = p => { for (let i = 0; p > 1 && i < 12; i++) { if (p === process.pid) return true; p = parent(p); } return false; };
+    const pages = fs.readdirSync('/proc').filter(p => /^\d+$/.test(p)).map(Number)
+      .filter(p => { try { return fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('--type=renderer'); } catch { return false; } }).filter(p => p !== process.pid && mine(p));   // (this script's own text is in node's command line)
+    const boxed = pages.filter(p => /^Seccomp:\s+2/m.test(status(p)) && (/^NSpid:(.*)$/m.exec(status(p))?.[1] ?? '').trim().split(/\s+/).length > 1);
+    say({ok: said === 'ready 42' && pages.length > 0 && boxed.length === pages.length, version: browser.version(), page: said, sandboxed: `${boxed.length} of ${pages.length}`});
+  } finally { await browser.close(); }
+})().catch(e => { say({ok: false, error: String(e?.message ?? e).replace(/\u001b\[\d+m/g, '').slice(0, 3000)}); process.exitCode = 1; });
+"""
+
+
+def prove_browser(chrome, playwright, path=None):
+    """(True, facts) or (False, why, in words the owner can use). Nothing is installed or changed."""
+    node = shutil.which('node', path=path or os.environ.get('PATH'))
+    if not node:
+        return False, 'Node is not installed on this box.'
+    if not os.access(chrome, os.X_OK):
+        return False, 'Chrome is not at %s.' % chrome
+    if not os.path.exists(os.path.join(playwright, 'package.json')):
+        return False, 'playwright-core is not at %s.' % playwright
+    env = {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    env.update({'PROCURATOR_TEST_CHROME': chrome, 'PROCURATOR_PLAYWRIGHT_PATH': playwright})
+    try:
+        p = subprocess.run([node, '-e', BROWSER_PROOF], capture_output=True, text=True, timeout=180, env=env, cwd=tempfile.gettempdir())
+    except subprocess.TimeoutExpired:
+        return False, 'Chrome did not finish the test page within three minutes.'
+    out = {}
+    for line in p.stdout.splitlines():
+        if line.startswith('BROWSER-PROOF '):
+            try:
+                out = json.loads(line[14:])
+            except ValueError:
+                pass
+    if out.get('ok') is True:
+        return True, {'ok': True, 'chrome': chrome, 'playwright': playwright, 'version': out.get('version'), 'sandboxed': out.get('sandboxed'), 'proved_at': int(time.time())}
+    err = str(out.get('error') or p.stderr or '').strip()
+    if re.search(r'no usable sandbox|sandbox_host|userns|clone.*(?:EPERM|not permitted)|credentials\.cc|suid sandbox', err, re.I):
+        return False, 'Chrome could not start its sandbox here, and it is never used without it. ' + ' '.join(err.split())[-500:]
+    if 'sandboxed' in out:
+        return False, 'Chrome started, but its pages are not all in a sandbox (%s) or the test page did not answer (%s).' % (out.get('sandboxed'), out.get('page'))
+    return False, 'Chrome could not open the test page: ' + (' '.join(err.split())[-700:] or 'node exited %s' % p.returncode)
+
+
+def cmd_browser_check(args):
+    cfg = load_config()
+    b = browser_info() or {}
+    ok, facts = prove_browser(args.chrome or b.get('chrome') or BROWSER_CHROME, args.playwright or b.get('playwright') or BROWSER_PLAYWRIGHT, cfg.get('path'))
+    if args.json:
+        print('BROWSER-CHECK ' + json.dumps(facts if ok else {'ok': False, 'why': facts}))
+    else:
+        print('Browser: Chrome %s opened the test page with its sandbox on.' % facts['version'] if ok else 'Browser: not usable. ' + facts)
+    return 0 if ok else 1
+
+
 def hello_payload(cfg, busy=None, heads=None):
     models = cfg.get('models') if isinstance(cfg.get('models'), dict) else {}
     defaults = cfg.get('default_models') if isinstance(cfg.get('default_models'), dict) else {}
@@ -294,7 +451,7 @@ def hello_payload(cfg, busy=None, heads=None):
             'models': {a: [str(m)[:64] for m in (models.get(a) or []) if MODEL.match(str(m))][:20] for a in AGENT_LABEL},
             'defaults': {'agent': cfg.get('default_agent'), 'branches': {r: c.get('branch', 'main') for r, c in cfg['repos'].items()},
                          'models': {a: str(defaults.get(a))[:64] for a in AGENT_LABEL if defaults.get(a) and MODEL.match(str(defaults.get(a)))}},
-            'contract': CONTRACT, 'references': True, **(lambda h: {'heads': h[0], 'heads_at': int(h[1] * 1000)})(heads if heads is not None else branch_heads(cfg))}
+            'contract': CONTRACT, 'references': True, 'features': features(), **(lambda h: {'heads': h[0], 'heads_at': int(h[1] * 1000)})(heads if heads is not None else branch_heads(cfg))}
 
 
 def validate(packet, cfg):
@@ -645,6 +802,7 @@ def prompt_for(job, branch):
                       '  Only that folder counts, one script per item (.sh, .py, .js or .mjs). Scripts elsewhere in %s belong to earlier builds:' % CHECKS_DIR,
                       '  leave them as they are; they are never run for this build.']
     lines += reference_lines(job.get('reference_files') or [], job.get('reference_dir') or '')
+    lines += browser_lines(job.get('box') or {})
     lines += ['', 'RULES:',
               '- Change only ' + (', '.join(job['paths']) if job['paths'] else 'files inside this repository') + '. Never touch anything outside this folder.',
               '- Do not commit, push, create branches or change git settings: the build runner commits your work and opens a draft pull request for the owner to review.',
@@ -678,6 +836,8 @@ class Job(threading.Thread):
         self.id = str(packet.get('id', ''))
         self.cancel_event = threading.Event()
         self.cancel_reason = 'Stopped by the owner (/buildcancel).'
+        self.pausing = False                             # 1.8.7: the builder is being stopped, and this master run goes on when it starts again
+        self.last_status = 'running'
         self.started = time.time()
         self.proc = None
         self.test_env = None                             # 1.6.0: environment for checks, tests and the preview (test_env_for)
@@ -690,9 +850,11 @@ class Job(threading.Thread):
     def report(self, status, **fields):
         """Report to the droplet; returns its answer ({'cancel':…, 'notes':[…]}) or {} when it could not be reached."""
         fields['status'] = status
+        self.last_status = status
         try:
             out = relay(self.cfg, 'report ' + self.id, fields)
             if out.get('cancel'):
+                self.pausing = False                     # the owner's stop is final, also while the builder is being stopped
                 self.cancel_event.set()
             # 1.8.3: the droplet hands each note over once, with the answer to ANY report ("testing" ones too). Kept until Live.take().
             self.inbox += [{'id': str(n.get('id') or ''), 'text': str(n['text'])[:2000]} for n in out.get('notes') or []
@@ -702,9 +864,25 @@ class Job(threading.Thread):
             log('report %s %s failed: %s' % (self.id, status, e))
             return {}
 
+    def is_master(self):
+        return (self.packet.get('plan') or {}).get('kind') == 'master'
+
+    def pause(self):
+        """1.8.7 (E22): the builder is being stopped (an update, a reboot). A master run lasts hours or days, so it is not
+        cancelled: the session or test it is in ends here, its state stays, and the next start of the builder goes on from the
+        last kept cycle. A stop the owner already asked for stays a stop."""
+        if self.cancel_event.is_set():
+            return
+        self.pausing = True
+        self._end()
+
     def cancel(self, reason=None):
         if reason:
             self.cancel_reason = reason
+        self.pausing = False
+        self._end()
+
+    def _end(self):
         self.cancel_event.set()
         p = self.proc
         if p and p.poll() is None:
@@ -739,6 +917,10 @@ class Job(threading.Thread):
                         p.wait()
                     break
                 time.sleep(0.25)
+            if p.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM) and not self.cancel_event.is_set():
+                # 1.8.7: systemd ends every process of the service at once, so the command can be gone a moment before this
+                # builder has heard that it is being stopped. That is a stop, not a command that failed.
+                self.cancel_event.wait(2)
             out.flush()
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - (200_000 if logpath else 20_000_000)))
@@ -1368,8 +1550,20 @@ class Job(threading.Thread):
                 json.dump({'id': self.id, 'started': self.started}, f)
         except OSError:
             pass
+        keep = False
         try:
-            self.execute()
+            try:
+                self.execute()
+            except Exception as e:  # noqa: BLE001
+                if self.pausing:                         # 1.8.7: whatever the stop interrupted, the run itself is only paused
+                    raise Paused() from e
+                raise
+        except Paused:
+            log('master run %s paused: the builder is stopping; it continues when the builder starts again' % self.id)
+            self.report('running', message=PAUSED_TEXT)
+            keep = self.pausing                          # the owner's stop can arrive with that very report
+            if not keep:
+                self.report('cancelled', message=self.cancel_reason)
         except Cancelled:
             log('build %s cancelled' % self.id)
             self.report('cancelled', message=self.cancel_reason)
@@ -1380,10 +1574,11 @@ class Job(threading.Thread):
             log('build %s crashed: %r' % (self.id, e))
             self.report('failed', message=('Builder error: %s' % e)[:600], duration_s=int(time.time() - self.started))
         finally:
-            try:
-                os.remove(CURRENT)
-            except OSError:
-                pass
+            if not keep:                                 # what is left here is what the next start picks up (recover)
+                try:
+                    os.remove(CURRENT)
+                except OSError:
+                    pass
 
     def wait_for_limit(self, reset, why="the Claude plan's usage limit"):
         """1.8.0: sleep until the plan's usage limit resets (or limit_sleep_s when the time is unknown), reporting every five
@@ -1445,6 +1640,7 @@ class Job(threading.Thread):
         # The agent cannot push: the push URL points nowhere until the runner itself pushes.
         self.git('remote', 'set-url', '--push', 'origin', 'https://invalid.invalid/push-disabled-during-build')
         self.test_env = test_env_for(cfg, job, job_dir)
+        job['box'] = {'subscription_only': bool(cfg.get('subscription_only'))}
         self.live = Live(self, job)
         self.baseline = self.run_baseline()
         if self.baseline:
@@ -1746,9 +1942,11 @@ def test_env_for(cfg, job, job_dir):
     """The environment for acceptance checks, tests and the preview server. With scrub_env (the default) they get a short list
     of variables plus the repo's own test_env, never the worker's tokens or sockets (GitHub, Claude, the SSH agent, cloud keys);
     isolate_home also gives them an empty HOME inside the build folder. None means the worker's own environment (before 1.6.0)."""
+    browser = browser_env(browser_info())                # 1.8.7: where this box's browser is; the repo's own test_env wins
     if not cfg.get('scrub_env', True):
-        return None
+        return dict(os.environ, **browser) if browser else None
     env = {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    env.update(browser)
     if cfg.get('isolate_home'):
         home = os.path.join(job_dir, 'home')
         os.makedirs(home, exist_ok=True)
@@ -2232,10 +2430,11 @@ def agent_env(cfg):
             raise JobError('No Claude sign-in on this box. Make a token with  claude setup-token  on a computer with a browser, then on '
                            'the box:  python3 ~/Procurator/builder/worker.py set-claude-token')
         env = {k: v for k, v in os.environ.items() if k not in API_KEY_VARS}
-    elif token:
+    elif token or browser_info():
         env = dict(os.environ)
     else:
         return None
+    env.update(browser_env(browser_info()))              # 1.8.7: the agent's own commands find the browser too
     if token:
         env['CLAUDE_CODE_OAUTH_TOKEN'] = token
     return env
@@ -2370,8 +2569,11 @@ def resumable_master(cfg, build_id):
     try:
         with open(os.path.join(d, 'packet.json')) as f:
             packet = json.load(f)
-        with open(os.path.join(d, 'state.json')) as f:
-            state = json.load(f)
+        if not os.path.exists(os.path.join(d, 'state.json')):
+            state = {}                                   # 1.8.7: stopped while it was still cloning: it starts from the beginning
+        else:
+            with open(os.path.join(d, 'state.json')) as f:
+                state = json.load(f)
     except (OSError, ValueError):
         return None
     if not isinstance(packet, dict) or packet.get('id') != build_id or not isinstance(state, dict):
@@ -2418,7 +2620,10 @@ def run_loop(once=False):
     def on_term(*_):
         stop.set()
         if job and job.is_alive():
-            job.cancel('Stopped because the builder was shut down (sleep, logout or restart). Approve it again if needed.')
+            if job.is_master():
+                job.pause()                              # 1.8.7 (E22): until 1.8.6 every update or reboot ended a master run
+            else:
+                job.cancel('Stopped because the builder was shut down (sleep, logout or restart). Approve it again if needed.')
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
     failures = 0
@@ -2498,6 +2703,7 @@ def cmd_check(_args):
         print('  %s options: %s' % (agent, 'OK' if helptext and not unknown else ('could not read --help' if not helptext else 'NOT accepted by this version: ' + ', '.join(unknown) + ' (edit %s_args in config.json)' % agent)))
         ok = ok and not unknown
     if tool(cfg, 'claude'):
+        print('  browser for tests: ' + (browser_line(browser_info()) or 'none' + (' (the installer turns it on: --browser on)' if cfg.get('subscription_only') else '')))
         print('  Claude Code unattended token: ' + ('saved' if claude_token() else 'not set (run: claude setup-token, then worker.py set-claude-token)'))
     gh = tool(cfg, 'gh')
     if gh:
@@ -2716,6 +2922,10 @@ def main(argv=None):
     r.add_argument('repo')
     sub.add_parser('list')
     sub.add_parser('set-claude-token')
+    b = sub.add_parser('browser-check', help='start the box\'s browser with its sandbox on and use a test page (1.8.7)')
+    b.add_argument('--chrome', default='')
+    b.add_argument('--playwright', default='')
+    b.add_argument('--json', action='store_true')
     m = sub.add_parser('master', help='master runs on this box (1.8.0)')
     m.add_argument('action', choices=['run', 'status', 'pause', 'resume', 'stop', 'note'])
     m.add_argument('target', help='MASTER.md for run, else the run id')
@@ -2733,7 +2943,7 @@ def main(argv=None):
         run_loop(); return 0
     if args.cmd == 'once':
         run_loop(once=True); return 0
-    return {'check': cmd_check, 'add-repo': cmd_add_repo, 'remove-repo': cmd_remove_repo, 'list': cmd_list, 'set-claude-token': cmd_set_claude_token}.get(args.cmd, lambda _a: (ap.print_help(), 2)[1])(args)
+    return {'check': cmd_check, 'add-repo': cmd_add_repo, 'remove-repo': cmd_remove_repo, 'list': cmd_list, 'set-claude-token': cmd_set_claude_token, 'browser-check': cmd_browser_check}.get(args.cmd, lambda _a: (ap.print_help(), 2)[1])(args)
 
 
 if __name__ == '__main__':
