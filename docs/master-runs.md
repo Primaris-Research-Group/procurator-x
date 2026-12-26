@@ -58,6 +58,8 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 | `## Limits` | share of each plan window (50%), window (5h), quiet hours (`22:00-06:00` or off), timezone, cycles, days, attempts (3), stall (5), cycle minutes |
 | `## Ask` | what the run decides itself and what it must ask |
 
+**Reference files (0.3.11).** A plan can take files from your library along (`references: [lib_…]` in the front matter, or ask the assistant to use files you sent in the chat). They are listed in the review, covered by your approval, fetched once to `builds/<id>/reference/` on the box, and every session of the run (the planner and each cycle) may read them. See "Reference files" in `docs/builds.md`.
+
 ## 3. Start it and follow it
 
 - In the messenger: hand the assistant the MASTER.md (tool `master_prepare`). You get one **MASTER RUN REVIEW** with the
