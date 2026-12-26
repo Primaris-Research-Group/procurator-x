@@ -189,17 +189,25 @@ class BuildViews(ProjectViews, RepoViews):
              'model': str(plan.get('model') or r.get('model') or '')[:64], 'question': question,
              'question_id': hashlib.sha256(question.encode()).hexdigest()[:12] if question else '',
              'late_result': str(job.get('lateResult') or '')[:12], 'notes': int(job.get('notes') or 0), 'approved_via': str(job.get('approvedVia') or '')[:12],
-             'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if not str(e.get('name') or '').startswith(('master:need', 'master:data'))],
+             'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if e.get('name') not in ('master:need', 'master:data', 'master:scope-path')],
              'verification': self.build_verification(r.get('verification')), 'kind': 'master' if plan.get('kind') == 'master' else 'build',
              'master': self.master_state(r.get('summary')),
              'advice': self.build_advice(job.get('advice')) if status == 'pending' else None,
-             'plan': {**{k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')}, 'references': self.build_references(plan.get('references'))} if status == 'pending' else None}
+             'plan': {**{k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')}, 'references': self.build_references(plan.get('references')),
+                      'needs': [n for n in plan['needs'][:5] if n == 'browser'] if isinstance(plan.get('needs'), list) else []} if status == 'pending' else None}
         if status == 'pending':
             bl = builders if builders is not None else self._builder_files()
             el = [(n, b) for n, b in bl.items() if (plan.get('builder') in (None, '', 'any') or n == plan.get('builder')) and plan.get('repo') in (b.get('repos') or [])]
             v['eligible'] = [{'name': n, 'label': str(b.get('label') or n)[:30], 'online': self.now() * 1000 - float(b.get('seen_at') or 0) < D().ONLINE_MS,
-                              'contract': b.get('contract') if isinstance(b.get('contract'), int) else 1} for n, b in el]
+                              'contract': b.get('contract') if isinstance(b.get('contract'), int) else 1, 'browser': self.builder_browser(b)} for n, b in el]
         return v
+
+    @staticmethod
+    def builder_browser(b):
+        """0.3.12 (worker 1.8.7, PROCURATOR 0.59.8): the browser a builder says it has for tests ('Chrome 151.0 · Playwright 1.64.1'), else ''."""
+        f = b.get('features')
+        t = f.get('browser') if isinstance(f, dict) else None
+        return (t[:80] or 'a browser') if isinstance(t, str) else ''
 
     @staticmethod
     def build_advice(a):
@@ -389,6 +397,8 @@ class BuildViews(ProjectViews, RepoViews):
                      % ''.join('<li>%s <span class="sub">(%s)</span></li>' % (esc(r['name']), esc(r['size'])) for r in refs)) if refs else ''
         el = b.get('eligible') or []
         builders = ', '.join('%s (%s%s)' % (esc(x['label']), 'online' if x['online'] else 'offline', '' if x['contract'] >= 2 else '; worker older than 1.7.0, cannot pin the commit') for x in el) or 'none allows this repo'
+        has = next((x for x in el if x.get('browser')), None)
+        needs = ('<b>Needs</b><span>a browser: %s</span>' % (('%s has %s' % (esc(has['label']), esc(has['browser']))) if has else 'no builder that allows this repository has one now, so it waits')) if p.get('needs') else ''
         acc = ''.join('<li>%s</li>' % esc(x) for x in (p.get('acceptance') or [])) or '<li class="sub">No acceptance checks.</li>'
         approve = ''
         if not b['base_commit']:
@@ -401,11 +411,11 @@ class BuildViews(ProjectViews, RepoViews):
                 esc(b['id']), esc(b['hash']), esc(b['base_commit']), esc(b['id']))
         return ('<section class="card wide" aria-labelledby="rv-h"><h2 id="rv-h">Review before it runs</h2><div class="kv">'
                 '<b>Repository</b><span>%s</span><b>Starts from</b><span>%s at %s</span><b>Agent</b><span>%s%s</span><b>Review</b><span>%s</span>'
-                '<b>Builder</b><span>%s</span><b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
+                '<b>Builder</b><span>%s</span>%s<b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
                 '<b>Packet</b><span>%s</span><b>Plan digest</b><span><code class="wrap">%s</code></span><b>Expires</b><span>%s</span></div>'
                 '%s<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s%s</section>') % (
             esc(b['repo']), esc(b['base']), ('<details class="inline"><summary><code>%s</code></summary><code class="wrap">%s</code></details>' % (esc(b['base_commit'][:12]), esc(b['base_commit']))) if b['base_commit'] else 'the newest commit when it starts (not pinned)', esc(AGENTS.get(b['agent'], b['agent'])), (' (' + esc(b['model']) + ')') if b['model'] else '',
-            esc(p.get('review') or 'auto'), builders, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
+            esc(p.get('review') or 'auto'), builders, needs, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
             esc('the test command saved on %s for this repo (shown in the result)' % (' or '.join(x['label'] for x in el) or 'the builder')),
             (esc(b['mission']) + (' step ' + esc(b['step']) if b['step'] else '')) if b['mission'] else '—', esc(b['hash']), esc(D().when(b['expires'])) if b['expires'] else '—',
             self.advice_html(b.get('advice')), esc(p.get('goal') or ''), acc, refs_html, approve)

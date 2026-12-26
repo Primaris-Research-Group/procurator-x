@@ -248,6 +248,21 @@ class Builds(unittest.TestCase):
         _, other = self.req('/builds/' + plain['id'])
         self.assertNotIn('Reference files', other)
 
+    def test_the_review_says_what_the_plan_needs_and_which_builder_has_it(self):
+        """0.3.12: a plan that needs a browser says so before it is approved."""
+        self.enroll()
+        jobs = [job(n, status='pending', hash=h * 16, expiresAt=int(time.time() * 1000) + 1800000) for n, h in ((7, 'd'), (8, 'e'))]
+        for j in jobs:
+            j['plan']['base_commit'] = C1
+        jobs[0]['plan']['needs'] = ['browser']
+        box = {'label': 'Workbench', 'seen_at': time.time() * 1000, 'repos': ['owner/demo'], 'contract': 3, 'features': {'references': '', 'browser': 'Chrome <151> · Playwright 1.64.1'}}
+        self.seed(jobs, builders={'workbench': box})
+        self.assertIn('<b>Needs</b><span>a browser: Workbench has Chrome &lt;151&gt; · Playwright 1.64.1</span>', self.req('/builds/' + jobs[0]['id'])[1])
+        self.assertNotIn('<b>Needs</b>', self.req('/builds/' + jobs[1]['id'])[1])
+        for features in (None, {}, [], {'browser': 7}):
+            self.seed(jobs, builders={'workbench': dict(box, features=features)})
+            self.assertIn('a browser: no builder that allows this repository has one now, so it waits', self.req('/builds/' + jobs[0]['id'])[1])
+
     def test_recovery_code_only_adds_a_passkey(self):
         key, codes = self.enroll()
         self.cookie = None

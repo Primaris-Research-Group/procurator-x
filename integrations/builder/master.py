@@ -29,16 +29,19 @@ Transport: only what the build relay already accepts (core is not changed). Prog
   master:data   the request's payload in chunks: "<r>:<i>/<n>:<text>"
   master:cycle  one line per cycle (kept or discarded, and why)
   master:park   a parked objective's question (the run goes on with other objectives)
+  master:needs  1.3.0: a goal check that cannot run on this box, when no objective waits on it alone
+  master:scope-path, master:scope
+                1.3.0: a scope change: one "<digest> <path>" per path, then "<objective> <digest> <number of paths> <why>"
 The report's summary carries "MASTER-STATE {json}" while the run is going (the plugin's status, digest and dashboard read it).
 Owner notes in (from the plugin's commands, or files in builds/<id>/master/control/ for a run started on the box):
-  CONTROL: pause | resume | continue | stop | approve-checks <digest> | redraft <text> | extend cycles <n> | extend days <n>
+  CONTROL: pause | resume | continue | stop | approve-checks <digest> (drafted goal checks, or 1.3.0 a scope change) | redraft <text> | extend cycles <n> | extend days <n>
   ANSWER <objective> <text>     the answer to a parked question
   ORCH <r> <json>               the orchestrator's answer to request r
   anything else                 an owner note, given to the next cycle
 """
 import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.3.0'             # 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.3.0'             # 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'

@@ -246,6 +246,8 @@ class OwnBrowser(Fixture):
         self.assertEqual(W.hello_payload(W.load_config(), heads=({}, 0))['features'], {'references': '', 'browser': 'Chrome 151.0.7922.34 · Playwright 1.64.1'})
         out = self.worker('check')
         self.assertIn('browser for tests: Chrome 151.0.7922.34 · Playwright 1.64.1', out.stdout)
+        json.dump({'ok': False, 'why': 'Chrome could not start its sandbox here.'}, open(self.t('browser.json'), 'w'))
+        self.assertIn('browser for tests: none (Chrome could not start its sandbox here. Try again with the installer: --browser on)', self.worker('check').stdout)
 
     def test_every_session_is_told_and_a_box_without_one_says_so(self):
         W = self.here()

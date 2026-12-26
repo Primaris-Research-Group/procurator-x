@@ -9,6 +9,9 @@
 import crypto from 'node:crypto';
 // 0.3.11: reference files the owner sent with the plan (references.mjs).
 import {referenceIds, referenceLines} from './references.mjs';
+// 0.3.12: what the plan needs from the box (needs.mjs), and scope changes: the box asks to change files outside the plan, the owner
+// approves exactly those paths with /masterapprove, the command (and the code over the content) that drafted goal checks have.
+import {needsSaid, needsFound, fittest} from './needs.mjs';
 
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
@@ -24,7 +27,24 @@ const RIGOR = {passes: [2, 1, 5], reruns: [3, 1, 5]};
 const DAY = 24 * 3600000;
 const digest = v => crypto.createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex').slice(0, 16);
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u2028\u2029\ufeff]/g, '').trim().slice(0, max);
-export const INTERNAL = e => /^master:(need|data)$/.test(e?.name ?? '');
+export const INTERNAL = e => /^master:(need|data|scope-path)$/.test(e?.name ?? '');
+export const checkTexts = m => (m?.checks?.length ? m.checks.map(c => c.script) : (m?.goals ?? []).map(g => g.text));
+// 16 hex characters over the run and exactly these paths (master.py digest_scope).
+export const scopeDigest = (run, paths) => crypto.createHash('sha256').update(run + '\n' + [...paths].sort().join('\n')).digest('hex').slice(0, 16);
+const SCOPE = /^([a-z][a-z0-9-]{0,15}) ([a-f0-9]{16}) (\d{1,2}) ([\s\S]*)$/;
+export const scopeWords = text => { const m = SCOPE.exec(String(text ?? '')); return m ? `${m[1]} asks to change files outside the plan: ${m[4]}` : String(text ?? ''); };
+// What the box asked for: [{oid, digest, paths, why, at, whole}]. whole: every path arrived and the code is over exactly these.
+export function scopeRequests(run, entries) {
+  const out = [];
+  for (const e of entries) {
+    const m = e.name === 'master:scope' && e.t === 'question' && SCOPE.exec(e.text);
+    if (!m) continue;
+    const paths = [...new Set(entries.filter(p => p.name === 'master:scope-path' && p.text.startsWith(m[2] + ' ')).map(p => p.text.slice(17))
+      .filter(p => PATHSPEC.test(p) && !p.split('/').includes('..') && !p.startsWith('/')))].sort();
+    out.push({oid: m[1], digest: m[2], paths, why: clean(m[4], 300), at: e.at || 0, whole: paths.length === Number(m[3]) && scopeDigest(run, paths) === m[2]});
+  }
+  return out;
+}
 
 const bullets = lines => {
   const out = [];
@@ -97,7 +117,7 @@ export function parseMasterMarkdown(md) {
     if (k in lm) limits[n] = num(lm[k]);
   if ('quiet' in lm) limits.quiet = ['off', 'none'].includes(lm.quiet.toLowerCase()) ? '' : lm.quiet.replace(/\s/g, '');
   for (const k of ['timezone', 'tz']) if (k in lm) limits.tz = lm[k];
-  return {repo: front.repo ?? '', base: front.base ?? '', builder: front.builder ?? '', model: front.model ?? '', title: front.title || title, references: front.references ?? '',
+  return {repo: front.repo ?? '', base: front.base ?? '', builder: front.builder ?? '', model: front.model ?? '', title: front.title || title, references: front.references ?? '', needs: front.needs ?? '',
     master: {goals, checks, objectives, paths: split(scope['may change']), frozen: split(scope['never change']), rigor, limits, ask: (sections.ask ?? []).join('\n').trim().slice(0, 2000)}};
 }
 
@@ -180,7 +200,9 @@ export function validateMasterPlan(a, builders) {
   if (!pool.length) throw new Error(`${want} cannot run master runs (it needs worker 1.8.0 with master.py). Builders that can: ${able.map(b => b.name).join(', ')}.`);
   const eligible = pool.filter(b => b.repos.includes(repo));
   if (!eligible.length) throw new Error(`${repo} is not on the allowed list of ${pool.map(b => b.label).join(' or ')}. Add it on the box: worker.py add-repo ${repo} --test "<test command>".`);
-  const b = eligible.find(x => x.online) ?? eligible[0];
+  const needs = needsSaid(args.needs != null && args.needs !== '' ? args.needs : parsed.needs), texts = checkTexts(master);
+  const fit = fittest(needs ?? needsFound(texts), eligible);           // 0.3.12: of two workbenches, the one that has what the plan needs
+  const b = fit.find(x => x.online) ?? fit[0];
   if (b.agents?.claude === false) throw new Error(`Claude Code is not installed on ${b.label}.`);
   const base = String(pick('base') || b.branches?.[repo] || 'main').trim();
   if (!BRANCH.test(base) || base.includes('..') || base.startsWith('-') || base.startsWith('/')) throw new Error('base must be a branch name.');
@@ -194,15 +216,15 @@ export function validateMasterPlan(a, builders) {
   return {requestId, plan: {kind: 'master', repo, base, agent: 'claude', ...(model ? {model} : {}), builder: b.name, title, goal, acceptance: [],
     paths: master.paths.slice(0, 10), max_minutes: Math.min(60, master.limits.cycle_minutes), master}, mission: null, step: null,
     // 0.3.11: reference files, by library item id (the tool's list, or "references:" in the front matter); builds.mjs prepare() does the rest.
-    references: referenceIds(args.references != null && args.references !== '' ? args.references : parsed.references)};
+    references: referenceIds(args.references != null && args.references !== '' ? args.references : parsed.references), needs, texts};
 }
 
-export function masterReview(r, runsOn, advice = []) {
+export function masterReview(r, runsOn, advice = [], needs = []) {
   const p = r.plan, m = p.master, L = m.limits, R = m.rigor;
   const window = `${L.share}% of each ${L.window_h}-hour window of your plan`;
   return [`MASTER RUN REVIEW — ${r.id}`,
     `Repo: ${p.repo} (from ${p.base}${p.base_commit ? ' at ' + p.base_commit.slice(0, 12) : ', newest commit when it starts'}) · Claude Code on your plan${p.model ? ' (' + p.model + ')' : ''}`,
-    'Runs on: ' + runsOn, `Title: ${p.title}`, ...advice, '', 'Goals:', ...m.goals.map(g => `• ${g.id}: ${g.text}`), '',
+    'Runs on: ' + runsOn, ...needs, `Title: ${p.title}`, ...advice, '', 'Goals:', ...m.goals.map(g => `• ${g.id}: ${g.text}`), '',
     m.checks.length ? `Goal checks (yours, frozen from approval): ${m.checks.map(c => `${c.goal}-${c.name}`).join(', ')}` : 'Goal checks: none in the plan. The planner drafts them first and you approve them (/masterapprove) before any work starts.',
     m.objectives.length ? `Objectives: ${m.objectives.length} from the plan` : 'Objectives: the planner drafts the ledger.',
     `May change: ${m.paths.length ? m.paths.join(', ') : 'any file'} · Never: ${['.procurator/master/', ...m.frozen].join(', ')}`,
@@ -212,6 +234,7 @@ export function masterReview(r, runsOn, advice = []) {
       (R.adversarial ? ', adversarial tests' : '') + (R.coverage !== null ? `, coverage ≥ ${R.coverage}%` : '') + (R.mutation !== null ? `, mutation score ≥ ${R.mutation}%` : '') +
       (R.lab === 'required' ? '. The plan asks for the lab, which is not available in this preview: this run hands off a draft that is NOT verified' : '') + '.', '',
     ...referenceLines(p.references),
+    ...(m.paths.length ? ['If other files must change too, it asks you with the exact paths (SCOPE CHANGE) and leaves them alone until you approve.'] : []),
     'While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.',
     'What happens: each cycle is a fresh Claude Code session on branch procurator/' + r.id + '; a cycle that breaks a passing check or a test, edits a frozen path or weakens tests is thrown away. ' +
       'At the end: ONE draft pull request with the report. Nothing is merged or deployed.', '',
@@ -307,6 +330,25 @@ export async function masterSweep(builds, r, rep, {send, now}) {
     const oid = /^([a-z][a-z0-9-]{0,15}):/.exec(e.text)?.[1] ?? 'OBJECTIVE';
     if (!r.notified[key]) { await send(key, `MASTER RUN QUESTION — ${r.id} (${title})\n${e.text}\n\nAnswer: /masteranswer ${r.id} ${oid} <your answer>\nThe run goes on with the other objectives meanwhile.`); changed = true; }
   }
+  // 0.3.12: a goal check that cannot run on the box, with no objective waiting on it alone.
+  for (const e of all) {
+    if (e.name !== 'master:needs' || e.t !== 'question') continue;
+    const key = 'needs:' + digest(e.text);
+    if (!r.notified[key]) { await send(key, `MASTER RUN QUESTION — ${r.id} (${title})\n${e.text}\nThe run goes on with the other work meanwhile.`); changed = true; }
+  }
+  // 0.3.12: the run asks to change files its plan does not allow. The paths are listed as they arrived, and the approval line appears only
+  // when the code is over exactly this list.
+  for (const q of scopeRequests(r.id, all)) {
+    const key = 'scope:' + q.digest;
+    if (r.notified[key] || (!q.whole && now() - q.at < 2 * 60000)) continue;
+    const never = r.plan.master?.frozen ?? [];
+    await send(key, q.whole
+      ? [`SCOPE CHANGE — ${r.id} (${title})`, `Objective ${q.oid} asks to change files your plan does not allow:`, ...q.paths.map(p => '• ' + p), `Why, in the agent's words: ${q.why}`, '',
+         'It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.', ...(never.length ? [`Still never changed: ${never.join(', ')}`] : []), '',
+         'Allow exactly these files with the entire plain-text line:', `/masterapprove ${r.id} ${q.digest}`, `Or say what to do instead: /masteranswer ${r.id} ${q.oid} <your answer>`].join('\n')
+      : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} <your answer>\nThe run goes on with the other objectives meanwhile.`);
+    changed = true;
+  }
   const parked = (st?.objectives ?? []).filter(o => o.status === 'parked');
   if (parked.length && now() - (r.parkRemindedAt ?? r.approvedAt ?? now()) >= DAY) {
     r.parkRemindedAt = now(); changed = true;
@@ -351,10 +393,14 @@ export function registerMasterCommands(cmd, builds) {
     master(m[1]); builds.control(m[1], `ANSWER ${m[2]} ${clean(m[3], 1500)}`);
     return `Answer for ${m[2]} sent to master run ${m[1]}; it picks the objective up again.`;
   });
-  cmd('masterapprove', 'Approve the goal checks the planner drafted: /masterapprove ID DIGEST', args => {
+  cmd('masterapprove', 'Approve drafted goal checks or a scope change: /masterapprove ID DIGEST', args => {
     const m = /^([a-f0-9]{16})\s+([a-f0-9]{16})$/.exec(args);
     if (!m) return 'Send the entire line from the master run\'s message: /masterapprove ID DIGEST';
-    master(m[1]); builds.control(m[1], `CONTROL: approve-checks ${m[2]}`);
+    master(m[1]);
+    const s = scopeRequests(m[1], builds.progressAll(m[1])).find(q => q.digest === m[2]);   // 0.3.12
+    if (s && !s.whole) throw new Error('The list of files for this scope change did not arrive whole, so it cannot be approved.');
+    builds.control(m[1], `CONTROL: approve-checks ${m[2]}`);
+    if (s) return `Scope change approved for master run ${m[1]}: it may now change ${s.paths.join(', ')} too.`;
     return `Goal checks ${m[2]} approved for master run ${m[1]}. If they changed since you read them, it asks again.`;
   });
   cmd('masterredraft', 'Ask for another draft of a master run\'s goal checks: /masterredraft ID what to change', args => {
@@ -369,7 +415,7 @@ export const MASTER_TOOL = {
   description: 'Prepare a MASTER RUN on the owner\'s workbench box from a MASTER.md (end goals with frozen goal checks, scope, rigor, limits): the box '
     + 'cycles on one branch with Claude Code on their plan until every goal check passes and the rigor passes are clean, then opens ONE draft PR. '
     + 'Sends them the exact review for /buildapprove. Use only when the owner asks for a master run (or gives a MASTER.md).',
-  properties: {markdown: {type: 'string', description: 'The MASTER.md text (see config/MASTER.example.md in procurator-x).'},
+  properties: {markdown: {type: 'string', description: 'The MASTER.md text (see config/MASTER.example.md in procurator-x). When a goal can only be shown in a real browser, put "needs: browser" in its front matter.'},
     request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same plan'},
     repo: {type: 'string', description: 'Optional: overrides MASTER.md front matter'}, base: {type: 'string'}, builder: {type: 'string'}, model: {type: 'string'}, title: {type: 'string'}},
   required: ['markdown', 'request_id'],
