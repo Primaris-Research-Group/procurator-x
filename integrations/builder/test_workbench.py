@@ -51,6 +51,28 @@ class Fixture(test_builder.MasterRunTests):
         with open(self.t('bin', 'claude-master'), 'w') as f:
             f.write(WRAP)
         os.chmod(self.t('bin', 'claude-master'), 0o755)
+        self.env['PROCURATOR_BROWSER_FILE'] = self.t('browser.json')   # not there: this box has no browser, whatever this machine has
+
+    def browser(self, version='151.0.7922.34', ok=True):
+        """What the installer leaves when --browser on worked: a Chrome that says its version, playwright-core, browser.json."""
+        chrome, pw = self.t('chrome'), self.t('playwright-core')
+        with open(chrome + '.new', 'w') as f:
+            f.write('#!/bin/sh\necho "Google Chrome %s "\n' % version)
+        os.chmod(chrome + '.new', 0o755); os.replace(chrome + '.new', chrome)
+        os.makedirs(pw, exist_ok=True)
+        json.dump({'name': 'playwright-core', 'version': '1.64.1'}, open(os.path.join(pw, 'package.json'), 'w'))
+        json.dump({'ok': ok, 'chrome': chrome, 'playwright': pw}, open(self.t('browser.new'), 'w')); os.replace(self.t('browser.new'), self.t('browser.json'))
+        return chrome, pw
+
+    def here(self):
+        """worker.py as a module that looks at this test's browser.json."""
+        W = load_worker()
+        W.BROWSER_FILE = self.t('browser.json')
+        return W
+
+    def progress(self, i, name=None):
+        out = [json.loads(l) for l in open(self.t('state', 'procurator-build', 'progress', i + '.jsonl'))]
+        return [e for e in out if name is None or e.get('name') == name]
 
     def master_plan(self, **changes):
         m = json.loads(json.dumps(test_builder.ONE_GOAL))
@@ -172,6 +194,304 @@ class StoppedBuilder(Fixture):
         disk = json.load(open(os.path.join(run.dir, 'state.json')))
         self.assertEqual((disk['cycle'], disk['win_used'], disk['objectives'][0]['status'], disk['objectives'][0]['answer']), (3, 70.0, 'open', 'Spanish, please'))
         self.assertFalse(W.Job({'id': 'e' * 16, 'plan': {'repo': 'example-user/demo'}}, W.load_config()).is_master())
+
+
+def master():
+    sys.path.insert(0, test_builder.HERE)
+    import master as M
+    return M
+
+
+@only_own
+class OwnBrowser(Fixture):
+    """The browser the installer put on the box: what counts as one, and who is told."""
+
+    def test_only_a_proven_browser_that_is_still_there_counts(self):
+        W = self.here()
+        self.assertIsNone(W.browser_info(), 'no file')
+        chrome, pw = self.browser()
+        b = W.browser_info()
+        self.assertEqual((b['chrome'], b['playwright'], W.browser_line(b)), (chrome, pw, 'Chrome 151.0.7922.34 · Playwright 1.64.1'))
+        self.browser(version='152.0.1.1')
+        self.assertEqual(W.browser_info()['chrome_version'], '152.0.1.1', 'an update of Chrome is seen without a restart')
+        self.browser(ok=False)
+        self.assertIsNone(W.browser_info(), 'its proof failed')
+        self.browser()
+        for bad in ('', '[]', '{"ok": true}', '{"ok": true, "chrome": "chrome", "playwright": "%s"}' % pw, '{"ok": "true", "chrome": "%s", "playwright": "%s"}' % (chrome, pw)):
+            open(self.t('browser.json'), 'w').write(bad)
+            self.assertIsNone(W.browser_info(), bad)
+        self.browser(); os.remove(chrome)
+        self.assertIsNone(W.browser_info(), 'Chrome is gone')
+
+    def test_checks_tests_and_the_agent_find_it_and_the_repos_own_settings_win(self):
+        W = self.here()
+        cfg = dict(W.load_config(), scrub_env=True)
+        self.assertNotIn('PROCURATOR_TEST_CHROME', W.test_env_for(cfg, {'id': 'a' * 16, 'test_env': {}}, self.t('job')) or {})
+        chrome, pw = self.browser()
+        env = W.test_env_for(cfg, {'id': 'a' * 16, 'test_env': {}}, self.t('job'))
+        self.assertEqual({k: env[k] for k in W.BROWSER_NAMES}, {'PROCURATOR_TEST_CHROME': chrome, 'PROCURATOR_PLAYWRIGHT_PATH': pw, 'CHROME_BIN': chrome,
+                                                                'PUPPETEER_EXECUTABLE_PATH': chrome, 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD': '1'})
+        own = {'CHROME_BIN': '/opt/theirs/chrome'}
+        self.assertEqual(W.test_env_for(cfg, {'id': 'a' * 16, 'test_env': own}, self.t('job'))['CHROME_BIN'], '/opt/theirs/chrome')
+        self.assertEqual(W.agent_env(cfg)['PROCURATOR_TEST_CHROME'], chrome)
+        old = {'PATH': '/usr/bin', 'CHROME_BIN': '/opt/theirs/chrome'}          # an environment made before the browser came
+        self.assertEqual(W.refresh_browser(old, own)['PROCURATOR_TEST_CHROME'], chrome); self.assertEqual(old['CHROME_BIN'], '/opt/theirs/chrome')
+        os.remove(self.t('browser.json'))
+        self.assertNotIn('PROCURATOR_TEST_CHROME', W.refresh_browser(old, own)); self.assertEqual(old['CHROME_BIN'], '/opt/theirs/chrome')
+
+    def test_the_check_in_says_what_the_builder_can_do(self):
+        W = self.here()
+        self.assertEqual(W.hello_payload(W.load_config(), heads=({}, 0))['features'], {'references': ''})
+        self.browser()
+        self.assertEqual(W.hello_payload(W.load_config(), heads=({}, 0))['features'], {'references': '', 'browser': 'Chrome 151.0.7922.34 · Playwright 1.64.1'})
+        out = self.worker('check')
+        self.assertIn('browser for tests: Chrome 151.0.7922.34 · Playwright 1.64.1', out.stdout)
+
+    def test_every_session_is_told_and_a_box_without_one_says_so(self):
+        W = self.here()
+        self.assertEqual(W.browser_lines({}), [], 'a PC or a Mac without the setting: nothing new is said')
+        none = '\n'.join(W.browser_lines({'subscription_only': True}))
+        self.assertIn('this box has none', none); self.assertIn('BLOCKED: <what needs it>', none)
+        self.browser()
+        some = '\n'.join(W.browser_lines({'subscription_only': True}, True))
+        for want in ('Chrome 151.0.7922.34 · Playwright 1.64.1', 'sandbox on', 'PROCURATOR_TEST_CHROME', 'test pages only', 'Never start it without its sandbox'):
+            self.assertIn(want, some)
+        i = self.queue_master(master=self.master_plan(checks=None, objectives=None))
+        p = self.start()
+        q = self.until(lambda: self.report(i).get('question') if self.report(i)['status'] == 'waiting_owner' else None, p)
+        self.note(i, 'CONTROL: approve-checks ' + q.split('/masterapprove %s ' % i)[1].split()[0], 1)
+        p.wait(150)
+        self.assertEqual(self.report(i)['status'], 'done', self.report(i))
+        for kind in ('planner', 'cycle'):
+            for e in self.prompts(kind):
+                self.assertIn('BROWSER: this box has Chrome 151.0.7922.34', e['prompt'], kind)
+                self.assertEqual(e['env']['PROCURATOR_TEST_CHROME'], self.t('chrome'), 'and its own commands find it')
+        self.assertIn('- Browser for the tests: Chrome 151.0.7922.34 · Playwright 1.64.1', self.pr_body())
+
+    def test_another_chrome_between_two_rigor_passes_makes_the_earlier_one_stale(self):
+        W, M = self.here(), master()
+        run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {'kind': 'master', 'master': test_builder.ONE_GOAL}}, W.load_config()), W)
+        run.dir, run.checks, run.repo_cfg, run.jobd = self.t('run'), [], {}, {'test': 'true'}
+        run.spec = M.normalize_spec(test_builder.ONE_GOAL)
+        a = run.inputs_digest()
+        self.browser(); b = run.inputs_digest()
+        self.assertEqual(b, run.inputs_digest())
+        self.browser(version='152.0.1.1'); c = run.inputs_digest()
+        self.assertEqual(len({a, b, c}), 3)
+
+    def test_the_proof_says_what_is_wrong_in_words(self):
+        """browser-check with a stand-in for node. The real thing, on a new server with the service's own restrictions, is in the
+        install gate (.github/ci/install-gate-x.sh workbench)."""
+        W = self.here()
+        chrome, pw = self.browser()
+        os.makedirs(self.t('nodebin'), exist_ok=True)
+
+        def node(body):
+            open(self.t('nodebin', 'node'), 'w').write('#!/bin/sh\n' + body); os.chmod(self.t('nodebin', 'node'), 0o755)
+            return W.prove_browser(chrome, pw, self.t('nodebin') + ':/usr/bin:/bin')
+        ok, facts = node('echo \'BROWSER-PROOF {"ok": true, "version": "151.0.7922.34", "sandboxed": "2 of 2"}\'\n')
+        self.assertTrue(ok); self.assertEqual((facts['chrome'], facts['sandboxed']), (chrome, '2 of 2'))
+        for body, want in (('echo \'BROWSER-PROOF {"ok": false, "sandboxed": "0 of 2", "page": "ready 42"}\'\n', 'not all in a sandbox (0 of 2)'),
+                           ('echo \'BROWSER-PROOF {"ok": false, "error": "FATAL: No usable sandbox! If you are running"}\'; exit 1\n', 'could not start its sandbox here, and it is never used without it'),
+                           ('echo \'BROWSER-PROOF {"ok": false, "error": "error while loading shared libraries: libnss3.so"}\'; exit 1\n', 'libnss3.so'),
+                           ('echo broken >&2; exit 7\n', 'broken')):
+            ok, why = node(body)
+            self.assertFalse(ok); self.assertIn(want, why)
+        self.assertIn('Chrome is not at', W.prove_browser(self.t('no-chrome'), pw, self.t('nodebin'))[1])
+        self.assertIn('Node is not installed', W.prove_browser(chrome, pw, self.t('empty'))[1])
+
+    def test_an_ordinary_build_that_needs_a_browser_does_not_start_without_one(self):
+        W = self.here()
+        cfg = json.load(open(self.t('builder', 'config.json')))
+        W.load_config = lambda: cfg
+        plan = {'repo': 'example-user/demo', 'title': 'Test the page', 'goal': 'Test the page in a browser.', 'needs': ['browser']}
+        packet = {'id': 'f' * 16, 'plan': plan}
+        with self.assertRaisesRegex(W.JobError, r'needs a browser, and this builder has none\. Nothing was run\..*--browser on'):
+            W.validate(packet, W.load_config())
+        self.browser()
+        self.assertEqual(W.validate(packet, W.load_config())['needs'], ['browser'])
+        for needs, ok in (([], True), (None, True), ('browser', False), (['a b'], False), (['x'] * 6, False)):
+            plan['needs'] = needs
+            if ok:
+                self.assertEqual(W.validate(packet, W.load_config())['needs'], needs)
+            else:
+                with self.assertRaisesRegex(W.JobError, 'Malformed'):
+                    W.validate(packet, W.load_config())
+
+
+@only_own
+class RunReadiness(Fixture):
+    """Dec 26: a run found out at 6 AM, five hours in, that one of its frozen checks needed a browser the box did not have."""
+
+    def test_what_a_check_says_when_it_cannot_run_here(self):
+        M = master()
+        for code, out, want in (
+                (127, '/x/g9-01.sh: line 3: node: command not found\n', ('program', 'node')),
+                (127, 'sh: 1: php: not found\n', ('program', 'php')),
+                (127, "env: 'node': No such file or directory\n", ('program', 'node')),
+                (1, "browserType.launch: Executable doesn't exist at /root/.cache/ms-playwright/chromium", ('browser', '')),
+                (1, "Error: Cannot find module 'playwright-core'\nRequire stack:", ('browser', '')),
+                (1, "Error: Cannot find module 'express'\nRequire stack:", ('package', 'express')),
+                (1, "ModuleNotFoundError: No module named 'yaml'", ('package', 'yaml')),
+                # what the run is there to build is not missing from the box
+                (127, './bin/newtool: No such file or directory', None), (127, 'newtool: command not found', None),
+                (1, "Error: Cannot find module './src/new.js'", None), (1, "ModuleNotFoundError: No module named 'procurator_new'", None),
+                (1, 'expected hola, found hello', None), (0, 'node: command not found', None)):
+            self.assertEqual(M.missing_tool(code, out), want, out)
+
+    TWO = {'goals': [{'id': 'g1', 'text': 'src/hello.txt greets the reader in Spanish.'}, {'id': 'g2', 'text': 'The page shows the greeting in a browser.'}],
+           'checks': [{'goal': 'g1', 'name': '01-hola', 'script': '#!/bin/sh\ngrep -q hola src/hello.txt\n'},
+                      {'goal': 'g2', 'name': '01-page', 'script': '#!/bin/sh\ngrep -q hola src/hello.txt && "$PROCURATOR_TEST_CHROME" | grep -q Chrome\n'}],
+           'objectives': [{'id': 'o1', 'title': 'Say hola in src/hello.txt', 'goals': ['g1']}, {'id': 'o2', 'title': 'Show it in the page', 'goals': ['g2']}]}
+
+    def test_a_check_that_needs_a_browser_is_asked_about_at_the_start_and_the_run_goes_on_by_itself_when_it_comes(self):
+        i = self.queue_master(master=self.master_plan(**self.TWO))
+        p = self.start()
+        q = self.until(lambda: self.report(i).get('question') if self.report(i)['status'] == 'waiting_owner' else None, p)
+        self.assertIn('o2: Goal check g2-01-page.sh cannot run on this workbench: it needs a browser', q)
+        names = [e.get('name') for e in self.progress(i)]
+        self.assertLess(names.index('master:park'), names.index('master:cycle'), 'asked before the first cycle')
+        self.assertEqual(names.count('master:park'), 1, 'and once')
+        self.assertIn('--browser on', self.progress(i, 'master:park')[0]['text'])
+        self.assertEqual({c[2] for c in self.calls() if c[0] == 'master-cycle'}, {'o1'}, 'the other objective was worked on meanwhile')
+        self.assertIn('on this box it stops for want of a browser', self.report_prompt())
+        self.browser()                                                    # the owner turns it on; he answers nothing
+        p.wait(150)
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r)
+        self.assertTrue(r['verification']['passed'], r['verification'])
+        j = self.journal(i)
+        self.assertIn('The workbench has a browser now: Chrome 151.0.7922.34', j)
+        self.assertIn('With a browser on the workbench: 1 goal check(s) pass that did not before (2/2); o2 goes on.', j)
+
+    def report_prompt(self):
+        """A cycle about every goal shows each check; o1's names only its own, so the text is made here from the run's state."""
+        W, M = self.here(), master()
+        run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {}}, W.load_config()), W)
+        run.spec, run.jobd, run.branch, run.checks = M.normalize_spec(self.master_plan(**self.TWO)), {'repo': 'a/b', 'test': '', 'references': []}, 'b', [{'file': 'g2-01-page.sh', 'goal': 'g2', 'name': '01-page'}]
+        run.ref_files, run.ref_dir = [], ''
+        run.st = {'cycle': 0, 'objectives': [], 'journal': [], 'passing': [], 'cannot': {'g2-01-page.sh': ['browser', '']}, 'known_failing': []}
+        return run.cycle_prompt({'id': 'o2', 'title': 'x', 'goals': ['g2']}, '')
+
+    def test_an_answer_lets_the_objective_go_on_without_the_browser_and_it_is_not_asked_again(self):
+        i = self.queue_master(master=self.master_plan(**self.TWO))
+        p = self.start()
+        self.until(lambda: self.report(i)['status'] == 'waiting_owner', p)
+        self.note(i, 'ANSWER o2 build the page anyway; I test it by hand', 1)
+        self.until(lambda: any(c[0] == 'master-cycle' and c[2] == 'o2' for c in self.calls()), p)
+        self.assertEqual(len(self.progress(i, 'master:park')), 1)
+        p.kill()
+
+    def test_a_plan_that_says_it_needs_nothing_is_not_judged_by_a_word_in_a_check(self):
+        W, M = self.here(), master()
+        run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {}}, W.load_config()), W)
+        run.dir = self.t('run'); os.makedirs(os.path.join(run.dir, 'goals'))
+        open(os.path.join(run.dir, 'goals', 'g1-01-x.sh'), 'w').write('grep -q playwright package.json\n')
+        run.checks, run.st = [{'file': 'g1-01-x.sh', 'goal': 'g1', 'name': '01-x'}], {'passing': []}
+        run.check_out = {'g1-01-x.sh': (1, '')}
+        run.jobd = {'needs': None}
+        self.assertEqual(run.missing_now(), {'g1-01-x.sh': ['browser', '']})
+        run.jobd = {'needs': []}
+        self.assertEqual(run.missing_now(), {})
+        run.jobd = {'needs': None}; self.browser()
+        self.assertEqual(run.missing_now(), {}, 'there is one: the check just is not met yet')
+
+
+@only_own
+class ScopeChange(Fixture):
+    """Dec 26: a kept cycle left two tests failing because the fix was in files outside the plan. The checks and the limits of a
+    run could be changed by the owner's approval; what it may touch could not."""
+    SAY = [{'write': {'src/hello.txt': 'hola\n'}, 'say': 'Said hola.\nBLOCKED: scope: docs/guide.md: the guide lists every greeting and its test fails without this one'},
+           {'write': {'docs/guide.md': 'hola\n'}, 'say': 'The guide names it.'}]
+
+    def script(self, entries):
+        json.dump(entries, open(self.t('say.json'), 'w'))
+        return self.t('say.json')
+
+    def asked(self, i, p):
+        self.until(lambda: self.report(i)['status'] == 'waiting_owner', p)
+        paths, q = self.progress(i, 'master:scope-path'), self.progress(i, 'master:scope')
+        return [e['text'] for e in paths], [e['text'] for e in q]
+
+    def test_what_may_be_asked_for(self):
+        M, W = master(), self.here()
+        ask = lambda listed, allowed=('src/',), frozen=('migrations/', 'docs/legal.md'): M.scope_request(
+            listed, list(allowed), list(frozen), blocked=lambda p: bool(W.FORBIDDEN_FILE.search(p) or W.FORBIDDEN_DIR.match(p.rstrip('/') + '/')), permitted=W.path_allowed)
+        self.assertEqual(ask('bin/b.py, ./bin/a.py `docs/*.md`')[0], ['bin/a.py', 'bin/b.py', 'docs/*.md'])
+        self.assertEqual(ask('src/x.py, bin/a.py')[0], ['bin/a.py'], 'what is allowed already is left out')
+        for listed, why in (('src/x.py', 'already'), ('migrations/1.sql', 'never changes'), ('docs/legal.md', 'never changes'), ('../x', 'not a path inside'), ('/etc/x', 'not a path inside'),
+                            ('*', 'not a path inside'), ('.', 'not a path inside'), ('**/x', 'not a path inside'), ('.git/config', 'can never'), ('.procurator/master/goals/x.sh', 'can never'),
+                            ('.procurator', 'can never'), ('.env', 'can never'), ('state/', 'can never'), ('a b;c', 'not a path inside'), (', '.join('d%d/' % n for n in range(11)), 'at most 10')):
+            got, problem = ask(listed)
+            self.assertEqual(got, [], listed); self.assertIn(why, problem, listed)
+        self.assertIn('already lets you change any file', ask('bin/x', allowed=())[1])
+        d = M.digest_scope('d' * 16, ['b', 'a'])
+        self.assertEqual(d, hashlib.sha256(('d' * 16 + '\na\nb').encode()).hexdigest()[:16])
+        self.assertNotEqual(d, M.digest_scope('d' * 16, ['a', 'b', 'c'])); self.assertNotEqual(d, M.digest_scope('e' * 16, ['a', 'b']))
+
+    def test_the_owner_approves_exactly_these_paths_and_a_restart_keeps_them(self):
+        i = self.queue_master(master=self.master_plan())
+        p = self.start(FAKE_SAY=self.script([self.SAY[0], self.SAY[1]]), FAKE_SLOW='cycle 2')
+        paths, q = self.asked(i, p)
+        d = master().digest_scope(i, ['docs/guide.md'])
+        self.assertEqual(paths, [d + ' docs/guide.md'])
+        self.assertEqual(q, ['k2 %s 1 the guide lists every greeting and its test fails without this one' % d], 'o1 is done, so what is left is an objective of its own')
+        self.assertIn('/masterapprove %s %s' % (i, d), self.report(i)['question'])
+        self.note(i, 'CONTROL: approve-checks ' + '0' * 16, 1)            # another code does nothing
+        time.sleep(1.5)
+        self.assertEqual(self.report(i)['status'], 'waiting_owner')
+        self.note(i, 'CONTROL: approve-checks ' + d, 2)
+        self.until(self.slow_pid, p)
+        prompt = self.prompts('cycle')[-1]['prompt']
+        self.assertIn('- Change only: src/, docs/guide.md.', prompt); self.assertIn('The owner allows you to change docs/guide.md too.', prompt)
+        p.kill(); p.wait(20); os.kill(self.slow_pid(), signal.SIGKILL)
+        out = self.start(FAKE_SAY=self.t('say.json'))
+        out.wait(150)
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r)
+        self.assertEqual(self.branch_file(i, 'docs/guide.md'), 'hola\n')
+        self.assertEqual(len([l for l in self.journal(i).splitlines() if 'asks for a scope change' in l]), 1)
+        self.assertIn('- `docs/guide.md` (%s): the guide lists every greeting' % d, self.pr_body())
+        st = json.load(open(os.path.join(self.t('builds'), i, 'master', 'state.json')))
+        self.assertIsNone(st.get('approved_digest') if st.get('approved_digest') == d else None, 'it approved the paths, not the goal checks')
+
+    def test_an_answer_in_words_does_not_widen_the_plan(self):
+        i = self.queue_master(master=self.master_plan(limits={'cycle_minutes': 5, 'attempts': 2, 'stall': 5}))
+        p = self.start(FAKE_SAY=self.script([self.SAY[0], self.SAY[1], {'write': {}, 'say': self.SAY[0]['say']}, {'write': {}, 'say': self.SAY[0]['say']}]))
+        self.asked(i, p)
+        self.note(i, 'ANSWER k2 yes, go ahead', 1)
+        self.until(lambda: len(self.prompts('cycle')) >= 3, p)
+        self.until(lambda: self.report(i)['status'] == 'waiting_owner', p)
+        self.assertIn('was not approved: leave them as they are.) yes, go ahead', self.prompts('cycle')[1]['prompt'])
+        j = '\n'.join(json.load(open(os.path.join(self.t('builds'), i, 'master', 'state.json')))['journal'])
+        self.assertIn('discarded: outside the allowed paths: docs/guide.md', j)
+        self.assertIn('the owner was asked about these files and did not allow them', j)
+        self.assertEqual(self.branch_file(i, 'docs/guide.md'), '')
+        self.assertEqual(len(self.progress(i, 'master:scope')), 1, 'the same request is not sent twice')
+        p.kill()
+
+    def test_a_kept_cycle_that_ends_blocked_parks_its_objective_at_once(self):
+        """The run of Dec 26 tried o9 for two more cycles after it had said what it needed."""
+        i = self.queue_master(master=self.master_plan())
+        p = self.start(FAKE_SAY=self.script([{'write': {'src/hello.txt': 'hello again\n'}, 'say': 'Half of it.\nBLOCKED: which Spanish, Spain or Mexico?'},
+                                             {'write': {'src/hello.txt': 'hola\n'}, 'say': 'Done.\nBLOCKED: none'}]))
+        q = self.until(lambda: self.report(i).get('question') if self.report(i)['status'] == 'waiting_owner' else None, p)
+        self.assertIn('o1: which Spanish, Spain or Mexico?', q)
+        self.assertEqual(self.branch_file(i, 'src/hello.txt'), 'hello again\n', 'the work is kept')
+        self.note(i, 'ANSWER o1 Mexico', 1)
+        p.wait(150)
+        self.assertEqual(self.report(i)['status'], 'done', self.report(i))
+        self.assertEqual(len(self.prompts('cycle')), 2)
+
+    def test_an_approval_never_comes_from_the_box_itself(self):
+        W, M = self.here(), master()
+        for hash_, want in (('x' * 16, ['CONTROL: pause']), ('local', ['CONTROL: approve-checks ' + 'a' * 16, 'CONTROL: pause'])):
+            run = M.MasterRun(W.Job({'id': 'f' * 16, 'plan': {}, 'hash': hash_}, W.load_config()), W)
+            run.dir = self.t('run-' + hash_[:1]); os.makedirs(os.path.join(run.dir, 'control'))
+            open(os.path.join(run.dir, 'control', '1.txt'), 'w').write('CONTROL: approve-checks ' + 'a' * 16)
+            open(os.path.join(run.dir, 'control', '2.txt'), 'w').write('CONTROL: pause')
+            run._local_notes()
+            self.assertEqual(run.inbox, want)
 
 
 if __name__ == '__main__':

@@ -137,7 +137,7 @@ elif [[ "$MODE" == workbench ]]; then
   check "control: the same Chrome in another folder cannot start its sandbox, and the check says so" "grep -q 'could not start its sandbox' '$LOGS/browser-elsewhere.txt'" "$(tailof "$LOGS/browser-elsewhere.txt" 4)"
   sudo rm -rf /opt/chrome-elsewhere
   check "the builder's user cannot change Chrome or Playwright" "! (cd / && sudo -u procurator sh -c 'touch /opt/procurator-browser/x || touch /opt/procurator-browser/node_modules/playwright-core/x || touch /opt/google/chrome/x') 2>/dev/null"
-  cat > "$LOGS/env.py" <<'PY'
+  sudo tee /home/procurator/env.py >/dev/null <<'PY'
 # A check as a build or master run starts it: the builder's own settings, nothing said by hand.
 import subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -153,11 +153,12 @@ const {chromium} = require(process.env.PROCURATOR_PLAYWRIGHT_PATH);
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
 '''
-sys.exit(subprocess.run(['node', '-e', JS], env=W.test_env_for(W.load_config(), {'test_env': {}}, '/tmp')).returncode)
+sys.exit(subprocess.run(['node', '-e', JS], env=W.test_env_for(W.load_config(), {'id': 'gate', 'test_env': {}}, '/tmp')).returncode)
 PY
-  chmod a+r "$LOGS/env.py"
-  confined /usr/bin/python3 -B "$LOGS/env.py" $B > "$LOGS/env.txt" 2>&1
+  sudo chmod a+r /home/procurator/env.py   # not in /var/tmp: the service has a private one
+  confined /usr/bin/python3 -B /home/procurator/env.py $B > "$LOGS/env.txt" 2>&1
   check "a check run with the builder's own settings finds the browser and uses an intercepted page" "grep -q '^H1 intercepted' '$LOGS/env.txt'" "$(tailof "$LOGS/env.txt" 6)"
+  sudo rm -f /home/procurator/env.py
   check "worker.py check names the browser" "grep -q 'browser for tests: Chrome [0-9.]* · Playwright [0-9.]*' '$LOGS/check.txt'" "$(grep -i browser "$LOGS/check.txt")"
 
   echo "== W 3. updating the builder while a master run is open"

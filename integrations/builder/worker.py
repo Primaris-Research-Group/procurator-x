@@ -345,6 +345,28 @@ def browser_env(b):
             'PUPPETEER_EXECUTABLE_PATH': b['chrome'], 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD': '1'} if b else {}
 
 
+BROWSER_NAMES = ('PROCURATOR_TEST_CHROME', 'PROCURATOR_PLAYWRIGHT_PATH', 'CHROME_BIN', 'PUPPETEER_EXECUTABLE_PATH', 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD')
+# A check that needs a browser, by its own words. The plugin looks for the same ones when a plan is prepared (needs.mjs).
+NEEDS_BROWSER = re.compile(r'\b(?:PROCURATOR_TEST_CHROME|PROCURATOR_PLAYWRIGHT_PATH|CHROME_BIN|PUPPETEER_EXECUTABLE_PATH|playwright|puppeteer|chromium|'
+                           r'selenium|webdriver|chromedriver|google-chrome)\b', re.I)
+NEED = re.compile(r'^[a-z][a-z0-9-]{0,23}$')
+
+
+def refresh_browser(env, own):
+    """An environment made earlier (a master run lives for days), with the browser's settings as they are now. The repo's own
+    test_env (own) still wins."""
+    now = browser_env(browser_info())
+    if env is None:
+        return dict(os.environ, **now) if now else None
+    for k in BROWSER_NAMES:
+        if k not in (own or {}):
+            if k in now:
+                env[k] = now[k]
+            else:
+                env.pop(k, None)
+    return env
+
+
 def browser_line(b):
     return 'Chrome %s · Playwright %s' % (b['chrome_version'], b['playwright_version']) if b else ''
 
@@ -355,8 +377,9 @@ def features():
     return dict({'references': ''}, **({'browser': browser_line(b)} if b else {}))
 
 
-def browser_lines(cfg, shell=False):
-    """What an agent is told about the browser. On a computer that is not the workbench box and has none, nothing is said."""
+def browser_lines(cfg, shell=False, say='BLOCKED: <what needs it>'):
+    """What an agent is told about the browser. On a computer that is not the workbench box and has none, nothing is said.
+    say: the line this kind of session stops with."""
     b = browser_info()
     if b:
         return ['', 'BROWSER: this box has %s for tests, headless and with its sandbox on.' % browser_line(b),
@@ -367,7 +390,7 @@ def browser_lines(cfg, shell=False):
                 '- Never start it without its sandbox and never install or download another browser.']
     if cfg.get('subscription_only'):
         return ['', 'BROWSER: this box has none. Do not write a test or a check that needs one: it could not be run here. If the work cannot be done without a',
-                '  browser, say so at once with a line BLOCKED: <what needs it>.']
+                '  browser, say so at once with one line: %s.' % say]
     return []
 
 
@@ -507,7 +530,17 @@ def validate(packet, cfg):
     if base_commit and p.get('base_commit') != base_commit:
         raise JobError('The build packet\'s starting commit does not match its plan.')
     references = references_of(p)
-    return {'id': packet['id'], 'repo': repo, 'base': base, 'base_commit': base_commit, 'agent': agent, 'model': model, 'title': title, 'goal': goal, 'acceptance': acceptance,
+    # 1.8.7: what the plan needs from the machine. None: it does not say; [] : the owner said it needs nothing. A master run
+    # that finds no browser asks its owner and goes on with the rest (master.py); an ordinary build has nothing else to do.
+    needs = p.get('needs')
+    if needs is not None and (not isinstance(needs, list) or len(needs) > 5 or not all(isinstance(n, str) and NEED.match(n) for n in needs)):
+        raise JobError('Malformed list of what the plan needs.')
+    if needs and p.get('kind') != 'master':
+        lacks = [n for n in needs if n not in features()]
+        if lacks:
+            raise JobError('This build needs %s, and this builder has none. Nothing was run.%s' % (' and '.join('a browser' if n == 'browser' else n for n in lacks),
+                           ' On the workbench: sudo bash install-procurator-builder-server.sh --browser on' if 'browser' in lacks else ''))
+    return {'needs': needs, 'id': packet['id'], 'repo': repo, 'base': base, 'base_commit': base_commit, 'agent': agent, 'model': model, 'title': title, 'goal': goal, 'acceptance': acceptance,
             'references': references,
             'review': review, 'review_model': review_model, 'checks': bool(cfg.get('checks', True)) and bool(acceptance),
             'verify_rounds': max(0, min(int(cfg.get('verify_rounds', 2) or 0), 5)), 'check_timeout_s': max(10, min(int(cfg.get('check_timeout_s', 120) or 120), 900)),
@@ -802,7 +835,7 @@ def prompt_for(job, branch):
                       '  Only that folder counts, one script per item (.sh, .py, .js or .mjs). Scripts elsewhere in %s belong to earlier builds:' % CHECKS_DIR,
                       '  leave them as they are; they are never run for this build.']
     lines += reference_lines(job.get('reference_files') or [], job.get('reference_dir') or '')
-    lines += browser_lines(job.get('box') or {})
+    lines += browser_lines(job.get('box') or {}, say='QUESTION: <what needs a browser, and what you would do without one>')
     lines += ['', 'RULES:',
               '- Change only ' + (', '.join(job['paths']) if job['paths'] else 'files inside this repository') + '. Never touch anything outside this folder.',
               '- Do not commit, push, create branches or change git settings: the build runner commits your work and opens a draft pull request for the owner to review.',
