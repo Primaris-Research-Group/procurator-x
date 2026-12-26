@@ -40,7 +40,19 @@
   "Verification: verified — the tests passed at this commit and the review approved": "Verificación: verificado — las pruebas pasaron en este commit y la revisión lo aprobó",
   "Verification: verified — the tests passed at this commit, every acceptance check passed and the review approved": "Verificación: verificado — las pruebas pasaron en este commit, pasaron todas las comprobaciones de aceptación y la revisión lo aprobó",
   "I read this repository first: its overview": "Leí primero este repositorio: su resumen",
-  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió"
+  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió",
+  "If other files must change too, it asks you with the exact paths (SCOPE CHANGE) and leaves them alone until you approve.": "Si también hay que cambiar otros archivos, le pregunta con las rutas exactas (CAMBIO DE ALCANCE) y no los toca hasta que usted lo apruebe.",
+  "The run goes on with the other work meanwhile.": "Mientras tanto, la ejecución sigue con el resto del trabajo.",
+  "It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.": "No los toca hasta que usted decida; mientras tanto, la ejecución sigue con los demás objetivos.",
+  "Allow exactly these files with the entire plain-text line:": "Permita exactamente estos archivos enviando la línea completa:",
+  "Needs: a browser. No builder that allows this repository has one now; it waits until one does.": "Necesita: un navegador. Ahora ninguna máquina que permita este repositorio tiene uno; espera hasta que alguna lo tenga.",
+  "Now: getting the repository ready, less than a minute": "Ahora: preparando el repositorio, menos de un minuto",
+  "Now: Claude Code is planning the run, less than a minute": "Ahora: Claude Code está planificando la ejecución, menos de un minuto",
+  "Now: Claude Code is rewriting the goal checks, less than a minute": "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto",
+  "Now: running the tests, less than a minute": "Ahora: ejecutando las pruebas, menos de un minuto",
+  "Now: running the goal checks, less than a minute": "Ahora: ejecutando las comprobaciones, menos de un minuto",
+  "Now: writing the report and the pull request, less than a minute": "Ahora: escribiendo el informe y el pull request, menos de un minuto",
+  "Now: waiting for your answer (its question is above in this chat)": "Ahora: esperando su respuesta (la pregunta está más arriba en este chat)"
  },
  "heads": {
   "BUILD REVIEW": "REVISIÓN DE BUILD",
@@ -50,7 +62,8 @@
   "BUILD QUESTION": "PREGUNTA DEL BUILD",
   "BUILD STILL WAITING": "EL BUILD SIGUE ESPERANDO",
   "MASTER RUN REVIEW": "REVISIÓN DE EJECUCIÓN MAESTRA",
-  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA"
+  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA",
+  "SCOPE CHANGE": "CAMBIO DE ALCANCE"
  },
  "labels": {
   "Repo": "Repositorio",
@@ -67,7 +80,9 @@
   "The agent asked": "El agente preguntó",
   "You decided": "Usted decidió",
   "You wrote": "Usted escribió",
-  "Not answered in time": "Sin respuesta a tiempo"
+  "Not answered in time": "Sin respuesta a tiempo",
+  "Why, in the agent's words": "Motivo, en palabras del agente",
+  "Still never changed": "Sigue sin poder cambiarse"
  },
  "items": {
   "adversarial tests": "pruebas adversariales"
@@ -496,6 +511,146 @@
   [
    "Reference files ({n}, {size} in all): copied to the builder for this build, where the agent reads them. This approval covers exactly these files.",
    "Archivos de referencia ({n}, {size} en total): se copian al builder para este build, donde el agente los lee. Esta aprobación cubre exactamente estos archivos."
+  ],
+  [
+   "Needs: a browser. {b} has {v}.",
+   "Necesita: un navegador. {b} tiene {v}."
+  ],
+  [
+   "Note: the plan names a browser, and {b} has not said whether it has one.",
+   "Nota: el plan menciona un navegador, y {b} no ha dicho si tiene uno."
+  ],
+  [
+   "Objective {o} asks to change files your plan does not allow:",
+   "El objetivo {o} pide cambiar archivos que su plan no permite:"
+  ],
+  [
+   "Or say what to do instead: /masteranswer {id} {o} <your answer>",
+   "O diga qué hacer en su lugar: /masteranswer {id} {o} <su respuesta>"
+  ],
+  [
+   "Scope change approved for master run {id}: it may now change {paths} too.",
+   "Cambio de alcance aprobado para la ejecución maestra {id}: ahora también puede cambiar {paths}."
+  ],
+  [
+   "• {p} (the whole folder)",
+   "• {p} (toda la carpeta)"
+  ],
+  [
+   "• {p} (every file that matches)",
+   "• {p} (todos los archivos que coincidan)"
+  ],
+  [
+   "Now: no word from the box for {t} min. It reports every minute while the builder runs.",
+   "Ahora: sin noticias del servidor de trabajo desde hace {t} min. Informa cada minuto mientras el builder funciona."
+  ],
+  [
+   "Now: sleeping until {t}: {why}",
+   "Ahora: durmiendo hasta las {t}: {why}"
+  ],
+  [
+   "Now: getting the repository ready, {t} min",
+   "Ahora: preparando el repositorio, {t} min"
+  ],
+  [
+   "Now: getting the repository ready, less than a minute of at most {m}",
+   "Ahora: preparando el repositorio, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: getting the repository ready, {t} min of at most {m}",
+   "Ahora: preparando el repositorio, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min",
+   "Ahora: Claude Code está planificando la ejecución, {t} min"
+  ],
+  [
+   "Now: Claude Code is planning the run, less than a minute of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, less than a minute of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min",
+   "Ahora: ejecutando las pruebas, {t} min"
+  ],
+  [
+   "Now: running the tests, less than a minute of at most {m}",
+   "Ahora: ejecutando las pruebas, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min of at most {m}",
+   "Ahora: ejecutando las pruebas, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min",
+   "Ahora: ejecutando las comprobaciones, {t} min"
+  ],
+  [
+   "Now: running the goal checks, less than a minute of at most {m}",
+   "Ahora: ejecutando las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min of at most {m}",
+   "Ahora: ejecutando las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute",
+   "Ahora: revisión final, pase {n}, menos de un minuto"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min",
+   "Ahora: revisión final, pase {n}, {t} min"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute of at most {m}",
+   "Ahora: revisión final, pase {n}, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min of at most {m}",
+   "Ahora: revisión final, pase {n}, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min",
+   "Ahora: escribiendo el informe y el pull request, {t} min"
+  ],
+  [
+   "Now: writing the report and the pull request, less than a minute of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, {t} min, de {m} como máximo"
   ]
  ]
 }

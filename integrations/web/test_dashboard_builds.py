@@ -248,6 +248,21 @@ class Builds(unittest.TestCase):
         _, other = self.req('/builds/' + plain['id'])
         self.assertNotIn('Reference files', other)
 
+    def test_the_review_says_what_the_plan_needs_and_which_builder_has_it(self):
+        """0.3.12: a plan that needs a browser says so before it is approved."""
+        self.enroll()
+        jobs = [job(n, status='pending', hash=h * 16, expiresAt=int(time.time() * 1000) + 1800000) for n, h in ((7, 'd'), (8, 'e'))]
+        for j in jobs:
+            j['plan']['base_commit'] = C1
+        jobs[0]['plan']['needs'] = ['browser']
+        box = {'label': 'Workbench', 'seen_at': time.time() * 1000, 'repos': ['owner/demo'], 'contract': 3, 'features': {'references': '', 'browser': 'Chrome <151> · Playwright 1.64.1'}}
+        self.seed(jobs, builders={'workbench': box})
+        self.assertIn('<b>Needs</b><span>a browser: Workbench has Chrome &lt;151&gt; · Playwright 1.64.1</span>', self.req('/builds/' + jobs[0]['id'])[1])
+        self.assertNotIn('<b>Needs</b>', self.req('/builds/' + jobs[1]['id'])[1])
+        for features in (None, {}, [], {'browser': 7}):
+            self.seed(jobs, builders={'workbench': dict(box, features=features)})
+            self.assertIn('a browser: no builder that allows this repository has one now, so it waits', self.req('/builds/' + jobs[0]['id'])[1])
+
     def test_recovery_code_only_adds_a_passkey(self):
         key, codes = self.enroll()
         self.cookie = None
@@ -380,6 +395,31 @@ class X020(unittest.TestCase):
         self.assertIn('<h2 class="inline">Master run ', page)
         _, out = self.req('/api/builds/' + m['id'])
         self.assertEqual(out['build']['master']['checks_total'], 2); self.assertEqual(out['build']['kind'], 'master'); self.assertEqual(out['build']['summary'], '')
+
+    def test_the_master_run_card_says_what_it_is_doing_now(self):
+        """0.3.12 (builder 1.8.8): the words of the box's own `master status`."""
+        self.login()
+        m = job(7, status='running')
+        m['plan'].update({'kind': 'master', 'title': 'Greet in Spanish'})
+        base = {'v': 1, 'ph': 'cycles', 'c': 13, 'gp': [10, 10], 'o': []}
+        now = int(time.time())
+
+        def page(status='running', **extra):
+            m['status'] = status
+            self.seed([m], {m['id']: {'status': status, 'question': 'Which one?', 'summary': 'MASTER-STATE ' + json.dumps(dict(base, **extra))}})
+            return self.req('/builds/' + m['id'])[1]
+        act = {'k': 'agent', 's': now - 330, 'n': 14, 'o': 'o9', 'm': 35}
+        self.assertIn('<b>Now</b><span>Claude Code is working on o9 (cycle 14), 5 min of at most 35</span><b>Phase</b>', page(nw=act))
+        self.assertIn('<b>Now</b><span>running the tests, less than a minute</span>', page(nw={'k': 'tests', 's': now}))
+        for quiet in (page(), page(nw=act, sl=now + 3600, why='quiet hours'), page('waiting_owner', nw=act), page('done', nw=act), page(nw={'k': '<b>', 's': now}), page(nw=[1]), page(nw={'k': 'agent', 's': 'x'})):
+            self.assertNotIn('<b>Now</b>', quiet)
+        import dashboard_builds, sys as _sys
+        builder = Path(__file__).resolve().parents[1] / 'builder'
+        if (builder / 'master.py').exists():
+            _sys.path.insert(0, str(builder))
+            import master
+            t = {'n': 3, 'o': 'o9', 's': now}
+            self.assertEqual({k: dashboard_builds.BuildViews.doing(dict(t, k=k))['text'] + ', less than a minute' for k in dashboard_builds.BuildViews.NOW}, {k: master.now_words(dict(t, k=k), now) for k in master.NOW})
 
     def test_every_x_page_opens_with_x_own_mark_and_its_name(self):
         self.login()

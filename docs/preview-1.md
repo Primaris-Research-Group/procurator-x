@@ -1,14 +1,26 @@
-# PROCURATOR-X 0.3.11: Preview 1
+# PROCURATOR-X 0.3.12: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.11`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, and 0.3.11 reference files (below) |
+| Version | PROCURATOR-X `0.3.12`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, and 0.3.12 a browser on the workbench and what a first long run showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.6` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.8` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.12 (from the first long master run on real code, Dec 26, 2026; builder 1.8.8):**
+- **The workbench has a browser of its own, for tests.** A new box gets Google Chrome, Node and Playwright when it is installed; an older one with one command, `--browser on`. Chrome always runs with its sandbox on, and the installer proves that before it says yes. Checks, tests and the agent find it by themselves. It is for test pages: it has no profile, no sign-in and no password (`docs/install.md`, section 6).
+- **Updating or restarting the box pauses a master run.** A normal stop of the builder used to cancel an open run, for good. The run now says it is paused and goes on by itself when the builder is back. When you update from an older builder with a run open, the installer stops that builder in the way that keeps the run.
+- **A plan says what it needs, before you approve it.** `needs: browser` in a BUILD.md or MASTER.md; a check that names a browser counts as saying so. The review says which box has one, or nothing is prepared and you read the command that turns it on.
+- **A check that cannot run is asked about in the first minutes.** A goal check that stops because the box lacks a browser or a program is no longer taken for "not met yet". You are asked at once, the run works on the rest meanwhile, and goes on with it by itself when what was missing is there.
+- **A run can ask to change files outside its plan.** You get a **SCOPE CHANGE** with the exact paths and the reason; `/masterapprove` with its code allows exactly those, an answer in words allows none. What your plan says never changes stays that way.
+- **A goal check has 10 minutes** (it had 2). One that is cut off says so, and a discarded cycle names what failed ("not ok 15 - a page that goes somewhere else"). When a browser comes, a check that passed only because its browser tests were skipped counts as not met, as work to do; 1.8.7 kept it as passing and then discarded every cycle for breaking it.
+- **You can see what a run is doing now:** `/masterstatus`, the Builds page and `worker.py master status` on the box say it and since when ("Claude Code is working on o9 (cycle 14), 5 min of at most 35"), or that it sleeps, waits for you, or has not been heard from. The run's log only gets a line when a cycle ends.
+- **An objective that cannot go on without you is parked at once,** also when the cycle's work was kept. It used to be tried again first.
+- **Needs** PROCURATOR 0.59.8 on the server for the review to know about the browser. On an older server the workbench's browser works, and the review only notes that a plan names one.
+- **Not proven live yet:** the automated suites pass, and a new Ubuntu 24.04 server on GitHub installs the browser and starts it with its sandbox on. It has not run on a provider's server yet, and no scope change has been approved in a live run. The browser needs an amd64 server.
 
 **New in 0.3.11 (Dec 26, 2026; builder 1.8.6): files you send in the chat go along with a build.**
 - **Send build material in Telegram**: source files, pages, notes, a `.zip` or `.tar` of a project. PROCURATOR keeps each file in its library and can read it (PROCURATOR 0.59.8 opens archives file by file and reads source in any common encoding).

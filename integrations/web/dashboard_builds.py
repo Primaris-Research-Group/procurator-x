@@ -157,7 +157,18 @@ class BuildViews(ProjectViews, RepoViews):
         return {'phase': str(v.get('ph') or '')[:12], 'cycle': int(num(v.get('c'))), 'kept': int(num(v.get('k'))), 'discarded': int(num(v.get('x'))),
                 'clean_passes': int(num(v.get('cp'))), 'checks_passing': int(num(gp[0])), 'checks_total': int(num(gp[1])), 'sleep_until': num(v.get('sl')),
                 'sleep_why': str(v.get('why') or '')[:80], 'agent_min': num(v.get('am')), 'budget_min': num(v.get('ab')), 'objectives': objs,
-                'more': int(num(v.get('more'))), 'awaiting': str(v.get('q') or '')[:60]}
+                'more': int(num(v.get('more'))), 'awaiting': str(v.get('q') or '')[:60], 'doing': BuildViews.doing(v.get('nw'))}
+
+    # 0.3.12 (builder 1.8.8): what a run is doing now, in the words of the box's own `master status` (master.py NOW).
+    NOW = {'start': 'getting the repository ready', 'plan': 'Claude Code is planning the run', 'redraft': 'Claude Code is rewriting the goal checks', 'agent': 'Claude Code is working on %(o)s (cycle %(n)d)',
+           'tests': 'running the tests', 'checks': 'running the goal checks', 'rigor': 'final review, pass %(n)d', 'finish': 'writing the report and the pull request'}
+
+    @staticmethod
+    def doing(w):
+        if not isinstance(w, dict) or w.get('k') not in BuildViews.NOW or not isinstance(w.get('s'), (int, float)):
+            return None
+        n = w.get('n') if isinstance(w.get('n'), int) else 1
+        return {'text': BuildViews.NOW[w['k']] % {'o': str(w.get('o') or 'the objective')[:16], 'n': n}, 'since': w['s'], 'minutes': w['m'] if isinstance(w.get('m'), int) else 0}
 
     def _view(self, job, builders=None):
         jid = str(job.get('id') or '')
@@ -189,17 +200,25 @@ class BuildViews(ProjectViews, RepoViews):
              'model': str(plan.get('model') or r.get('model') or '')[:64], 'question': question,
              'question_id': hashlib.sha256(question.encode()).hexdigest()[:12] if question else '',
              'late_result': str(job.get('lateResult') or '')[:12], 'notes': int(job.get('notes') or 0), 'approved_via': str(job.get('approvedVia') or '')[:12],
-             'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if not str(e.get('name') or '').startswith(('master:need', 'master:data'))],
+             'progress': [e for e in (self.build_progress(jid) if status in ACTIVE or status in FINAL else []) if e.get('name') not in ('master:need', 'master:data', 'master:scope-path')],
              'verification': self.build_verification(r.get('verification')), 'kind': 'master' if plan.get('kind') == 'master' else 'build',
              'master': self.master_state(r.get('summary')),
              'advice': self.build_advice(job.get('advice')) if status == 'pending' else None,
-             'plan': {**{k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')}, 'references': self.build_references(plan.get('references'))} if status == 'pending' else None}
+             'plan': {**{k: plan.get(k) for k in ('goal', 'acceptance', 'paths', 'max_minutes', 'review', 'review_model', 'builder')}, 'references': self.build_references(plan.get('references')),
+                      'needs': [n for n in plan['needs'][:5] if n == 'browser'] if isinstance(plan.get('needs'), list) else []} if status == 'pending' else None}
         if status == 'pending':
             bl = builders if builders is not None else self._builder_files()
             el = [(n, b) for n, b in bl.items() if (plan.get('builder') in (None, '', 'any') or n == plan.get('builder')) and plan.get('repo') in (b.get('repos') or [])]
             v['eligible'] = [{'name': n, 'label': str(b.get('label') or n)[:30], 'online': self.now() * 1000 - float(b.get('seen_at') or 0) < D().ONLINE_MS,
-                              'contract': b.get('contract') if isinstance(b.get('contract'), int) else 1} for n, b in el]
+                              'contract': b.get('contract') if isinstance(b.get('contract'), int) else 1, 'browser': self.builder_browser(b)} for n, b in el]
         return v
+
+    @staticmethod
+    def builder_browser(b):
+        """0.3.12 (worker 1.8.7, PROCURATOR 0.59.8): the browser a builder says it has for tests ('Chrome 151.0 · Playwright 1.64.1'), else ''."""
+        f = b.get('features')
+        t = f.get('browser') if isinstance(f, dict) else None
+        return (t[:80] or 'a browser') if isinstance(t, str) else ''
 
     @staticmethod
     def build_advice(a):
@@ -389,6 +408,8 @@ class BuildViews(ProjectViews, RepoViews):
                      % ''.join('<li>%s <span class="sub">(%s)</span></li>' % (esc(r['name']), esc(r['size'])) for r in refs)) if refs else ''
         el = b.get('eligible') or []
         builders = ', '.join('%s (%s%s)' % (esc(x['label']), 'online' if x['online'] else 'offline', '' if x['contract'] >= 2 else '; worker older than 1.7.0, cannot pin the commit') for x in el) or 'none allows this repo'
+        has = next((x for x in el if x.get('browser')), None)
+        needs = ('<b>Needs</b><span>a browser: %s</span>' % (('%s has %s' % (esc(has['label']), esc(has['browser']))) if has else 'no builder that allows this repository has one now, so it waits')) if p.get('needs') else ''
         acc = ''.join('<li>%s</li>' % esc(x) for x in (p.get('acceptance') or [])) or '<li class="sub">No acceptance checks.</li>'
         approve = ''
         if not b['base_commit']:
@@ -401,11 +422,11 @@ class BuildViews(ProjectViews, RepoViews):
                 esc(b['id']), esc(b['hash']), esc(b['base_commit']), esc(b['id']))
         return ('<section class="card wide" aria-labelledby="rv-h"><h2 id="rv-h">Review before it runs</h2><div class="kv">'
                 '<b>Repository</b><span>%s</span><b>Starts from</b><span>%s at %s</span><b>Agent</b><span>%s%s</span><b>Review</b><span>%s</span>'
-                '<b>Builder</b><span>%s</span><b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
+                '<b>Builder</b><span>%s</span>%s<b>May change</b><span>%s</span><b>Time limit</b><span>%s min</span><b>Tests</b><span>%s</span>'
                 '<b>Packet</b><span>%s</span><b>Plan digest</b><span><code class="wrap">%s</code></span><b>Expires</b><span>%s</span></div>'
                 '%s<h3>Goal</h3><p>%s</p><h3>Done when</h3><ul>%s</ul>%s%s</section>') % (
             esc(b['repo']), esc(b['base']), ('<details class="inline"><summary><code>%s</code></summary><code class="wrap">%s</code></details>' % (esc(b['base_commit'][:12]), esc(b['base_commit']))) if b['base_commit'] else 'the newest commit when it starts (not pinned)', esc(AGENTS.get(b['agent'], b['agent'])), (' (' + esc(b['model']) + ')') if b['model'] else '',
-            esc(p.get('review') or 'auto'), builders, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
+            esc(p.get('review') or 'auto'), builders, needs, esc(', '.join(p.get('paths') or []) or 'any file'), esc(p.get('max_minutes') or 30),
             esc('the test command saved on %s for this repo (shown in the result)' % (' or '.join(x['label'] for x in el) or 'the builder')),
             (esc(b['mission']) + (' step ' + esc(b['step']) if b['step'] else '')) if b['mission'] else '—', esc(b['hash']), esc(D().when(b['expires'])) if b['expires'] else '—',
             self.advice_html(b.get('advice')), esc(p.get('goal') or ''), acc, refs_html, approve)
@@ -421,16 +442,20 @@ class BuildViews(ProjectViews, RepoViews):
         if m['sleep_until'] and m['sleep_until'] > self.now():
             sleep = '<div class="msg">Sleeping until %s: %s.</div>' % (esc(D().when(m['sleep_until'])), esc(m['sleep_why'] or ''))
         chip = {'done': 'ok', 'open': '', 'parked': 'warn'}
+        doing = ''
+        if m.get('doing') and b['status'] not in FINAL and b['status'] != 'waiting_owner' and not sleep:
+            mins = int(max(0, self.now() - m['doing']['since']) // 60)
+            doing = '<b>Now</b><span>%s, %s</span>' % (esc(m['doing']['text']), ('%d min' % mins if mins else 'less than a minute') + (' of at most %d' % m['doing']['minutes'] if m['doing']['minutes'] else ''))
         rows = ''.join('<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
             esc(o['id']), A.chip(o['status'], chip.get(o['status'], '')), esc(o['title']), o['attempts'] or '') for o in m['objectives'])
         if m['more']:
             rows += '<tr><td colspan="4" class="sub">%d more (see ledger.json on the branch)</td></tr>' % m['more']
-        return ('<section class="card wide" aria-labelledby="m-h"><h2 id="m-h">Master run</h2>%s<div class="kv"><b>Phase</b><span>%s</span><b>Cycles</b><span>%d (%d kept, %d discarded)</span>'
+        return ('<section class="card wide" aria-labelledby="m-h"><h2 id="m-h">Master run</h2>%s<div class="kv">%s<b>Phase</b><span>%s</span><b>Cycles</b><span>%d (%d kept, %d discarded)</span>'
                 '<b>Goal checks</b><span>%d of %d pass</span><b>Clean rigor passes</b><span>%d in a row</span><b>Plan window</b><span>%s of %s min of agent time</span></div>'
                 '<table class="mini"><thead><tr><th>Objective</th><th>Status</th><th>Title</th><th>Attempts</th></tr></thead><tbody>%s</tbody></table>'
                 '<p class="sub">Steer: a note goes to the next cycle. Pause, resume, answers and limits: /masterpause, /masterresume, /masteranswer, /masterextend in Telegram. '
                 'Ledger and journal: <code>.procurator/master/</code> on branch <code>procurator/%s</code>.</p></section>') % (
-            sleep, esc(phase), m['cycle'], m['kept'], m['discarded'], m['checks_passing'], m['checks_total'], m['clean_passes'],
+            sleep, doing, esc(phase), m['cycle'], m['kept'], m['discarded'], m['checks_passing'], m['checks_total'], m['clean_passes'],
             esc('%g' % m['agent_min']), esc('%g' % m['budget_min']), rows or '<tr><td colspan="4" class="sub">No objectives yet.</td></tr>', esc(b['id']))
 
     def page_build(self, bid, sid=None):

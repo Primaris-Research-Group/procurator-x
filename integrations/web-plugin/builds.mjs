@@ -14,11 +14,13 @@ import {edition} from './connector-gate.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 // PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
-import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, MASTER_TOOL, INTERNAL} from './master.mjs';
+import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, checkTexts, scopeWords, MASTER_TOOL, INTERNAL} from './master.mjs';
 // 0.3.8: GitHub reading, and the advice that goes with every build the assistant prepares (repos.mjs).
 import {registerRepos, adviceFor, adviceLines, ADVICE, READ_FIRST, DONT_REPEAT, convo} from './repos.mjs';
 // 0.3.11: files the owner sent in the chat go along with a build as reference files (references.mjs).
 import {ReferenceStore, referenceIds, referenceLines, NEEDS_CORE} from './references.mjs';
+// 0.3.12: what a plan needs from the machine, and what a builder says it has (needs.mjs).
+import {featuresOf, needsSaid, needsFound, settleNeeds, needsLines, NEEDS} from './needs.mjs';
 let NOTE_SEQ = 0;
 
 export const OWNER = ownerId();
@@ -132,6 +134,7 @@ export function parsePacketMarkdown(md) {
       const key = m[1].toLowerCase(), raw = m[2].replace(/\s+#.*$/, '').trim();
       const value = raw.replace(/^["']|["']$/g, '');
       if (key === 'references') out.references = referenceIds(value);
+      else if (key === 'needs') out.needs = value;
       else if (key === 'paths' || key === 'acceptance') out[key] = value.replace(/^\[|\]$/g, '').split(',').map(x => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
       else if (key === 'max_minutes') out.max_minutes = Number(value);
       else if (['repo', 'base', 'agent', 'model', 'review', 'review_model', 'builder', 'title', 'mission', 'step', 'request_id'].includes(key)) out[key] = value;
@@ -162,7 +165,7 @@ export function validatePlan(a, builders) {
     const parsed = parsePacketMarkdown(markdown);
     args = {...parsed, ...Object.fromEntries(Object.entries(explicit).filter(([, v]) => v != null && v !== ''))};
   }
-  const allowed = ['repo', 'base', 'agent', 'model', 'review', 'review_model', 'builder', 'title', 'goal', 'acceptance', 'paths', 'max_minutes', 'request_id', 'mission', 'step', 'references'];
+  const allowed = ['repo', 'base', 'agent', 'model', 'review', 'review_model', 'builder', 'title', 'goal', 'acceptance', 'paths', 'max_minutes', 'request_id', 'mission', 'step', 'references', 'needs'];
   const extra = Object.keys(args).filter(k => !allowed.includes(k));
   if (extra.length) throw new Error('Unknown field(s): ' + extra.join(', '));
   const repo = String(args.repo ?? '').trim();
@@ -210,7 +213,7 @@ export function validatePlan(a, builders) {
   if (step !== null && !/^[A-Za-z0-9._:-]{1,48}\/s\d{1,2}$/.test(step)) throw new Error('step must look like THREAD/s2.');
   // 0.3.11: reference files, as library item ids here; prepare() turns them into the names, sizes and fingerprints the approval covers.
   const references = referenceIds(args.references);
-  return {requestId, plan: {repo, base, agent, ...(model ? {model} : {}), ...(review ? {review} : {}), ...(reviewModel ? {review_model: reviewModel} : {}), builder: target, title, goal, acceptance: checks, paths, max_minutes: max}, mission, step, references};
+  return {requestId, plan: {repo, base, agent, ...(model ? {model} : {}), ...(review ? {review} : {}), ...(reviewModel ? {review_model: reviewModel} : {}), builder: target, title, goal, acceptance: checks, paths, max_minutes: max}, mission, step, references, needs: needsSaid(args.needs), texts: checks};
 }
 
 // Why a build does not count as verified; empty = verified. The Verification line and, since 0.3.6, the message's first words use it.
@@ -252,7 +255,9 @@ export class Builds {
         // 0.44.0 (worker 1.7.0): contract 2 = checks out the exact reviewed commit; heads = the commit each allowed branch points at.
         contract: Number.isInteger(b.contract) ? b.contract : 1, heads: headsOf(b.heads), heads_at: Number(b.heads_at) || 0,
         // 0.3.11 (worker 1.8.6): this builder fetches a build's reference files
-        references: b.references === true, version: clean(b.version, 40)});
+        references: b.references === true, version: clean(b.version, 40),
+        // 0.3.12 (worker 1.8.7, PROCURATOR 0.59.8): what this builder can do, {name: short text}; null = it did not say
+        features: featuresOf(b.features)});
     }
     return out;
   }
@@ -335,13 +340,14 @@ export class Builds {
     return {id: r.id, queued: true};
   }
   masterStatus(id) {
-    const r = this.find(this.read(), id);
-    return statusText(r, masterState(this.report(r.id)?.summary), clock);
+    const r = this.find(this.read(), id), rep = this.report(r.id);
+    return statusText(r, masterState(rep?.summary), clock, {seen: rep?.updated_at ?? 0, now: this.now()});
   }
   progressLine(e) {
     const t = e.at ? clock(e.at) + ' ' : '';
     if (e.t === 'tool') return `${t}▸ ${e.name || 'tool'}${e.text ? ' ' + e.text : ''}`;
     if (e.t === 'say') return `${t}${e.text}`;
+    if (e.name === 'master:scope') return `${t}❓ ${scopeWords(e.text)}`;   // 0.3.12
     if (e.t === 'question') return `${t}❓ ${e.text}`;
     if (e.t === 'note') return `${t}You: ${e.text}`;
     if (e.t === 'result') return `${t}✔ ${e.text}`;
@@ -395,9 +401,12 @@ export class Builds {
   // Advice is kept beside the plan, not in it: the approval code covers what the builder does.
   async prepare(args, {deliver = 'telegram', advise = false, by = ''} = {}) {
     let said; if (advise) { const {advice, ...rest} = args ?? {}; said = advice; args = rest; }
-    const {requestId, plan, mission, step, references} = args?.master_markdown != null ? validateMasterPlan(args, this.builders()) : validatePlan(args, this.builders());
+    const {requestId, plan, mission, step, references, needs, texts} = args?.master_markdown != null ? validateMasterPlan(args, this.builders()) : validatePlan(args, this.builders());
     const commit = this.pin(plan);
     if (commit) plan.base_commit = commit;
+    // 0.3.12: a plan that needs something its builder does not have is not prepared; the message says what to do about it.
+    const need = settleNeeds(needs, needsFound(texts), this.eligible(plan));
+    if (need) plan.needs = need;
     // 0.3.11: the reference files become part of the plan (name, size, sha256), so the approval code covers exactly those bytes.
     let files = [];
     if (references?.length) {
@@ -442,10 +451,10 @@ export class Builds {
   }
   review(r) {
     const p = r.plan;
-    if (p.kind === 'master') return masterReview(r, this.runsOn(p), adviceLines(r.advice));
+    if (p.kind === 'master') return masterReview(r, this.runsOn(p), adviceLines(r.advice), needsLines(p, checkTexts(p.master), this.eligible(p)));
     return [`BUILD REVIEW — ${r.id}`,
       `Repo: ${p.repo} (from ${p.base}${p.base_commit ? ' at ' + p.base_commit.slice(0, 12) : ', newest commit when it starts'}) · ${AGENTS[p.agent]}${p.model ? ' (' + p.model + ')' : ''}` + (p.review === 'off' ? ' · no independent review' : ` · reviewed by ${p.review && p.review !== 'auto' ? AGENTS[p.review] : 'the other agent'}${p.review_model ? ' (' + p.review_model + ')' : ''}`),
-      'Runs on: ' + this.runsOn(p),
+      'Runs on: ' + this.runsOn(p), ...needsLines(p, p.acceptance, this.eligible(p)),
       `Title: ${p.title}`, ...adviceLines(r.advice), '', 'Goal:', p.goal,
       ...(p.acceptance.length ? ['', 'Done when:', ...p.acceptance.map(x => '• ' + x)] : []), '',
       ...referenceLines(p.references),
@@ -491,7 +500,8 @@ export class Builds {
   view(r) {
     const rep = this.report(r.id);
     const status = r.status === 'pending' && r.expiresAt <= this.now() ? 'expired' : r.status;
-    return {id: r.id, status, kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
+    // 0.3.12: the assistant read "pending" as "approved and waiting its turn" and said the approval had gone through (Dec 24).
+    return {id: r.id, status, ...(status === 'pending' ? {approval: 'NOT approved. Nothing runs until the owner sends the /buildapprove line of its review themselves; never say it went through while the status is pending.'} : {}), kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
       repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined,
       ...(r.plan.references?.length ? {reference_files: r.plan.references.map(x => x.name)} : {}), created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
       ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on'} : {}),
@@ -504,7 +514,8 @@ export class Builds {
   }
   status(id) {
     const j = this.read();
-    const builders = this.builders().map(b => ({name: b.name, label: b.label, online: b.online, last_seen: b.last_seen, repos: b.repos, agents: Object.keys(AGENTS).filter(k => b.agents[k]), busy_with: b.busy}));
+    const builders = this.builders().map(b => ({name: b.name, label: b.label, online: b.online, last_seen: b.last_seen, repos: b.repos, agents: Object.keys(AGENTS).filter(k => b.agents[k]), busy_with: b.busy,
+      ...(b.features ? {browser: b.features.browser || 'none'} : {})}));
     const note = builders.length ? undefined : 'No builder set up yet: install a workbench box (or a Windows PC or Mac builder) and register it with sudo procurator machine add NAME KEY --builder.';
     if (id) return {build: this.view(this.find(j, id)), builders, note};
     return {builders, note, builds: j.jobs.slice(-10).reverse().map(r => this.view(r))};
@@ -518,7 +529,7 @@ export class Builds {
       repo: p.repo, base: p.base, base_commit: p.base_commit || null, agent: p.agent, agent_label: AGENTS[p.agent], model: p.model || null,
       review: p.review || 'auto', review_model: p.review_model || null, builder: p.builder || 'any', title: p.title, goal: p.goal, acceptance: p.acceptance,
       paths: p.paths, max_minutes: p.max_minutes, mission: r.mission || null, step: r.step || null, runs_on: this.runsOn(p),
-      references: (p.references ?? []).map(x => ({name: x.name, bytes: x.bytes})),
+      references: (p.references ?? []).map(x => ({name: x.name, bytes: x.bytes})), needs: needsLines(p, p.kind === 'master' ? checkTexts(p.master) : p.acceptance, el),
       builders: el.map(b => ({name: b.name, label: b.label, online: b.online, last_seen: b.last_seen, eligible: b.contract >= 2, reason: b.contract >= 2 ? null : 'worker older than 1.7.0: cannot pin the starting commit'})),
       test_command: 'the test command saved in the builder settings', dashboard_approvable: !!p.base_commit && r.status === 'pending' && r.expiresAt > this.now()};
   }
@@ -708,7 +719,7 @@ export function registerBuilds(api, builds, ownerContext) {
         goal: {type: 'string', description: 'What to build or fix, with the details the coding agent needs (up to 4000 characters)'},
         acceptance: {type: 'array', items: {type: 'string'}, description: 'Up to 10 checks that define done'},
         paths: {type: 'array', items: {type: 'string'}, description: 'Optional: only these repo folders/patterns may change (e.g. "src/", "docs/*.md")'},
-        references: {type: 'array', items: {type: 'string'}, description: REFERENCES},
+        references: {type: 'array', items: {type: 'string'}, description: REFERENCES}, needs: {type: 'array', items: {type: 'string'}, description: NEEDS},
         max_minutes: {type: 'integer', description: '5-60, default 30'}, request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same packet'},
         mission: {type: 'string', description: 'Optional: the task packet (mission) this build belongs to, e.g. "sandbox"'}, step: {type: 'string', description: 'Optional: the packet step, e.g. "MAIN/s1"; the PR link and test result are written to it as evidence'}},
       required: ['request_id'], run: async (a, ctx) => told(await builds.prepare(a, {advise: true, by: convo(ctx)}))},
@@ -716,7 +727,7 @@ export function registerBuilds(api, builds, ownerContext) {
       properties: {id: {type: 'string'}}, required: [], run: a => builds.status(a?.id)},
     build_cancel: {description: 'Stop a pending, queued or running build (nothing is pushed). Say so to the owner.',
       properties: {id: {type: 'string'}}, required: ['id'], run: a => builds.cancel(a.id)},
-    master_prepare: {...MASTER_TOOL, description: MASTER_TOOL.description + READ_FIRST, properties: {...MASTER_TOOL.properties, advice: ADVICE, references: {type: 'array', items: {type: 'string'}, description: REFERENCES}}, run: (a, ctx) => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}, {advise: true, by: convo(ctx)}).then(told); }},
+    master_prepare: {...MASTER_TOOL, description: MASTER_TOOL.description + READ_FIRST, properties: {...MASTER_TOOL.properties, advice: ADVICE, references: {type: 'array', items: {type: 'string'}, description: REFERENCES}, needs: {type: 'array', items: {type: 'string'}, description: NEEDS}}, run: (a, ctx) => { const {markdown, ...rest} = a ?? {}; return builds.prepare({...rest, master_markdown: markdown}, {advise: true, by: convo(ctx)}).then(told); }},
   };
   for (const [name, d] of Object.entries(tools)) api.registerTool?.(ctx => ctx.agentId === 'main' ? {name, label: name, description: d.description,
     parameters: {type: 'object', properties: d.properties, required: d.required, additionalProperties: false},
@@ -738,7 +749,7 @@ export function registerBuilds(api, builds, ownerContext) {
   });
   cmd('buildstatus', 'Builders and recent builds: /buildstatus [ID]', args => {
     const s = builds.status(args || undefined);
-    const head = s.builders.length ? s.builders.map(b => `${b.label} (${b.name}): ${b.online ? 'online' : 'offline, last seen ' + b.last_seen} · repos: ${b.repos.join(', ') || 'none allowed yet'} · agents: ${b.agents.join(', ') || 'none'}` + (b.busy_with ? ` · working on ${b.busy_with}` : '')).join('\n') : s.note;
+    const head = s.builders.length ? s.builders.map(b => `${b.label} (${b.name}): ${b.online ? 'online' : 'offline, last seen ' + b.last_seen} · repos: ${b.repos.join(', ') || 'none allowed yet'} · agents: ${b.agents.join(', ') || 'none'}` + (b.browser ? ` · browser for tests: ${b.browser}` : '') + (b.busy_with ? ` · working on ${b.busy_with}` : '')).join('\n') : s.note;
     const line = b => `${b.id} · ${b.status.replace(/_/g, ' ')} · ${b.repo} · ${b.title}` + (b.builder ? ` · on ${b.builder}` : '') + (b.pr_url ? `\n  PR: ${b.pr_url}` : '') + (b.tests ? ` · tests ${b.tests}` : '') + (b.message && b.status !== 'done' ? `\n  ${b.message}` : '');
     if (s.build) return head + '\n\n' + line(s.build) + (s.build.summary ? '\n\n' + cut(s.build.summary, 2500) : '');
     return head + '\n\n' + (s.builds.length ? s.builds.map(line).join('\n') : 'No builds yet.');
@@ -808,14 +819,14 @@ export const addon = Object.freeze({
   // The capability card and the boundaries summary (capabilities.mjs) and the manual section (support.mjs).
   // 0.2.0 (with core 0.59.0): one line, so the card with X stays under core's length check; the full commands are in the manual section.
   capabilityLines: () => edition() === 'x' ? [`• Code: github_read reads every GitHub repository they connected (read only). Builds and master runs (their PC, Mac or workbench): read the repo, then build_prepare (BUILD.md) or master_prepare (MASTER.md) with your advice → their /buildapprove → a branch, tests, ONE draft pull request; /buildlog, /masterstatus, /buildnote, /masteranswer; build_status, build_cancel. Allowed repos only; nothing merged or deployed.`] : [],
-  boundaryLines: () => ['Code builds (your Windows PC, Mac and workbench box)', '  On its own: reads the GitHub repositories you connected, private ones too (read only); it must read one before it sends you a build for it', '  Asks you: every build and every master run (/buildapprove); goal checks the planner drafted (/masterapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, an API key on the workbench box, running commands on your machines from the server'],
-  manualSections: () => ({builds: ['Code builds', `The assistant reads your GitHub repositories (github_read, read only; connect each account and organization once on the dashboard: Builds, GitHub access) and puts its advice in every BUILD REVIEW it sends. build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant. Master runs (PROCURATOR-X 0.2.0, the workbench box): master_prepare with a MASTER.md → /buildapprove → cycles until every goal check passes and two rigor passes are clean → one draft pull request. Commands: /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft. Reference files (0.3.11): a build or master run can take up to ten files the owner sent in the chat (source, pages, a .zip or .tar of a project; they are in the library) for the coding agent to read beside the repository: pass their library ids as references; the review lists them and the approval covers exactly those files. It needs PROCURATOR 0.59.8 and builder 1.8.6.`],
+  boundaryLines: () => ['Code builds (your Windows PC, Mac and workbench box)', '  On its own: reads the GitHub repositories you connected, private ones too (read only); it must read one before it sends you a build for it', '  Asks you: every build and every master run (/buildapprove); goal checks the planner drafted and any file a master run wants to change outside its plan (/masterapprove); the result is a draft pull request you review', '  Never: merges, deploys, repos a machine has not allowed, secrets, an API key on the workbench box, running commands on your machines from the server'],
+  manualSections: () => ({builds: ['Code builds', `The assistant reads your GitHub repositories (github_read, read only; connect each account and organization once on the dashboard: Builds, GitHub access) and puts its advice in every BUILD REVIEW it sends. build_prepare → their /buildapprove → their Mac or Windows PC builder clones the repo, works on a branch, runs tests and opens a DRAFT pull request; build_status, build_cancel. Only repos a builder allows; nothing is merged or deployed by the assistant. Master runs (PROCURATOR-X 0.2.0, the workbench box): master_prepare with a MASTER.md → /buildapprove → cycles until every goal check passes and two rigor passes are clean → one draft pull request. Commands: /masterstatus /masterpause /masterresume /mastercontinue /masterextend /masteranswer /masterapprove /masterredraft. Reference files (0.3.11): a build or master run can take up to ten files the owner sent in the chat (source, pages, a .zip or .tar of a project; they are in the library) for the coding agent to read beside the repository: pass their library ids as references; the review lists them and the approval covers exactly those files. It needs PROCURATOR 0.59.8 and builder 1.8.6. A browser for tests (0.3.12): a workbench can have Chrome and Playwright of its own, for test pages only; build_status says whether it has. A plan whose checks open a page in a browser says needs: browser, and is not prepared for a machine without one. Scope change (0.3.12): when a master run finds that files outside its plan must change too, the owner gets a SCOPE CHANGE with the exact paths; only their /masterapprove line allows them, and what the plan says never changes stays that way.`],
     // Dec 25 2026: a new owner asked the assistant to connect GitHub and was offered a browser sign-in to github.com through the vault;
     // the server was two releases behind and nothing in the manual said how the parts are set up or updated. The steps are the
     // administrator's, on the two servers' consoles: the assistant gives them, one at a time when asked, and runs none of them.
     xsetup: ['PROCURATOR-X: set up, connect GitHub, update', `For the assistant: setting up and updating PROCURATOR-X is done by the administrator on two servers' consoles and on the dashboard. You cannot do any of it and must not say you did; give these steps in order, one at a time when asked to guide, and say what each should show. Never ask for a token, key or password in chat or in a photo.
-THE PARTS. 1) The add-on on the PROCURATOR server: sudo bash install-x.sh from the procurator-x folder there; the dashboard then has a Builds page. 2) The workbench box, a second server where the code is built: its installer (install-procurator-builder-server.sh, from the release), then on the PROCURATOR server the one line it printed, sudo procurator machine add workbench '…' --builder. 3) On the box: the Claude plan token (worker.py set-claude-token), a GitHub token that can write, limited to the repositories to build in (gh auth login --with-token), and add-repo OWNER/NAME for each; the default branch must be protected. worker.py check must end with READY. 4) GitHub access for the assistant, read only: next paragraph.
+THE PARTS. 1) The add-on on the PROCURATOR server: sudo bash install-x.sh from the procurator-x folder there; the dashboard then has a Builds page. 2) The workbench box, a second server where the code is built: its installer (install-procurator-builder-server.sh, from the release), then on the PROCURATOR server the one line it printed, sudo procurator machine add workbench '…' --builder. 3) On the box: the Claude plan token (worker.py set-claude-token), a GitHub token that can write, limited to the repositories to build in (gh auth login --with-token), and add-repo OWNER/NAME for each; the default branch must be protected. worker.py check must end with READY. 4) GitHub access for the assistant, read only: next paragraph. A new workbench also gets a browser for tests (Google Chrome, Node and Playwright, on an amd64 server); an older one gets it on its own console with sudo bash install-procurator-builder-server.sh --browser on (off and status work too), with the installer of 0.3.12 or later. Nothing restarts, and a master run that waits for a browser goes on by itself.
 CONNECT GITHUB. GitHub is connected with tokens, never by signing in to github.com in a browser: no vault login, no /homesignin and no password is needed for builds or for reading repositories. The owner sends /panel, signs in with the passkey, opens Builds, then GitHub access; types the account's name; presses Make the token on GitHub (the form opens filled in, read only); chooses All repositories; generates the token; pastes it on the page and presses Check and connect. The page says how many repositories it sees. Once per account and once per organization. That token lets you read (github_read); the box's own token is the one that writes, only in the repositories the box allows.
-UPDATE, with no build running, the server first. 1) PROCURATOR itself: /manual updating. 2) The add-on, on the PROCURATOR server: cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh (vNEW is the release, as on the project's releases page). It says "ok: x fits PROCURATOR" and the release, or stops and changes nothing. 3) Restart the assistant, once for both: docker restart -t 60 procurator-openclaw-gateway-1; a minute later the owner sends /new. 4) The workbench box, on its own console: download install-procurator-builder-server.sh and SHA256SUMS.txt from the same release, sha256sum --check --ignore-missing SHA256SUMS.txt, run the installer with PROCURATOR_HOST=root@ and the PROCURATOR server's address, then worker.py check: the new builder number and READY. Tokens, the key and the allowed repositories stay; nothing is registered again. Back: sudo bash install-x.sh --undo, then the restart.
+UPDATE, with no build running, the server first (an open master run may stay open from 0.3.12: the workbench's installer pauses it and it goes on by itself). 1) PROCURATOR itself: /manual updating. 2) The add-on, on the PROCURATOR server: cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh (vNEW is the release, as on the project's releases page). It says "ok: x fits PROCURATOR" and the release, or stops and changes nothing. 3) Restart the assistant, once for both: docker restart -t 60 procurator-openclaw-gateway-1; a minute later the owner sends /new. 4) The workbench box, on its own console: download install-procurator-builder-server.sh and SHA256SUMS.txt from the same release, sha256sum --check --ignore-missing SHA256SUMS.txt, run the installer with PROCURATOR_HOST=root@ and the PROCURATOR server's address, then worker.py check: the new builder number and READY. Tokens, the key and the allowed repositories stay; nothing is registered again. Back: sudo bash install-x.sh --undo, then the restart.
 SIGNS OF AN OLDER RELEASE. The Builds page has no GitHub access, or github_read is not among your tools: the add-on is older than 0.3.8; update it. A build blocked or failed over __pycache__ or .pyc files: the builder is older than 1.8.2; update the box. A token that ends after 30 days instead of a year: it was made with 0.3.8's link; from 0.3.9 the link asks for 364 days, so remove it on the GitHub access page and make it again. The full guide is docs/install.md in the procurator-x repository.`]}),
 });

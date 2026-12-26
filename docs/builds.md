@@ -20,6 +20,7 @@ builder: any          # optional: a builder name when you want a specific machin
 paths: [src/, tests/] # optional: only these may change
 max_minutes: 45       # 5–60, default 30
 references: [lib_0123456789ab]   # optional (0.3.11): files from your library for the agent to work from; see "Reference files"
+needs: browser        # optional (0.3.12): a check or test opens a page in a real browser; see "A browser for tests"
 ---
 # One-line title for the pull request
 
@@ -50,6 +51,14 @@ Send the assistant the material in Telegram first: source files, a page, notes, 
 - The builder fetches them after the clone, checks each against the approved size and fingerprint, and puts them in `builds/<id>/reference/`, beside the repository. Archives are also unpacked there (regular files only, nothing executable, no links). The agent is told that they are material to work from and that only the goal says what to do.
 - Nothing of them reaches the pull request unless the goal asks for it ("add the page from the archive under `site/`"). Keys, passwords and `.env` files are never added.
 - Needs PROCURATOR 0.59.8 and builder 1.8.6. A build without reference files runs on older ones as before.
+
+### A browser for tests (0.3.12)
+
+The workbench box can have Chrome and Playwright of its own (`docs/install.md`, section 6). Tests, acceptance checks and the agent find it by themselves. It is for test pages only.
+
+- `needs: browser` in the front matter: the build goes to a machine that has one, and the review names it. When none has, nothing is prepared and you read the command that turns it on.
+- On the workbench an acceptance item that names a browser (Playwright, Puppeteer, Chrome) counts as saying so. `needs: none` says it only mentions it.
+- A Mac or PC builder does not report a browser. There a plan that only names one goes on as before, with the note that the machine has not said whether it has one.
 
 ### Or let the Composer interview you
 

@@ -19,7 +19,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 On the server's console, as root (not in your own computer's Terminal):
 
 ```
-git clone --branch v0.3.11 https://github.com/Primaris-Research-Group/procurator-x.git
+git clone --branch v0.3.12 https://github.com/Primaris-Research-Group/procurator-x.git
 cd procurator-x && sudo bash install-x.sh
 ```
 
@@ -36,13 +36,13 @@ After about a minute `docker ps --filter name=openclaw-gateway` says `(healthy)`
 On the new server, as root, with your PROCURATOR server's address:
 
 ```
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.11/install-procurator-builder-server.sh
-curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.11/SHA256SUMS.txt
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.12/install-procurator-builder-server.sh
+curl -fsSLO https://github.com/Primaris-Research-Group/procurator-x/releases/download/v0.3.12/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo PROCURATOR_HOST=root@<your PROCURATOR server> bash install-procurator-builder-server.sh
 ```
 
-It installs git, gh, Python and Claude Code for an unprivileged user `procurator` (no sudo), turns on the firewall (SSH in, nothing else), and starts the builder. It ends with **"7/7 What you do next"**.
+It installs git, gh, Python and Claude Code for an unprivileged user `procurator` (no sudo), turns on the firewall (SSH in, nothing else), and starts the builder. It also installs a **browser for tests** (section 6). It ends with **"8/8 What you do next"**.
 
 ## 3. Register the box (once)
 
@@ -85,11 +85,33 @@ Once per account, and once per organization (the page offers yours). Details and
 | The box's | The workbench box's console (step 4) | Write, only in the repositories you allowed with `add-repo` |
 | The assistant's | The dashboard: Builds, GitHub access | Read, every repository of that account |
 
+## 6. The browser for tests
+
+A new box gets one with the installer: Google Chrome from Google's own package source, Node 22 when the box has none that is new enough, and Playwright at one fixed version. The installer starts Chrome once as the box's own user, under the restrictions the builder has, and says what it found. Tests, goal checks and the coding agent find it by themselves (`PROCURATOR_TEST_CHROME`, `PROCURATOR_PLAYWRIGHT_PATH`).
+
+A box that was set up before 0.3.12 gets it with one command, on the workbench's console, with this release's installer. Nothing restarts:
+
+```
+sudo bash install-procurator-builder-server.sh --browser on
+```
+
+| Command | What it does |
+|---|---|
+| `--browser on` | Installs what is missing and proves it. The last line is `On: Chrome … It started with its sandbox on and used a test page.` |
+| `--browser status` | Proves it again, now |
+| `--browser off` | Takes Chrome and Playwright away. Node and the fonts stay |
+
+- To install a new box without it: `PROCURATOR_BROWSER=off` before the install command. Everything that needs no browser works the same.
+- Chrome is only ever used with its sandbox on, and Ubuntu's own protection stays on. If Chrome cannot start that way, the installer says why and the box works on without a browser.
+- It is for test pages that a test serves or fakes itself. It has no profile, no sign-in and no password.
+- It needs an amd64 server and about 1.5 GB of disk.
+- Chrome is updated with the system (`apt-get upgrade`). Every verdict of a master run names the version it was tested with.
+
 Then give the assistant a BUILD.md in Telegram ("Build this:" and the file) and approve the review it shows. Builds: `docs/builds.md`. Master runs: `docs/master-runs.md`.
 
 ## Update to a newer release
 
-With no build or master run in progress. The server goes first, because the add-on asks the server whether its release is one it works with.
+With no build in progress. An open master run may stay open: the workbench's installer pauses it and it goes on by itself (from 0.3.12; it also stops an older builder in the way that keeps the run). The server goes first, because the add-on asks the server whether its release is one it works with.
 
 **0. Take a snapshot** of the PROCURATOR server at your provider. The add-on has `--undo`; PROCURATOR itself has no one-command way back.
 
@@ -99,7 +121,7 @@ With no build or master run in progress. The server goes first, because the add-
 curl -fsSL https://raw.githubusercontent.com/Primaris-Research-Group/procurator-core/main/bin/install.sh -o install.sh && sudo bash install.sh --repo https://github.com/Primaris-Research-Group/procurator-core.git && sudo procurator version
 ```
 
-**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.11`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
+**2. The add-on,** on the same console, from the folder you installed it from (`vNEW` is the release, for example `v0.3.12`). It says "ok: x fits PROCURATOR …", or stops and changes nothing:
 
 ```
 cd ~/procurator-x && git fetch -q origin tag vNEW && git checkout -q vNEW && sudo bash install-x.sh

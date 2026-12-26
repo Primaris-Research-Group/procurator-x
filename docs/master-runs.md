@@ -49,7 +49,7 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 
 | Section | What it holds |
 |---|---|
-| front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles) |
+| front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles), `needs: browser` when a check or test opens a page in a real browser (0.3.12) |
 | `## Goals` | `- g1: …` end states in plain words (1–12 goals) |
 | `## Checks` | `### g1 01-name` and a `sh` block: commands that exit 0 when the goal is met. **Yours** for the first lab runs; leave the section out and the planner drafts them for you to approve (`/masterapprove ID DIGEST`) |
 | `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them |
@@ -59,6 +59,22 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 | `## Ask` | what the run decides itself and what it must ask |
 
 **Reference files (0.3.11).** A plan can take files from your library along (`references: [lib_…]` in the front matter, or ask the assistant to use files you sent in the chat). They are listed in the review, covered by your approval, fetched once to `builds/<id>/reference/` on the box, and every session of the run (the planner and each cycle) may read them. See "Reference files" in `docs/builds.md`.
+
+**What the plan needs (0.3.12).** `needs: browser` says that a goal check or test opens a page in a real browser. A check that names one (Playwright, Puppeteer, Chrome) counts as saying so; `needs: none` says it only mentions it. The review names the box's browser, or nothing is prepared and you read the command that turns it on (`docs/install.md`, section 6). In a check, use what the box provides and answer the page yourself, so that no real site is touched:
+
+```sh
+node - <<'JS'
+const {chromium} = require(process.env.PROCURATOR_PLAYWRIGHT_PATH || 'playwright-core');
+(async () => {
+  const browser = await chromium.launch({headless: true, chromiumSandbox: true, executablePath: process.env.PROCURATOR_TEST_CHROME});
+  const page = await browser.newPage();
+  await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: require('fs').readFileSync('site/index.html', 'utf8')}));
+  await page.goto('https://site.invalid/');
+  if (await page.textContent('h1') !== 'Hola') process.exitCode = 1;
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });
+JS
+```
 
 ## 3. Start it and follow it
 
@@ -71,9 +87,22 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 - **A goal check that is wrong or broken** (0.3.10): `/masterredraft ID <what is wrong>` also works while the run is under way. The planner
   writes the whole set again, the run asks you to approve it (`/masterapprove ID DIGEST`), and only then does it replace the
   frozen one. If no draft is usable, or three in a row are not approved, the run goes on with the checks it had.
+- **Time.** One goal check may take 10 minutes (0.3.12; it was 2). A longer one: `"master": {"check_timeout_s": 900}` in the builder's `config.json`,
+  then a restart of the builder. A check that is cut off counts as not passing and the journal says that it was cut off.
+- **When something is missing on the box** (0.3.12): a goal check that stops because there is no browser, or a program such as `php` is not
+  installed, is asked about as soon as it shows, at the start of the run for most. Objectives that wait on such checks alone are parked;
+  the rest goes on. When the browser or the program is there, the run goes on with them by itself. A missing package (`npm`, `pip`) is
+  only told to the agent.
+- **When other files must change too** (0.3.12): the run never touches a file outside `may change:`. It asks: a **SCOPE CHANGE** message with the
+  exact paths, the reason and `/masterapprove ID CODE`. The code is over exactly those paths. `/masteranswer ID o9 <what to do instead>`
+  refuses it, and a "yes" in words allows nothing. `never change:` always wins, and git's folder, the run's own files and key files cannot
+  be asked for. The report lists what you added.
+- **Updating or restarting the box** (0.3.12) pauses the run; it goes on by itself. Until builder 1.8.6 a normal stop cancelled it.
 - **When GitHub refuses the run's branch** (0.3.10), the run stops and says why. A run that adds a file under
   `.github/workflows/` needs the box's token to have the **Workflows** permission for that repository; without it GitHub
   refuses the upload. Change the token on GitHub, then `/mastercontinue ID`.
+- `/masterstatus ID` starts with what the run is doing **now** and since when (0.3.12): the cycle and its objective, the tests, the final review; or that it
+  sleeps, waits for your answer, or that the box has not been heard from for five minutes. The journal only gets a line when a cycle ends.
 - Once a day: a short digest of the day, and a reminder for each parked objective.
 - The dashboard's Builds tab shows a **Master run** card: phase, cycles kept and discarded, goal checks passing,
   agent time used in the window, sleeping and why, and each objective.
@@ -88,7 +117,7 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
    gate: frozen paths untouched; no test deleted, skipped or stripped of assertions unless the objective says so; no
    goal check that passed now fails; no new test failure against the baseline. Pass: the cycle is kept (one commit,
    pushed). Fail: discarded whole, the attempt counted; after 3 attempts the objective is **parked** with a question and
-   the run goes on. A cycle that reports `BLOCKED:` is parked at once.
+   the run goes on. A cycle that reports `BLOCKED:` is parked at once, also when its work was kept.
 3. **Governor** before every cycle: paused, plan-limit sleep, quiet hours, the run's share of the window, cycle and day
    limits (asks), five cycles in a row without progress (asks).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
