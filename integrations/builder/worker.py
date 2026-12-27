@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, base64, errno, fcntl, fnmatch, glob, hashlib, io, json, os, queue, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.9'  # 1.8.9 (Dec 26): master runs only (master.py 1.4.0): an objective closes when its own part is complete, the owner can accept one as done, the run takes its own folder off the branch when a goal asks for it, and a stalled run says what still fails. 1.8.8 (Dec 26): master runs only (master.py 1.3.1): what the run is doing now and since when. 1.8.7 (Dec 26): a browser of the box's own for tests (browser.json, browser-check), told to checks, tests and agents; a normal stop of the builder pauses a master run; the check-in lists what the builder can do; a plan's needs. 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.10'  # 1.8.10 (Dec 26): which tests failed is read from what the test program prints (unittest, pytest, node, go, cargo, jest, vitest) when the repo has no JUnit report; the result of one run is read from that run's output only. Master runs (master.py 1.5.0) settle the tests written to break them. 1.8.9 (Dec 26): master runs only (master.py 1.4.0): an objective closes when its own part is complete, the owner can accept one as done, the run takes its own folder off the branch when a goal asks for it, and a stalled run says what still fails. 1.8.8 (Dec 26): master runs only (master.py 1.3.1): what the run is doing now and since when. 1.8.7 (Dec 26): a browser of the box's own for tests (browser.json, browser-check), told to checks, tests and agents; a normal stop of the builder pauses a master run; the check-in lists what the builder can do; a plan's needs. 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -1368,17 +1368,31 @@ class Job(threading.Thread):
         """One run of the repo's test command, in the credential-free environment, with this run's JUnit results."""
         job = self.job
         started = time.time()
+        log_ = os.path.join(self.job_dir, logname)
+        begin = os.path.getsize(log_) if os.path.exists(log_) else 0
         try:
             argv = shlex.split(job['test'])
-            code, out = self.run_cmd(argv, self.repo_dir, int(self.cfg.get('test_timeout_s', 900)), logpath=os.path.join(self.job_dir, logname), env=self.test_env)
+            code, out = self.run_cmd(argv, self.repo_dir, int(self.cfg.get('test_timeout_s', 900)), logpath=log_, env=self.test_env)
         except (OSError, ValueError) as e:               # a missing program, or a command line that cannot be split
             return {'status': 'unavailable', 'exit': None, 'output_tail': ('The test command could not start: %s' % e)[:2000], 'cases': None,
                     'duration_s': 0, 'report_note': ''}
+        try:                                             # 1.8.10: the log holds every run; this one's words start at `begin`
+            with open(log_, 'rb') as f:
+                f.seek(max(begin, os.path.getsize(log_) - OUTPUT_MAX))
+                out = f.read().decode('utf-8', 'replace')
+        except OSError:
+            pass
         cases, note = self.collect_reports(started)
         status = 'passed' if code == 0 else 'timed_out' if code == 124 else 'failed'
+        partial, counts = False, None
+        if cases is None and status == 'failed':         # no report: the program's own list of what failed, when it is whole
+            cases, counts = cases_from_output(out)
+            partial = cases is not None
+            note = note or ('Which tests failed was read from the output of the test program.' if partial else '')
         if status == 'passed' and cases and any(c['status'] == 'failed' for c in cases.values()):
             status = 'failed'                            # a runner that exits 0 with failures in its own report
-        return {'status': status, 'exit': code, 'output_tail': out.strip()[-2000:], 'cases': cases, 'duration_s': int(time.time() - started), 'report_note': note}
+        return {'status': status, 'exit': code, 'output_tail': out.strip()[-2000:], 'cases': cases, 'duration_s': int(time.time() - started), 'report_note': note,
+                **({'partial': True, 'counts': counts} if partial else {})}
 
     def test_round(self):
         """The tests for this verification round: one run, repeated (test_reruns) when a failure might be new, then compared
@@ -1402,7 +1416,7 @@ class Job(threading.Thread):
         job = self.job
         if not (job['test'] and job.get('baseline')):
             return None
-        key = hashlib.sha256(json.dumps([job['repo'], self.base_sha, job['test'], job['test_report'], sorted(job['test_env'].items()),
+        key = hashlib.sha256(json.dumps(['1.8.10', job['repo'], self.base_sha, job['test'], job['test_report'], sorted(job['test_env'].items()),
                                          bool(self.cfg.get('isolate_home')), bool(self.cfg.get('scrub_env', True))]).encode()).hexdigest()[:32]
         path = os.path.join(BASELINES, key + '.json')
         try:
@@ -1418,7 +1432,7 @@ class Job(threading.Thread):
         self.git('checkout', '--', '.', check=False)
         self.git('clean', '-fdq', check=False)
         b = {'status': r['status'], 'commit': self.base_sha, 'cases': r['cases'], 'at': time.time(), 'output_tail': r['output_tail'][-600:],
-             'duration_s': r['duration_s'], 'report_note': r['report_note']}
+             'duration_s': r['duration_s'], 'report_note': r['report_note'], **({'partial': True, 'counts': r['counts']} if r.get('partial') else {})}
         if r['status'] in ('passed', 'failed'):
             save_baseline(path, b)
         return b
@@ -2082,6 +2096,150 @@ def baseline_line(b):
     return 'Base commit %s: tests %s%s%s' % ((b.get('commit') or '')[:7], word, (' (%s)' % counts_text(c)) if c else '', ' (kept from an earlier build)' if b.get('cached') else '')
 
 
+OUTPUT_MAX = 6_000_000
+ANSI = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
+
+
+def cases_from_output(text):
+    """({name: {status: 'failed', message}}, {passed, failed, skipped}) from what a test program printed, or (None, None).
+
+    1.8.10. Only failing tests are in it (partial). It counts only when it is whole: as many names as the program itself says failed. A
+    program that is not known here, or whose list was cut, gives None, and the suite is judged by its exit code as before. The output is
+    the tests' own and may hold anything: names and messages are data, shortened by clip()."""
+    lines = ANSI.sub('', text or '').replace('\r\n', '\n').split('\n')
+    for read in (_out_unittest, _out_pytest, _out_node, _out_cargo, _out_go, _out_js):
+        got = read(lines)
+        if got:
+            rows, passed = got
+            cases = {}
+            for name, message in rows[:JUNIT_MAX_CASES]:
+                name = clip_name(name)
+                key, n = name, 2
+                while key in cases:
+                    key, n = '%s #%d' % (name, n), n + 1
+                cases[key] = {'status': 'failed', 'message': clip(message, MSG_MAX)}
+            return cases, {'total': max(0, passed) + len(cases), 'passed': max(0, passed), 'failed': len(cases), 'skipped': 0}
+    return None, None
+
+
+def _said(block):
+    """The line of a traceback that says what went wrong: the last one that is an exception, else the last of the block."""
+    left = [l for l in block if l.strip()]
+    hit = [l.strip() for l in left if re.match(r'(?:E\s+)?[A-Za-z_][\w.]*(?:Error|Exception|Failure|Exit|Interrupt|Warning|Timeout)\b', l)]
+    return (hit or [l.strip() for l in left[-1:]] or [''])[0]
+
+
+def _out_unittest(lines):
+    """Python's unittest: a heading per failing test (and per failing subtest) and 'FAILED (failures=1, errors=2)'."""
+    said, ran, rows, i = 0, 0, [], 0
+    for l in lines:
+        m = re.match(r'FAILED \((.*)\)\s*$', l)
+        if m:
+            said += sum(int(n) for k, n in re.findall(r'(failures|errors|unexpected successes)=(\d+)', m.group(1)))
+        m = re.match(r'Ran (\d+) tests? in ', l)
+        ran += int(m.group(1)) if m else 0
+    if not said:
+        return None
+    while i < len(lines):
+        m = re.match(r'(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S.*)$', lines[i])
+        if m and i and re.match(r'={60,}$', lines[i - 1]):
+            end = next((j for j in range(i + 2, len(lines)) if re.match(r'={60,}$', lines[j]) or re.match(r'Ran \d+ tests? in ', lines[j])), len(lines))
+            rows.append((m.group(1).strip(), _said([l for l in lines[i + 1:end] if not re.match(r'-{60,}$', l)])))
+            i = end
+            continue
+        i += 1
+    return (rows, ran - len(rows)) if len(rows) == said else None
+
+
+def _out_pytest(lines):
+    """pytest: its short summary, one line per failing test, and '2 failed, 3 passed in 0.12s'."""
+    said, passed, rows = 0, 0, []
+    for l in lines:
+        m = re.match(r'(?:=+ )?((?:\d+ [a-z]+(?:, )?)+) in [\d.]+s', l)
+        if m:
+            n = {k.rstrip('s'): int(v) for v, k in re.findall(r'(\d+) ([a-z]+)', m.group(1))}
+            said, passed = said + n.get('failed', 0) + n.get('error', 0), passed + n.get('passed', 0)
+        m = re.match(r'(?:FAILED|ERROR) (\S.*?)(?: - (.*))?$', l)
+        if m and ('::' in m.group(1) or m.group(1).endswith('.py')):
+            rows.append((m.group(1), m.group(2) or ''))
+    return (rows, passed) if said and len(rows) == said else None
+
+
+def _out_node(lines):
+    """node --test, as TAP or as its own text. A test that failed only because one inside it did is not named again."""
+    said = sum(int(m.group(1)) for m in (re.match(r'(?:#|\u2139) fail (\d+)\s*$', l) for l in lines) if m)
+    passed = sum(int(m.group(1)) for m in (re.match(r'(?:#|\u2139) pass (\d+)\s*$', l) for l in lines) if m)
+    if not said:
+        return None
+    rows, parents = [], 0
+    for i, l in enumerate(lines):
+        m = re.match(r'(\s*)not ok \d+ - (.*)$', l)
+        if m and not re.search(r'# (?:TODO|SKIP)\b', l):
+            block, pad = [], m.group(1) + '  '
+            for x in lines[i + 1:i + 60]:
+                if x.strip() and not x.startswith(pad):
+                    break
+                block.append(x.strip())
+                if x == pad + '...':
+                    break
+            if "failureType: 'subtestsFailed'" in block:
+                parents += 1
+                continue
+            at = next((os.path.basename(re.sub(r"(?::\d+){1,2}'?$", '', x[11:])) for x in block if x.startswith("location: '")), '')
+            why = next((x[7:].strip("'\" |-") for x in block if x.startswith('error: ')), '')
+            if not why:
+                k = next((k for k, x in enumerate(block) if x.startswith('error:')), None)
+                why = block[k + 1] if k is not None and k + 1 < len(block) else ''
+            rows.append(((at + ' \u203a ' if at else '') + m.group(2).strip(), why))
+    if not rows:
+        start = next((i for i, l in enumerate(lines) if re.match(r'\u2716 failing tests:', l)), None)
+        at, tree = '', sum(1 for l in lines[:start or 0] if re.match(r'\s*\u2716 .+ \([\d.]+ms\)\s*$', l))
+        for i in range(start + 1 if start is not None else len(lines), len(lines)):
+            m = re.match(r'test at (.+?)(?::\d+){1,2}\s*$', lines[i])
+            at = os.path.basename(m.group(1)) if m else at
+            m = re.match(r'\u2716 (.+?) \([\d.]+ms\)\s*$', lines[i])
+            if m:
+                rows.append(((at + ' \u203a ' if at else '') + m.group(1), next((x.strip() for x in lines[i + 1:i + 4] if x.strip()), '')))
+        parents = tree - len(rows)                       # the tests around them: in the tree above, not in this list
+    return (rows, passed) if rows and len(rows) <= said <= len(rows) + parents else None
+
+
+def _out_cargo(lines):
+    said = passed = 0
+    for l in lines:
+        m = re.match(r'test result: \w+\. (\d+) passed; (\d+) failed', l)
+        if m:
+            passed, said = passed + int(m.group(1)), said + int(m.group(2))
+    rows = [(m.group(1), '') for m in (re.match(r'test (.+?) \.\.\. FAILED\s*$', l) for l in lines) if m]
+    return (rows, passed) if said and len(rows) == said else None
+
+
+def _out_go(lines):
+    names = [m.group(1) for m in (re.match(r'\s*--- FAIL: (\S+) \(', l) for l in lines) if m]
+    broken = [m.group(1) for m in (re.match(r'FAIL\t(\S+) \[(?:build|setup) failed\]', l) for l in lines) if m]
+    if not (names or broken) or not any(re.match(r'FAIL(?:\t|\s*$)', l) for l in lines):
+        return None
+    rows = [(n, '') for n in names if not any(o.startswith(n + '/') for o in names)] + [(p + ' [does not build]', '') for p in broken]
+    return rows, sum(1 for l in lines if re.match(r'\s*--- PASS: ', l))
+
+
+def _out_js(lines):
+    """jest and vitest."""
+    said = passed = 0
+    for l in lines:
+        m = re.match(r'\s*Tests:?\s+(.*(?:failed|passed).*)$', l)
+        if m:
+            n = {k: int(v) for v, k in re.findall(r'(\d+) (failed|passed)', m.group(1))}
+            said, passed = said + n.get('failed', 0), passed + n.get('passed', 0)
+    rows, seen = [], set()
+    for i, l in enumerate(lines):
+        m = re.match(r'\s*\u25cf (.+ \u203a .+|(?!Console|Test suite failed)\S.*)$', l) or re.match(r'\s*FAIL\s+(\S+ > .+?)\s*$', l)
+        if m and m.group(1).strip() not in seen:
+            seen.add(m.group(1).strip())
+            rows.append((m.group(1).strip(), next((x.strip() for x in lines[i + 1:i + 6] if x.strip()), '')))
+    return (rows, passed) if said and len(rows) == said else None
+
+
 def needs_rerun(first, baseline):
     """Repeat a failing run only when a failure might be new: not after a timeout or a run that could not start, and not when
     every failing test (or, without a report, the whole suite) already failed on the base commit."""
@@ -2109,25 +2267,32 @@ def classify(runs, baseline):
          'flaky_suite': False, 'already_failing_suite': False, 'unexplained': False}
     base = baseline if isinstance(baseline, dict) and baseline.get('status') in ('passed', 'failed', 'timed_out') else None
     if base:
-        t['baseline'] = {'status': base['status'], 'commit': base.get('commit') or '', 'counts': counts_of(base.get('cases'))}
+        t['baseline'] = {'status': base['status'], 'commit': base.get('commit') or '', 'counts': base.get('counts') or counts_of(base.get('cases'))}
     if t['structured']:
         cases = first['cases']
-        t['counts'] = counts_of(cases)
+        t['counts'] = first.get('counts') or counts_of(cases)
+        t['partial'] = bool(first.get('partial'))
         failed = [n for n, c in cases.items() if c['status'] == 'failed']
-        later = [r['cases'] for r in runs[1:] if isinstance(r.get('cases'), dict)]
-        flaky = {n for n in failed if any((lc.get(n) or {}).get('status') == 'passed' for lc in later)}
+
+        def passed_in(r, n):                             # 1.8.10: a list of failures only says of the others that they did not fail
+            c = r.get('cases')
+            return r['status'] == 'passed' if not isinstance(c, dict) else c[n]['status'] == 'passed' if n in c else bool(r.get('partial'))
+        flaky = {n for n in failed if any(passed_in(r, n) for r in runs[1:])}
         bc = base.get('cases') if base and isinstance(base.get('cases'), dict) else None
 
         def since(n):
+            if bc is None and base and base['status'] == 'passed':
+                return 'new'                             # nothing failed there
             return 'unknown' if bc is None else 'base' if (bc.get(n) or {}).get('status') == 'failed' else 'new'
         rank = {'new': 0, 'unknown': 1, 'base': 2}
         still = sorted((n for n in failed if n not in flaky), key=lambda n: (rank[since(n)], n))
         t['failures'] = [{'name': n, 'message': cases[n]['message'], 'since': since(n)} for n in still]
         t['flaky'] = [{'name': n, 'message': cases[n]['message']} for n in sorted(flaky)]
         if bc is not None:
-            t['fixed'] = sorted(n for n, c in bc.items() if c['status'] == 'failed' and (cases.get(n) or {}).get('status') == 'passed')
+            t['fixed'] = sorted(n for n, c in bc.items() if c['status'] == 'failed' and ((cases.get(n) or {}).get('status') == 'passed' or t['partial'] and n not in cases))
             t['newly_skipped'] = sorted(n for n, c in cases.items() if c['status'] == 'skipped' and (bc.get(n) or {}).get('status') == 'passed')
-            t['added'], t['removed'] = len(set(cases) - set(bc)), len(set(bc) - set(cases))
+            if not (t['partial'] or base.get('partial')):
+                t['added'], t['removed'] = len(set(cases) - set(bc)), len(set(bc) - set(cases))
         t['unexplained'] = st in ('failed', 'timed_out') and not failed
     elif st == 'failed':
         t['flaky_suite'] = any(r['status'] == 'passed' for r in runs[1:])

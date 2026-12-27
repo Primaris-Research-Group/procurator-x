@@ -129,8 +129,8 @@ JS
    limits (asks), five cycles in a row without progress (asks). Progress is a goal check that passes or an objective that closes; when an
    objective is parked with a question for you, the next one starts its own count (0.3.13).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
-   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal (a failure the judge
-   accepts becomes an objective, and its test joins the suite); T6 mutation (if set). Any finding becomes an objective
+   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal; T6 mutation (if set);
+   T7 the lab (if enrolled); T8 GitHub's own checks on the same commit (0.3.14). Any finding becomes an objective
    and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
    Every check ends **passed**, **failed**, **incomplete** or **disabled** (not asked for by the plan). A pass is clean
    only when every check the plan asked for passed: a missing coverage or mutation command, a missing score, a timeout,
@@ -145,6 +145,17 @@ JS
    passes on it. Just before the pull request the branch head on GitHub is read again: a different head is **STALE**, and
    the result keeps naming the commit that was tested. A restart during publication finds the pull request it already
    made and runs no pass again (X-LAB packet 02).
+   **T5, when tests fail** (0.3.14): they stay on the branch and the run goes on until they pass. A second reader (the droplet's API, or
+   another model on the box) judges each one; "wrong" always takes the reader on the box, who has the test itself. The ones it finds right
+   become objectives of about five tests, under the usual rule that a test is never deleted or weakened. The ones it finds wrong are
+   corrected or removed in a cycle that may touch nothing else: one that touches another test is discarded. The agent can object once more
+   with `WRONG TEST: <name>: <why>`; the second reader decides again. No answer counts as right. Which tests failed comes from the JUnit
+   report (`add-repo --test-report`), or else from what the test program prints. When neither says, one objective settles them all by the
+   same rules. What the session wrote is also kept as `adversarial-N.patch` in the run's folder.
+   **T8** needs nothing when the repository is public. For a private one, give the box's token **Actions: read** (with **write** it can run a
+   failed check once more, to tell chance from fault); without it T8 is off and the report says so. It waits up to an hour
+   (`"master": {"ci_wait_s": 3600}`); checks still running then are "incomplete", never a pass. A check that fails after three rounds of
+   work is a question to you.
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)

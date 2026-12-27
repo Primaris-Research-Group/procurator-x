@@ -113,7 +113,7 @@ jobs:
         run: python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --no-skips --min 123
       - name: builder (talks to Core's build relay)
         working-directory: core
-        run: python3 ../x/.github/ci/suites.py run --name builder --dir integrations/builder --discover . --min 110
+        run: python3 ../x/.github/ci/suites.py run --name builder --dir integrations/builder --discover . --min 130
       - name: web suites (Core's, plus every test module X's manifest ships)
         working-directory: core
         run: |

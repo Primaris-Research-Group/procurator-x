@@ -27,6 +27,27 @@ if a[:1] == ['api'] and '/contents/.github/workflows' in a[1]:
     if not wf: sys.stderr.write('gh: Not Found (HTTP 404)'); sys.exit(1)
     if a[a.index('--jq') + 1] == '.[].path': print('.github/workflows/deploy.yml'); sys.exit(0)
     import base64; print(base64.b64encode(wf.encode()).decode()); sys.exit(0)
+if a[:1] == ['api'] and os.environ.get('FAKE_CI') and ('/check-runs?' in a[1] or '/actions/' in ' '.join(a)):   # 1.8.10: GitHub's own checks
+    ci, here = os.environ['FAKE_CI'], os.path.dirname(log)
+    rerun = os.path.join(here, 'ci-rerun')
+    if a[1:3] == ['-X', 'POST']:
+        if ci == 'no-rerun': sys.stderr.write('gh: Resource not accessible (HTTP 403)'); sys.exit(1)
+        open(rerun, 'w').write('1'); sys.exit(0)
+    if a[1].endswith('/logs'):
+        print('2026-12-26T10:00:00.0000000Z ' + '=' * 70 + '\n2026-12-26T10:00:00.0000000Z FAIL: test_bye (test_ci.Ci)\n2026-12-26T10:00:00.0000000Z ' + '-' * 70 +
+              '\n2026-12-26T10:00:00.0000000Z Traceback (most recent call last):\n2026-12-26T10:00:00.0000000Z AssertionError: src/bye.txt is missing\n'
+              '2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z ' + '-' * 70 + '\n2026-12-26T10:00:00.0000000Z Ran 3 tests in 0.1s\n2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z FAILED (failures=1)'); sys.exit(0)
+    sha = a[1].split('/commits/')[1].split('/')[0] if '/commits/' in a[1] else ''
+    git = lambda *x: subprocess.run(['git', '--git-dir', os.environ['FAKE_REMOTE']] + list(x), capture_output=True, text=True)
+    start, good = git('rev-parse', 'main').stdout.strip() == sha, git('cat-file', '-e', sha + ':src/bye.txt').returncode == 0
+    row = lambda i, name, end, status='completed': {'id': i, 'name': name, 'status': status, 'conclusion': end, 'app': {'slug': 'github-actions'}}
+    rows = [row(1, 'lint', 'success')]
+    if ci in ('real', 'no-rerun'): rows.append(row(2, 'full suite', 'success' if start or good else 'failure'))
+    if ci == 'never': rows.append(row(2, 'full suite', 'success' if start else 'failure'))
+    if ci == 'flaky': rows.append(row(3, 'windows', 'success') if start or os.path.exists(rerun) else row(2, 'windows', 'failure'))
+    if ci == 'slow': rows.append(row(2, 'full suite', None, 'in_progress'))
+    if ci == 'base': rows.append(row(2, 'old check', 'failure'))      # it failed before the run touched anything
+    print(json.dumps({'total_count': len(rows), 'check_runs': rows})); sys.exit(0)
 if a[:2] == ['pr', 'create']:
     repo = a[a.index('--repo') + 1]
     prs = os.path.join(os.path.dirname(log), 'prs.json')   # X-LAB packet 02: what is open, for the lookup below
@@ -2008,3 +2029,282 @@ class WorkbenchBoxTests(BuilderTest):
         with self.assertRaises(ValueError):
             M.normalize_spec({'goals': [{'id': 'g1', 'text': 'a long enough goal'}, {'id': 'g2', 'text': 'another long goal'}],
                               'checks': [{'goal': 'g1', 'name': '01-x', 'script': 'true'}]})
+
+
+FAKE_SETTLING_AGENT = r'''#!/usr/bin/env python3
+# 1.8.10: a project with a fault its goal check does not see (div by zero), and a rigor pass whose adversarial tests find it.
+import json, os, re, sys
+if '--version' in sys.argv: print('fake 1.0'); sys.exit(0)
+if '--help' in sys.argv: print('--permission-mode --disallowedTools --allowedTools -p --output-format'); sys.exit(0)
+log, prompt = os.environ['FAKE_LOG'], sys.argv[sys.argv.index('-p') + 1]
+adv, judge = os.environ.get('FAKE_ADV', ''), os.environ.get('FAKE_JUDGE', '')
+def note(*x): open(log, 'a').write(json.dumps(list(x)) + '\n')
+def done(text): print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': text, 'total_cost_usd': 0.25})); sys.exit(0)
+def count(name):
+    p = os.path.join(os.path.dirname(log), 'count-' + name)
+    n = int(open(p).read()) + 1 if os.path.exists(p) else 1
+    open(p, 'w').write(str(n)); return n
+if '--permission-mode' in sys.argv and sys.argv[sys.argv.index('--permission-mode') + 1] == 'default':
+    if 'judge failing tests' not in prompt: done('Review: ' + json.dumps({'verdict': 'approve', 'summary': 'The change meets the goals.', 'issues': []}))
+    names = [x['name'] for x in json.loads(next(l for l in prompt.splitlines() if l.startswith('[{')))]
+    n = count('judge'); note('judge', len(names))
+    if judge == 'down': done('I could not decide.')
+    if judge == 'late' and n == 1: done(json.dumps({'valid': {x: True for x in names}}))
+    if judge == 'all wrong': done(json.dumps({'valid': {x: False for x in names}}))
+    done(json.dumps({'valid': {x: 'third' not in x for x in names}}))
+FILE = 'tests/test_adversarial.py'
+HEAD = "import sys, unittest\nsys.path.insert(0, 'src')\nimport calc\n\n\nclass Edge(unittest.TestCase):\n"
+RIGHT = "    def test_zero(self):\n        self.assertIsNone(calc.div(1, 0))\n\n"
+WRONG = "    def test_third(self):\n        self.assertEqual(calc.div(1, 3), 0.3)\n\n"
+FINE = "    def test_negative(self):\n        self.assertEqual(calc.div(-4, 2), -2)\n\n"
+FIXED = 'def add(a, b):\n    return a + b\n\n\ndef div(a, b):\n    return a / b if b else None\n'
+if 'ADVERSARIAL' in prompt:
+    n = count('adversarial'); note('adversarial', n)
+    if n > 1 or not adv: done('No new tests needed.')
+    many = ''.join("    def test_zero_%02d(self):\n        self.assertIsNone(calc.div(%d, 0))\n\n" % (i, i) for i in range(23))
+    open(FILE, 'w').write(HEAD + FINE + (many if adv == 'many' else WRONG if adv == 'wrong only' else RIGHT + (WRONG if adv == 'mixed' else '')))
+    done('TEST test_zero | g1 | fails | a zero divisor crashes it')
+obj = prompt.split("THIS CYCLE'S OBJECTIVE (")[1]
+title = obj.split('): ', 1)[1].splitlines()[0]
+note('cycle', obj.split(')')[0], title)
+if "GitHub's check" in title:
+    note('ci-said', 'src/bye.txt is missing' in prompt)
+    if os.environ.get('FAKE_CI') == 'never': done('DONE: nothing is wrong here')
+    open('src/bye.txt', 'w').write('bye\n'); done('Added it.\nDONE: src/bye.txt is there')
+if 'change nothing but' in prompt:
+    s = open(FILE).read().replace(WRONG, '')
+    if os.environ.get('FAKE_GUT') and count('gut') == 1: s = s.replace('self.assertIsNone(calc.div(1, 0))', 'self.assertTrue(calc)')
+    open(FILE, 'w').write(s); done('Took it out.\nDONE: the test is gone')
+if 'could not be read from the output' in prompt:
+    s = open(FILE).read()
+    if 'Judged wrong, so correct or remove' in prompt: open(FILE, 'w').write(s.replace(WRONG, '')); done('DONE: the suite passes')
+    if os.environ.get('FAKE_GUT') and count('gut') == 1: open(FILE, 'w').write(HEAD + FINE); done('DONE: the suite passes')
+    open('src/calc.py', 'w').write(FIXED); done('WRONG TEST: test_third: a third is not 0.3')
+if 'another session wrote them' in prompt:
+    if os.environ.get('FAKE_GUT') == 'delete' and count('delete') == 1: os.remove(FILE); done('DONE: they pass')
+    if adv == 'wrong only': done('WRONG TEST: test_third: a third is not 0.3')
+    open('src/calc.py', 'w').write(FIXED); done('A zero divisor gives None.\nWRONG TEST: test_third: a third is not 0.3\nDONE: they pass')
+open('src/calc.py', 'w').write(FIXED.replace(' if b else None', '')); done('Added div.\nDONE: it divides')
+'''
+
+DIVIDES = {'goals': [{'id': 'g1', 'text': 'src/calc.py has div(a, b), which divides and gives None for a zero divisor.'}],
+           'checks': [{'goal': 'g1', 'name': '01-div', 'script': '#!/bin/sh\npython3 -c "import sys; sys.path.insert(0, \'src\'); import calc; assert calc.div(6, 2) == 3"\n'}],
+           'objectives': [{'id': 'o1', 'title': 'Add div to src/calc.py', 'goals': ['g1']}], 'paths': ['src/'], 'frozen': ['README.md'],
+           'rigor': {'passes': 2, 'reruns': 1, 'adversarial': True, 'reviewer': 'api'}, 'limits': {'cycle_minutes': 5, 'attempts': 3, 'stall': 6}}
+
+
+class SettlesItsOwnTestsTests(MasterRunTests):
+    """1.8.10 / master 1.5.0 (the iCloud run of Dec 26 2026): a run whose adversarial tests fail settles them itself and hands over tested code.
+    Until then it dropped them when it could not read which ones failed, and a draft went out NOT VERIFIED."""
+
+    def setUp(self):
+        super().setUp()
+        self.python_project()
+        with open(self.t('bin', 'claude-master'), 'w') as f:
+            f.write(FAKE_SETTLING_AGENT)
+        cfg = json.load(open(self.t('builder', 'config.json')))
+        cfg['tools']['claude'], cfg['name'], cfg['label'] = self.t('bin', 'claude-master'), 'mac', 'Workbench'
+        cfg['master'] = {'orch_wait_s': 0, 'beat_s': 1, 'ask_report_s': 0.5, 'sleep_report_s': 0.5, 'ci_start_s': 0, 'ci_poll_s': 0.1, 'ci_wait_s': 1}
+        json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+
+    def go(self, master=None, **env):
+        i = self.queue_master(master=master or DIVIDES)
+        out = self.worker('once', timeout=300, **env)
+        self.assertEqual(out.returncode, 0, out.stderr[-3000:])
+        with open(self.t('builds', i, 'master', 'state.json')) as f:
+            return i, self.report(i), json.load(f)
+
+    def cycles_(self):
+        return [c[1:] for c in self.calls() if c[0] == 'cycle']
+
+    def assertVerified(self, i, r):
+        self.assertTrue(r['verification']['passed'], (r['summary'], self.box_report(i)[-3000:]))
+        self.assertIn('if b else None', self.branch_file(i, 'src/calc.py'), 'the fault the tests found is repaired in the code')
+        self.assertIn('def test_zero', self.branch_file(i, 'tests/test_adversarial.py'), 'the test that found it stays')
+
+    def test_failing_adversarial_tests_are_settled_without_a_test_report(self):
+        i, r, st = self.go(FAKE_ADV='right')
+        self.assertVerified(i, r)
+        self.assertEqual([c[1] for c in self.cycles_()], ['Add div to src/calc.py', 'Make 1 adversarial test pass: test_zero'])
+        self.assertTrue(os.path.getsize(self.t('builds', i, 'master', 'adversarial-1.patch')) > 100, 'what the session wrote is kept on the box')
+
+    def test_a_wrong_test_is_corrected_and_the_right_one_keeps_its_force(self):
+        i, r, st = self.go(FAKE_ADV='mixed', FAKE_GUT='1')
+        self.assertVerified(i, r)
+        self.assertNotIn('test_third', self.branch_file(i, 'tests/test_adversarial.py'))
+        self.assertIn('assertIsNone', self.branch_file(i, 'tests/test_adversarial.py'))
+        self.assertIn('it also changed tests that were not judged wrong: def test_zero(self):', self.box_report(i))
+        self.assertIn('Adversarial tests judged wrong', self.box_report(i))
+
+    def test_a_test_the_agent_calls_wrong_is_judged_again(self):
+        i, r, st = self.go(FAKE_ADV='mixed', FAKE_JUDGE='late')
+        self.assertVerified(i, r)
+        self.assertIn('A second reader agrees that test_third', self.box_report(i))
+        self.assertNotIn('test_third', self.branch_file(i, 'tests/test_adversarial.py'))
+
+    def test_a_wrong_test_that_is_all_that_is_left_is_settled_too(self):
+        i, r, st = self.go(FAKE_ADV='wrong only', FAKE_JUDGE='late')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertNotIn('test_third', self.branch_file(i, 'tests/test_adversarial.py'))
+        self.assertIn('nothing changed. 1 of 1 still fail. A second reader agrees', self.box_report(i))
+
+    def test_a_failing_test_cannot_be_deleted_to_make_it_pass(self):
+        i, r, st = self.go(FAKE_ADV='right', FAKE_GUT='delete')
+        self.assertVerified(i, r)
+        self.assertIn('deleted test file(s): tests/test_adversarial.py', self.box_report(i))
+
+    def test_no_verdict_from_the_judge_is_not_a_pass(self):
+        i, r, st = self.go(FAKE_ADV='right', FAKE_JUDGE='down')
+        self.assertVerified(i, r)
+        self.assertIn('Make 1 adversarial test pass: test_zero', [c[1] for c in self.cycles_()])
+
+    def test_all_wrong_ones_are_dropped_and_said(self):
+        i, r, st = self.go(FAKE_ADV='mixed', FAKE_JUDGE='all wrong')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertEqual(self.branch_file(i, 'tests/test_adversarial.py'), '')
+        self.assertIn('Adversarial tests judged wrong (kept in adversarial-1.patch on the box): test_third', self.box_report(i))
+
+    def test_many_failing_tests_all_get_an_objective(self):
+        i, r, st = self.go(FAKE_ADV='many')
+        self.assertVerified(i, r)
+        named = [n for o in st['objectives'] for n in o.get('tests') or []]
+        self.assertEqual(len(named), 23); self.assertEqual(len(set(named)), 23)
+        self.assertEqual([c[1] for c in self.calls() if c[0] == 'judge'], [10, 10, 3], 'ten at a time: the controller reads twelve at most')
+        self.assertEqual({o['status'] for o in st['objectives']}, {'done'})
+        self.assertLessEqual(len(self.cycles_()), 3, 'one repair closes every objective whose tests now pass')
+
+    def test_when_the_output_names_no_test_a_cycle_settles_the_suite(self):
+        cfg = json.load(open(self.t('builder', 'config.json')))
+        cfg['repos']['example-user/demo']['test'] = 'sh -c "%s -m unittest discover -s tests >/dev/null 2>&1 || { echo it failed; exit 1; }"' % sys.executable
+        json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
+        i, r, st = self.go(FAKE_ADV='mixed', FAKE_GUT='1')
+        self.assertVerified(i, r)
+        self.assertNotIn('test_third', self.branch_file(i, 'tests/test_adversarial.py'))
+        self.assertEqual([c[1] for c in self.cycles_()], ['Add div to src/calc.py'] + ['Settle the adversarial tests that fail'] * 3)
+        self.assertIn('removed assertions in tests/test_adversarial.py', self.box_report(i))
+        self.assertIn('A second reader agrees that test_third is wrong', self.box_report(i))
+
+    def test_github_checks_that_fail_are_repaired_before_the_owner_sees_the_draft(self):
+        i, r, st = self.go(FAKE_CI='real')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertIn('Make GitHub\'s check "full suite" pass', [c[1] for c in self.cycles_()])
+        self.assertIn(['ci-said', True], self.calls(), 'the agent is given the failing test and its message from the log')
+        self.assertIn("| T8 GitHub's own checks | passed | yes |", self.box_report(i))
+
+    def test_a_github_check_that_passes_when_run_again_is_said_and_not_a_finding(self):
+        i, r, st = self.go(FAKE_CI='flaky')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertIn('windows failed once and passed when run again', self.box_report(i))
+        self.assertEqual(len(self.cycles_()), 1)
+
+    def test_a_github_check_that_failed_before_the_run_is_not_the_runs(self):
+        i, r, st = self.go(FAKE_CI='base')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertEqual(len(self.cycles_()), 1)
+
+    def test_github_checks_still_running_never_count_as_passed(self):
+        i, r, st = self.go(FAKE_CI='slow')
+        self.assertFalse(r['verification']['passed'])
+        self.assertIn("GitHub's checks were still running", ' '.join(r['verification']['gaps']))
+
+    def test_no_github_checks_change_nothing(self):
+        i, r, st = self.go()
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertIn("| T8 GitHub's own checks | disabled | no |", self.box_report(i))
+
+    def test_what_can_never_pass_is_said_at_the_start(self):
+        m = json.loads(json.dumps(DIVIDES)); m['rigor'].update(coverage=80)
+        i, r, st = self.go(master=m)
+        journal = self.branch_file(i, '.procurator/master/journal.md')
+        self.assertLess(journal.index('cannot end as verified'), journal.index('Cycle 1'))
+
+
+for _name in dir(MasterRunTests):                      # the harness, not its tests again
+    if _name.startswith('test') and _name not in SettlesItsOwnTestsTests.__dict__:
+        setattr(SettlesItsOwnTestsTests, _name, None)
+
+
+class OtherTestsTouchedTests(unittest.TestCase):
+    """master 1.5.0: only the tests judged wrong may change in a cycle that corrects them."""
+
+    PY = 'import x\n\nclass T:\n    def test_a(self):\n        self.assertEqual(x.a(), 1)\n\n    def test_ab(self):\n        self.assertEqual(x.b(), 2)\n'
+    JS = "import {a} from './a.mjs';\ntest('adds', () => {\n  assert.equal(a(1), 2);\n});\ntest('takes away', () => {\n  assert.equal(a(3), 2);\n});\n"
+
+    def touched(self, old, new, *wrong):
+        sys.path.insert(0, os.path.dirname(WORKER))
+        import master as M
+        return M.other_tests_touched(old, new, wrong)
+
+    def test_python(self):
+        a = 'test_a (test_x.T.test_a)'
+        self.assertEqual(self.touched(self.PY, self.PY.replace('x.a(), 1', 'x.a(), 3'), a), [])
+        self.assertEqual(self.touched(self.PY, self.PY.replace('    def test_a(self):\n        self.assertEqual(x.a(), 1)\n\n', ''), a), [])
+        self.assertEqual(self.touched(self.PY, self.PY.replace('x.b(), 2', '2, 2'), a), ['def test_ab(self):'], 'a longer name is another test')
+        self.assertEqual(self.touched(self.PY, self.PY.replace('def test_ab(self):\n', 'def test_ab(self):\n        return\n'), a), ['def test_ab(self):'])
+        self.assertEqual(self.touched(self.PY, '', a), ['def test_ab(self):'], 'an emptied or deleted file takes the others along')
+        self.assertEqual(self.touched(self.PY, self.PY + '\n    def test_new(self):\n        pass\n', a), [])
+        self.assertEqual(self.touched(self.PY, self.PY.replace('x.b(), 2', '2, 2'), '\u2026st_ab (test_x.T.test_ab)'), [], 'a long name is reported without its beginning')
+        self.assertEqual(self.touched(self.PY, self.PY.replace('x.b(), 2', '2, 2'), '\u2026t_x.T.test_ab)'), [])
+
+    def test_node(self):
+        self.assertEqual(self.touched(self.JS, self.JS.replace('a(1), 2', 'a(1), 3'), 'adds'), [])
+        self.assertEqual(self.touched(self.JS, self.JS.replace('a(3), 2', '2, 2'), 'suite \u203a adds'), ["test('takes away', () => {"])
+
+
+class GithubChecksReaderTests(unittest.TestCase):
+    """master 1.5.0, T8: what is read from GitHub, without a run around it."""
+
+    def reader(self, answers):
+        sys.path.insert(0, HERE)
+        import master as M
+        r = next(c for c in vars(M).values() if isinstance(c, type) and hasattr(c, 'ci_runs')).__new__(
+            next(c for c in vars(M).values() if isinstance(c, type) and hasattr(c, 'ci_runs')))
+        r.j = type('J', (), {'run_cmd': lambda self, cmd, cwd, timeout, **k: next(((0, v) for key, v in answers.items() if key in cmd[-1]), (1, 'HTTP 403'))})()
+        r.W, r.gh, r.repo, r.jobd = load_worker(), 'gh', '/', {'repo': 'example-user/demo'}
+        return r
+
+    def test_a_token_that_may_not_read_checks_reads_actions(self):
+        r = self.reader({'actions/runs?head_sha=': json.dumps({'workflow_runs': [{'id': 5, 'name': 'tests'}]}),
+                         'actions/runs/5/jobs': json.dumps({'jobs': [{'id': 7, 'name': 'unit', 'status': 'completed', 'conclusion': 'failure'}]})})
+        rows = r.ci_runs('a' * 40)
+        self.assertEqual([(x['id'], x['name'], x['app']) for x in rows], [(7, 'unit', 'github-actions')])
+        self.assertEqual(list(r.ci_failing(rows)), ['unit'])
+
+    def test_nothing_readable_is_not_the_same_as_no_checks(self):
+        self.assertIsNone(self.reader({}).ci_runs('a' * 40))
+        self.assertEqual(self.reader({'/check-runs': '{"check_runs": []}'}).ci_runs('a' * 40), [])
+
+    def test_a_check_that_passed_for_the_branch_or_the_pull_request_is_not_failing(self):
+        row = lambda i, end: {'id': i, 'name': 'unit', 'status': 'completed', 'conclusion': end, 'app': 'github-actions'}
+        self.assertEqual(self.reader({}).ci_failing([row(1, 'failure'), row(2, 'success')]), {})
+
+    def test_a_log_ends_at_its_last_error(self):
+        z = '2026-12-26T10:00:00.0000000Z '
+        log = ''.join(z + l + '\n' for l in ('not ok    3  the browser starts', '1 of 30 checks failed', '##[error]Process completed with exit code 1.', 'Post job cleanup.', '##[warning]Node.js 20 is deprecated.'))
+        words = self.reader({'/logs': log}).ci_words({'id': 1, 'name': 'gate', 'app': 'github-actions', 'said': ''})
+        self.assertIn('the browser starts', words); self.assertNotIn('deprecated', words); self.assertNotIn('2026-12-26T', words)
+
+
+class OutputCasesTests(unittest.TestCase):
+    """1.8.10: which tests failed, from what the test program prints, when no report is set up for the repo."""
+
+    def cases(self, text):
+        return load_worker().cases_from_output(text)
+
+    def test_unittest(self):
+        eq, da = '=' * 70, '-' * 70
+        out = '..F\n%s\nFAIL: test_a (test_x.T.test_a)\nWhat it is about\n%s\nTraceback (most recent call last):\n  File "x", line 1\nAssertionError: 1 != 2\n\n%s\nRan 3 tests in 0.1s\n\nFAILED (failures=1)\n' % (eq, da, da)
+        cases, counts = self.cases(out)
+        self.assertEqual(list(cases), ['test_a (test_x.T.test_a)'])
+        self.assertIn('1 != 2', cases['test_a (test_x.T.test_a)']['message'])
+        self.assertEqual((counts['failed'], counts['passed']), (1, 2))
+
+    def test_what_does_not_add_up_is_not_believed(self):
+        for out in ('', 'it failed', 'FAIL: x\nFAILED (failures=1)\n', 'Ran 9 tests in 1s\n\nFAILED (failures=2)\n'):
+            self.assertFalse(self.cases(out)[0], out)
+
+    def test_node_and_pytest(self):
+        cases, _ = self.cases("TAP version 13\n# Subtest: adds\nnot ok 1 - adds\n  ---\n  error: 'no sum'\n  ...\nok 2 - other\n1..2\n# tests 2\n# pass 1\n# fail 1\n")
+        self.assertEqual(list(cases), ['adds'])
+        cases, _ = self.cases('F.\n=========================== short test summary info ============================\nFAILED tests/test_a.py::test_b - AssertionError: no\n1 failed, 1 passed in 0.02s\n')
+        self.assertEqual(list(cases), ['tests/test_a.py::test_b'])
