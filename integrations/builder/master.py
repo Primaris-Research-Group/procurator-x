@@ -39,9 +39,9 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
   ORCH <r> <json>               the orchestrator's answer to request r
   anything else                 an owner note, given to the next cycle
 """
-import fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
+import difflib, fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.4.0'             # 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.5.0'             # 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -378,6 +378,38 @@ def weakening_problems(diff, deleted):
     return problems
 
 
+TEST_HEAD = re.compile(r"""^\s*(?:(?:async\s+)?def\s+(?=test)|(?:await\s+)?(?:it|test|t\.test)(?:\.\w+)?\s*\(|func\s+(?=Test)|(?:pub\s+)?(?:async\s+)?fn\s+"""
+                       r"""|(?:public\s+)?(?:async\s+)?function\s+(?=test))""", re.I)
+
+
+def test_word(name):
+    """The part of a test's reported name that its source line has: 'test_a (test_x.T.test_a)' -> test_a, 'suite > adds' -> adds."""
+    w = re.split(r' \u203a |::', name)[-1] if re.search(r' \u203a |::', name) else name.split(' (')[0]
+    w = w.split('[')[0].strip() or name
+    if name.startswith('\u2026'):                       # a long name keeps its end only (worker.py): what is left of the word, or the last word there is
+        w = w if ' (' in name else (re.findall(r'\w+', name) or [name])[-1]
+    return w
+
+
+def other_tests_touched(old, new, wrong):
+    """1.5.0: the tests of one file, besides those judged wrong, that a change to it touches: [the line each begins with]. A line belongs to the
+    last test that begins above it. A test that is new does not count, and neither does a file whose language has no such lines."""
+    a, b = old.splitlines(), new.splitlines()
+    words = [test_word(n) for n in wrong]
+    known = {l.strip() for l in a if TEST_HEAD.match(l)}
+
+    def head(lines, i):
+        return next((lines[k].strip() for k in range(i, -1, -1) if TEST_HEAD.match(lines[k])), None)
+    hit = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == 'equal':
+            continue
+        for h in [head(a, i) for i in range(i1, i2) if a[i].strip()] + [head(b, j) for j in range(j1, j2) if b[j].strip()]:
+            if h and h in known and h not in hit and not any(re.search((r'%s(?!\w)' if w.startswith('\u2026') else r'(?<!\w)%s(?!\w)') % re.escape(w.lstrip('\u2026')), h) for w in words):
+                hit.append(h)
+    return hit
+
+
 # ---------------------------------------------------------------------------------------------------------------- the verdict
 # X-LAB packet 01 (Dec 20 2026): one pure verdict, shared by the rigor phase and finish. Every rigor check of a round ends
 # with an explicit outcome. A round is clean only when every required check passed; the run is verified only when every goal
@@ -386,7 +418,9 @@ def weakening_problems(diff, deleted):
 # even when no listed issue survives the severity filter. A disabled check is one the plan did not ask for.
 OUTCOMES = ('passed', 'failed', 'incomplete', 'disabled')
 RIGOR_LABELS = (('t0', 'T0 the goal checks'), ('t1', 'T1 the whole test suite'), ('t2', 'T2 a fresh clone'), ('t3', 'T3 coverage'), ('t4', 'T4 the whole-diff review'),
-                ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'), ('t7', 'T7 the lab'))
+                ('t5', 'T5 adversarial tests'), ('t6', 'T6 mutation testing'), ('t7', 'T7 the lab'), ('t8', 'T8 GitHub\'s own checks'))
+WRONG_TEST = re.compile(r'(?im)^\s*[-*]?\s*`?WRONG TEST:\s*(.+?)`?\s*$')
+TESTS_EACH, OBJECTIVES_MOST = 5, 12   # failing adversarial tests in one objective; objectives one rigor pass may add
 BLOCKED_ROUNDS = 2              # rounds in a row that end not clean with nothing to act on, before the run hands off a draft
 
 
@@ -1426,6 +1460,7 @@ class MasterRun:
         self.mark_done(passing, t)
         self.st['browser'] = self.W.browser_line(self.W.browser_info())
         self.tell_missing()                              # 1.3.0: what cannot run here is asked now, not after hours of work
+        self.tell_never()
         self.st['phase'] = 'cycles'
         self.st.pop('draft', None)
         self.write_branch_state()
@@ -1800,6 +1835,18 @@ class MasterRun:
             L.append('The last attempt was discarded because: ' + o['last_reason'])
         if brief:
             L += ['', 'ORCHESTRATOR\'S BRIEF:', brief]
+        if o.get('wrong'):
+            L += ['', 'ABOUT THESE TESTS: change nothing but %s, and there only the tests named above. Every other test there stays as it is, also when it fails now.' % ', '.join(o['test_files'])]
+        elif self.tests_of(o) and o.get('test_files'):
+            L += ['', 'ABOUT THESE TESTS: another session wrote them to break the goals, and a second reader judged them. The code is what has to change; leave the tests as they are.',
+                  '- Look for the same fault elsewhere in the code before you finish.',
+                  '- Are you sure that one asks for something the goals do not want, end with one line: WRONG TEST: <its name>: <why>. A second reader decides.']
+        elif o.get('suite'):
+            L += ['', 'ABOUT THESE TESTS: another session wrote them to break the goals (%s). Which of them fail could not be read from the output, so run the test command and settle each one.' % ', '.join(o['test_files']),
+                  '- Is the code wrong by the goals: fix the code. Look for the same fault elsewhere too.',
+                  '- Is the test itself wrong: leave it as it is and end with one line for each: WRONG TEST: <its name>: <why>. A second reader decides, and the next cycle may then change it.']
+            if o.get('allowed'):
+                L.append('- Judged wrong, so correct or remove these and no other: ' + '; '.join(o['allowed']))
         L += ['', 'LEDGER: ' + ' · '.join('%s %s%s' % (x['id'], x['status'], ' (%d attempts)' % x['attempts'] if x.get('attempts') else '') for x in st['objectives'])[:1500]]
         if st['journal']:
             L += ['', 'LAST ENTRIES OF THE JOURNAL:'] + [l[:300] for l in st['journal'][-8:]]
@@ -1883,7 +1930,10 @@ class MasterRun:
             elif o['status'] == 'open':
                 o['worked'] = True
                 o['idle'] = 0 if len(passing) > before else o.get('idle', 0) + 1
-                line += self.settle(o, claim, o['idle'] >= self.spec['limits']['attempts'])
+                if self.tests_of(o) or o.get('suite'):
+                    line += self.settle_tests(o, t, summary, claim)
+                else:
+                    line += self.settle(o, claim, o['idle'] >= self.spec['limits']['attempts'])
             self.tell_missing()
             self.journal(line)
             self.write_branch_state()
@@ -1901,6 +1951,11 @@ class MasterRun:
             elif verdict == 'empty' and sound and (claim or self.put_back or o.get('worked')) and o.get('source', 'plan') == 'plan' and self.closes(o):
                 # without the word DONE, only when this objective's work was kept before: "I could not read the file" changes nothing either
                 line = 'Cycle %d (%s): nothing more to change.' % (n, o['id']) + self.settle(o, claim, True)
+            elif verdict == 'empty' and sound and WRONG_TEST.search(summary) and (self.tests_of(o) or o.get('suite')) and not o.get('wrong'):
+                line = 'Cycle %d (%s): nothing changed.' % (n, o['id']) + self.settle_tests(o, {'failures': [{'name': x} for x in st['known_failing']]}, summary, '')
+            elif verdict == 'empty' and claim and o.get('ci'):   # 1.5.0: "it failed by chance": the next pass runs it again on a new commit, and counts the tries
+                self.close(o)
+                line = 'Cycle %d (%s): nothing to change, it says: %s. GitHub runs the check again in the next rigor pass.' % (n, o['id'], ' '.join(claim.split())[:300])
             elif verdict == 'empty' and claim and self.unmet(o)[0]:
                 line = 'Cycle %d (%s): nothing changed.' % (n, o['id']) + self.settle(o, claim)
             else:
@@ -1931,7 +1986,61 @@ class MasterRun:
 
     def closes(self, o):
         """Nothing that this objective alone answers for still fails. One about a failing test, or made by a rigor pass, is judged by that."""
-        return not o.get('test') and not self.unmet(o)[0]
+        return not self.tests_of(o) and not o.get('suite') and not self.unmet(o)[0]
+
+    @staticmethod
+    def tests_of(o):
+        """The names of the failing tests an objective is about."""
+        return list(o.get('tests') or ([o['test']] if o.get('test') else []))
+
+    @staticmethod
+    def wrong_tests(names, files):
+        """The objective that corrects or removes adversarial tests a second reader called wrong. Nothing but their files may change."""
+        return {'title': 'Correct or remove %d adversarial test%s judged wrong' % (len(names), '' if len(names) == 1 else 's'), 'wrong': True, 'tests': list(names),
+                'test_files': list(files), 'paths': list(files),
+                'detail': 'A second reader found that these ask for something the goals do not want, or are wrong themselves:\n' + '\n'.join('- ' + n for n in names)}
+
+    def settle_tests(self, o, t, summary, claim):
+        """1.5.0: after a cycle on failing tests that left the objective open. Fewer of them fail: progress. The agent calls one wrong: a second
+        reader, another model, decides, and only then may it be changed. It calls itself complete while some still fail: it is told which."""
+        st, names, tries = self.st, self.tests_of(o), o.get('attempts', 0)
+        left = sorted({f['name'] for f in (t or {}).get('failures') or []}.intersection(names))
+        if names and len(left) < o.get('left', len(names)):
+            st['last_progress'], o['idle'] = st['cycle'], 0
+        o['left'] = len(left)
+        line = ' %d of %d still fail.' % (len(left), len(names)) if names else ''
+        for said in (WRONG_TEST.findall(summary or '')[:5] if not o.get('wrong') else []):
+            name = next((n for n in left if n in said or test_word(n).lstrip('\u2026') in said), None) if names else said.split(': ')[0].strip()[:200]
+            if not name or name in (o.get('allowed') or []):
+                continue
+            right = self.judge([{'name': name, 'message': 'The agent that was to make it pass calls it wrong: ' + said[:300]}],
+                               '\n'.join('%s: %s' % (g['id'], g['text']) for g in self.spec['goals'])).get(name)
+            if right is False:
+                st['last_progress'] = st['cycle']
+                line += ' A second reader agrees that %s is wrong; ' % name[:80]
+                if not names:                            # nobody knows by name which tests fail: the same objective goes on, with this one open to it
+                    o.setdefault('allowed', []).append(name)
+                    line += 'the next cycle corrects or removes it.'
+                    continue
+                left.remove(name)
+                o['tests'].remove(name)
+                o['left'] = len(left)
+                x = dict({'id': 'w%d' % (len(st['objectives']) + 1), 'goals': [], 'depends': [], 'status': 'open', 'attempts': 0, 'source': 'rigor'}, **self.wrong_tests([name], o['test_files']))
+                st['objectives'].append(x)
+                line += '%s corrects or removes it.' % x['id']
+            else:
+                o['attempts'] = tries + 1
+                o['last_reason'] = ('%s: %s' % ('A second reader finds this test right, so the code has to change' if right else 'Nobody could confirm that this test is wrong, so it stays', name))[:400]
+                line += ' %s %s.' % ('A second reader finds right:' if right else 'Not confirmed as wrong:', name[:80])
+        if names and not left:
+            self.close(o)
+        elif claim and left and o.get('attempts', 0) == tries:
+            o['attempts'] = tries + 1
+            o['last_reason'] = ('You called this complete, but these tests still fail: ' + '; '.join(left))[:400]
+        if o['status'] == 'open' and o.get('attempts', 0) >= self.spec['limits']['attempts']:
+            self.park(o, 'After %d attempts these tests, written to break the goals, still fail: %s. What should the code do? Last: %s' % (
+                o['attempts'], ('; '.join(left) or 'see the last output in the objective')[:300], o.get('last_reason', '')[:200]))
+        return line
 
     def close(self, o):
         o['status'] = 'done'
@@ -2002,8 +2111,21 @@ class MasterRun:
             return 'discard', 'changed files outside the incident\'s allowed files: ' + ', '.join(out[:5]), None, None
         deleted = [f for f in self.git('diff', '--cached', '--name-only', '--diff-filter=D', st['kept'])[1].splitlines() if f]
         _, diff = self.git('diff', '--cached', '-U0', st['kept'], timeout=120)
-        problems = [] if o.get('allow_test_changes') else weakening_problems(diff, deleted)
-        problems += W.check_changes(files, [l[1:] for l in diff.splitlines() if l.startswith('+') and not l.startswith('+++')], sp['paths'])
+        wrong = o['tests'] if o.get('wrong') else o.get('allowed') or []
+        mine = o['test_files'] if wrong else None
+        if mine:                                         # 1.5.0: adversarial tests of this run that a second reader called wrong: those are open, the others in their files are not
+            touched = []
+            for f in [f for f in files if f in mine]:
+                old, now = self.git('show', '%s:%s' % (st['kept'], f), check=False), self.git('show', ':' + f, check=False)
+                touched += other_tests_touched(old[1] if old[0] == 0 else '', now[1] if now[0] == 0 else '', wrong)
+            if touched:
+                return 'discard', 'it also changed tests that were not judged wrong: ' + '; '.join(touched[:4])[:400], None, None
+            _, guarded = self.git('diff', '--cached', '-U0', st['kept'], '--', '.', *[':(exclude)' + f for f in mine], timeout=120)
+            problems = weakening_problems(guarded, [f for f in deleted if f not in mine])
+        else:
+            problems = [] if o.get('allow_test_changes') else weakening_problems(diff, deleted)
+        problems += W.check_changes(files, [l[1:] for l in diff.splitlines() if l.startswith('+') and not l.startswith('+++')],
+                                    sp['paths'] + mine if sp['paths'] and mine else sp['paths'])
         if problems:
             return 'discard', '; '.join(problems)[:500], None, None
         self.git('commit', '-q', '-m', 'master cycle (provisional)')
@@ -2011,6 +2133,10 @@ class MasterRun:
         new = self.new_failures(t)
         if new:
             return 'discard', 'tests that passed now fail: ' + ', '.join(new[:6]), None, t
+        if o.get('wrong') and (t.get('structured') or t.get('state') == 'passed'):   # only tests were changed, so one that was judged right must still fail
+            quiet = sorted(set(st['known_failing']) - set(o['tests']) - {f['name'] for f in t.get('failures') or []})
+            if quiet:
+                return 'discard', 'tests that were not judged wrong no longer fail, and no code changed: ' + ', '.join(quiet[:4]), None, t
         passing, outputs = self.run_checks()
         lost = [c for c in st['passing'] if c not in passing]
         if lost:
@@ -2026,8 +2152,11 @@ class MasterRun:
             if o['status'] != 'open':
                 continue
             mine = [c['file'] for c in self.checks if c['goal'] in (o.get('goals') or [])]
-            if o.get('test'):
-                ok = current is o and bool((t or {}).get('structured')) and o['test'] not in failing_tests
+            names = self.tests_of(o)
+            if o.get('suite'):
+                ok = current is o and (t or {}).get('state') == 'passed'
+            elif names:
+                ok = (current is o or bool(o.get('test_files'))) and ((t or {}).get('state') == 'passed' or bool((t or {}).get('structured'))) and not failing_tests.intersection(names)
             elif mine:
                 ok = all(c in passing for c in mine)
             else:
@@ -2101,6 +2230,32 @@ class MasterRun:
             self.save()
             entry = self.progress('question', '%s: %s%s' % (waiting[0]['id'], q, also), 'master:park') if waiting else self.progress('question', q, 'master:needs')
             self.report('running', progress=[entry], message=self.W.clip(q, 600))
+
+    def tell_never(self):
+        """1.5.0: what will keep this run from ever ending verified, said when it starts. It used to be one line of the last report."""
+        rc, r, never = self.repo_cfg or {}, self.spec['rigor'], []
+        if not self.jobd['test']:
+            never.append('the repo has no test command here (worker.py add-repo --test; it counts from the next run on)')
+        if r['coverage'] is not None and not rc.get('coverage'):
+            never.append('the plan asks for %s%% coverage and there is no coverage command (worker.py add-repo --coverage)' % r['coverage'])
+        if r['mutation'] is not None and not rc.get('mutation'):
+            never.append('the plan asks for a %s%% mutation score and there is no mutation command (worker.py add-repo --mutation)' % r['mutation'])
+        if not never:
+            return
+        line = 'This run can do its work but cannot end as verified: %s.%s' % ('; '.join(never), ' Set the command(s) on the workbench while the run works, and it uses them.' if self.jobd['test'] else '')
+        self.journal(line)
+        self.report('running', progress=[self.progress('question', line, 'master:needs')], message=self.W.clip(line, 600))
+
+    def elsewhere(self):
+        """{system: [files]}: changed files only macOS or Windows can build or run, when no workflow of the repository uses that system.
+        This box is Linux, so nobody has run them, and the pull request says so."""
+        _, names = self.git('diff', '--name-only', '--diff-filter=d', self.st['base'], self.st['kept'], check=False)
+        out, wf = {}, self.git('grep', '-hiE', 'macos|windows', '--', '.github/workflows', check=False)[1].lower()
+        for system, ends in (('macOS', ('.swift', '.applescript', '.scpt', '.m', '.mm')), ('Windows', ('.ps1', '.psm1', '.cs', '.bat', '.cmd'))):
+            files = [f for f in names.splitlines() if f.lower().endswith(ends) and not f.startswith(STATE_DIR + '/')]
+            if files and system.lower() not in wf:
+                out[system] = files
+        return out
 
     def sync_tools(self):
         """Before each cycle and while waiting: what the box has now. When a browser (or a missing program) has come, what waited
@@ -2247,6 +2402,11 @@ class MasterRun:
             self.save()
             self.push_or_ask()
         cand = st['candidate']
+        try:                                             # 1.5.0: commands the owner added since the run started (tell_never)
+            now = W.load_config()['repos'].get(self.jobd['repo']) or {}
+            self.repo_cfg = dict(self.repo_cfg, **{k: now[k] for k in ('coverage', 'mutation') if now.get(k)})
+        except (OSError, ValueError, KeyError, TypeError, SystemExit):
+            pass
         ident = {'candidate': cand, 'inputs': self.inputs_digest()}
         if st.get('identity') and st['identity'] != ident and st['clean_passes']:
             self.journal('The tested commit or an input changed (%s): the %d clean rigor pass(es) before no longer count.' % (
@@ -2404,6 +2564,8 @@ class MasterRun:
                     o['status'], o['question'] = 'parked', 'Lab incident %s: the repairs did not hold (evidence on the controller).' % o['incident']
                     self.journal('Parked %s: lab incident %s used its repair attempts.' % (o['id'], o['incident']))
             findings += lab_findings
+        checks['t8'], cf = self.github_checks(cand, wait=not findings and self.head() == cand)
+        findings += cf
         verdict = rigor_verdict(checks)
         changed = self.head() != cand                   # T5 kept new tests: the other checks ran on the tree before them
         rec['t1'], rec['t2'] = checks['t1']['outcome'], checks['t2']['outcome']
@@ -2413,7 +2575,7 @@ class MasterRun:
         commit_state = False
         if findings:
             st['clean_passes'], st['blocked_rounds'], st['changed_rounds'] = 0, 0, 0
-            for f in findings[:8]:
+            for f in sorted(findings, key=lambda f: not (f.get('tests') or f.get('suite')))[:OBJECTIVES_MOST]:   # a kept failing test never goes without an objective
                 have = next((o for o in st['objectives'] if f.get('incident') and o.get('incident') == f['incident']), None)
                 if have is not None:                    # packet 09: a repeated lab report reopens the objective it already has
                     if have['status'] != 'parked':
@@ -2538,46 +2700,190 @@ class MasterRun:
             self.git('commit', '-q', '--amend', '-m', 'master: adversarial tests (all pass)\n\nPROCURATOR master run %s.' % self.id)
             st['kept'] = self.head()
             return 'all pass', [], 'passed', False
-        if not t.get('structured'):
-            self.discard_tree()
-            return 'its failing tests could not be judged one by one (no per-test results: worker.py add-repo --test-report)', [], 'incomplete', False
-        fails = [f for f in t.get('failures') or [] if f['name'] in new][:8] or [{'name': n, 'message': ''} for n in new[:8]]
+        # 1.5.0. Until now this was where a run gave up: without per-test results the tests were dropped and a draft went out NOT VERIFIED
+        # (the iCloud run of Dec 26: ten failing tests, all ten right). They are the most useful thing a rigor pass finds, so the run settles them.
+        self.keep_patch('adversarial-%d.patch' % st['rigor_round'])
+        if not t.get('structured') or new[0].startswith('('):
+            self.git('commit', '-q', '--amend', '-m', 'master: adversarial tests (some fail; kept as an objective)\n\nPROCURATOR master run %s.' % self.id)
+            st['kept'], st['kept_suite'] = self.head(), 'failed'
+            return 'some fail; which ones could not be read from the output, so a cycle settles them', [
+                {'title': 'Settle the adversarial tests that fail', 'suite': True, 'test_files': files,
+                 'detail': 'Rigor T5 wrote %s. `%s` fails with them. Last output:\n%s' % (', '.join(files), self.jobd['test'], (t.get('output_tail') or '')[-1500:])}], 'failed', False
+        fails = [f for f in t.get('failures') or [] if f['name'] in new]
         verdicts = self.judge(fails, goals)
-        valid = [f for f in fails if verdicts.get(f['name'])]
-        findings = [{'title': 'Make adversarial test %s pass' % f['name'][:100], 'detail': 'A valid failing test from rigor T5: %s' % (f.get('message') or '')[:600],
-                     'test': f['name'], 'allow_test_changes': False} for f in valid]
-        if valid:
-            st['known_failing'] = sorted(set(st['known_failing']) | {f['name'] for f in fails})
-            self.git('commit', '-q', '--amend', '-m', 'master: adversarial tests (%d valid failing, kept as objectives)\n\nPROCURATOR master run %s.' % (len(valid), self.id))
-            st['kept'] = self.head()
-            st['kept_suite'] = 'failed'
-            if len(valid) < len(fails):
-                self.journal('Adversarial tests: %d of %d failing judged invalid; they stay as known failures, for a cycle to fix or remove.' % (len(fails) - len(valid), len(fails)))
-        else:
+        wrong = [f['name'] for f in fails if verdicts.get(f['name']) is False]
+        valid = [f for f in fails if f['name'] not in wrong]     # one that nobody judged stays: dropping it would hide a fault
+        unread = [f['name'] for f in valid if verdicts.get(f['name']) is None]
+        note = '%d failing, %d right, %d wrong%s' % (len(fails), len(valid) - len(unread), len(wrong), ', %d not judged' % len(unread) if unread else '')
+        if wrong:
+            self.journal('Adversarial tests judged wrong (kept in %s on the box): %s' % ('adversarial-%d.patch' % st['rigor_round'], '; '.join(wrong)[:600]))
+        if not valid:
             self.discard_tree()
-        return '%d failing, %d valid' % (len(fails), len(valid)), findings, 'failed' if findings else 'passed', False
+            return note, [], 'passed', False
+        st['known_failing'] = sorted(set(st['known_failing']) | {f['name'] for f in fails})
+        self.git('commit', '-q', '--amend', '-m', 'master: adversarial tests (%d failing, kept as objectives)\n\nPROCURATOR master run %s.' % (len(valid), self.id))
+        st['kept'], st['kept_suite'] = self.head(), 'failed'
+        kin = lambda f: (re.search(r'\(([\w.]+)', f['name']) or re.match(r'(.*?)(?: \u203a |::|$)', f['name'])).group(1)
+        valid.sort(key=lambda f: (kin(f), f['name']))
+        each = max(TESTS_EACH, -(-len(valid) // (OBJECTIVES_MOST - 4)))
+        findings = [self.wrong_tests(wrong, files)] if wrong else []
+        for g in [valid[i:i + each] for i in range(0, len(valid), each)]:
+            findings.append({'title': 'Make %d adversarial test%s pass: %s' % (len(g), '' if len(g) == 1 else 's', '; '.join(f['name'].split(' (')[0] for f in g)[:140]),
+                             'detail': 'Failing tests from rigor T5:\n' + '\n'.join('- %s%s' % (f['name'], ': ' + str(f.get('message') or '')[:300] if f.get('message') else '') for f in g),
+                             'tests': [f['name'] for f in g], 'test_files': files})
+        return note, findings, 'failed', False
+
+    def keep_patch(self, name):
+        """What a session wrote, on the box beside the run, whatever becomes of it on the branch."""
+        _, diff = self.git('diff', '--binary', self.st['kept'], 'HEAD', check=False, timeout=120)
+        with open(os.path.join(self.dir, name), 'w') as f:
+            f.write(diff)
 
     def judge(self, fails, goals):
-        """{test name: valid?} from the orchestrator, else from a read-only session on the box."""
-        payload = json.dumps({'goals': goals[:3000], 'tests': [{'name': f['name'][:200], 'message': (f.get('message') or '')[:400]} for f in fails]}, separators=(',', ':'))
-        ans = self.orch('judge', payload)
-        if isinstance(ans, dict) and isinstance(ans.get('valid'), dict):
-            return {f['name']: bool(ans['valid'].get(f['name'])) for f in fails}
-        prompt = '\n'.join(['You judge failing tests for PROCURATOR master run %s. The code claims to meet these goals:' % self.id, goals, '',
-                            'These new tests fail. For each, read it and decide: is it a VALID test of a goal (the code is wrong), or INVALID '
-                            '(it tests something the goals do not ask, or the test itself is wrong)? Read-only; do not change files.',
-                            json.dumps([{'name': f['name'], 'message': f.get('message', '')} for f in fails]),
-                            'Answer with one JSON object and nothing else: {"valid": {"<test name>": true or false}}'])
-        code, summary, raw, limit = self.claude(prompt, 10, 'rigor-judge.log', allowed='Read,Grep,Glob,LS', denied='Edit,Write,MultiEdit,Bash,WebFetch', permission='default',
-                                                model=str(self.mcfg.get('review_model') or ('opus' if 'opus' not in (self.model or '') else 'sonnet')))
-        self.discard_tree()
-        m = re.search(r'\{[\s\S]*\}', summary or '')
+        """{test name: True (right: the code is wrong) | False (the test is wrong) | None (nobody could say)} from the orchestrator and from a
+        read-only session of another model on the box. The orchestrator sees a name and a message, so its "right" is enough and its "wrong" is not: that
+        takes the reader on the box, who has the test itself. Ten at a time. 1.5.0: no answer is None; it used to count as "the test is wrong"."""
+        out = {f['name']: None for f in fails}
+        for i in range(0, len(fails), 10):
+            part = fails[i:i + 10]
+            payload = json.dumps({'goals': goals[:3000], 'tests': [{'name': f['name'][:200], 'message': (f.get('message') or '')[:400]} for f in part]}, separators=(',', ':'))
+            ans = self.orch('judge', payload)
+            self.verdicts(out, part, ans.get('valid') if isinstance(ans, dict) else None)
+            part = [f for f in part if out[f['name']] is not True]
+            if not part:
+                continue
+            prompt = '\n'.join(['You judge failing tests for PROCURATOR master run %s. The code claims to meet these goals:' % self.id, goals, '',
+                                'These new tests fail. For each, read it and decide: is it a VALID test of a goal (the code is wrong), or INVALID '
+                                '(it tests something the goals do not ask, or the test itself is wrong)? Read-only; do not change files.',
+                                json.dumps([{'name': f['name'], 'message': f.get('message', '')} for f in part]),
+                                'Answer with one JSON object and nothing else: {"valid": {"<test name>": true or false}}'])
+            _, summary, _, _ = self.claude(prompt, 10, 'rigor-judge.log', allowed='Read,Grep,Glob,LS', denied='Edit,Write,MultiEdit,Bash,WebFetch', permission='default',
+                                           model=str(self.mcfg.get('review_model') or ('opus' if 'opus' not in (self.model or '') else 'sonnet')))
+            m = re.search(r'\{[\s\S]*\}', summary or '')
+            try:
+                v = json.loads(m.group(0)) if m else {}
+            except ValueError:
+                v = {}
+            for f in part:
+                out[f['name']] = None                    # what the box's reader says counts, and its silence too
+            self.verdicts(out, part, v.get('valid') if isinstance(v, dict) else None)
+        return out
+
+    @staticmethod
+    def verdicts(out, part, valid):
+        for f in part if isinstance(valid, dict) else []:
+            v = valid.get(f['name'], valid.get(f['name'][:200]))
+            if isinstance(v, bool):
+                out[f['name']] = v
+
+    # --- T8: GitHub's own checks on the tested commit (1.5.0) -------------------------------------------------------------------
+    BAD = ('failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required')
+
+    def ci_runs(self, sha):
+        """[{id, name, status, conclusion, app, said}] GitHub has for a commit, or None when it cannot be read with this sign-in. The checks first; a
+        token that may not read those can often read Actions."""
+        def api(path):
+            code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/%s' % (self.jobd['repo'], path)], self.repo, 60)
+            try:
+                return json.loads(out) if code == 0 else None
+            except ValueError:
+                return None
+        row = lambda r, app: {'id': int(r['id']), 'name': str(r['name'])[:120], 'status': r.get('status'), 'conclusion': r.get('conclusion'), 'app': app,
+                              'said': str((r.get('output') or {}).get('summary') or '')[:600]}
         try:
-            v = json.loads(m.group(0)) if m else {}
-        except ValueError:
-            v = {}
-        valid = v.get('valid') if isinstance(v.get('valid'), dict) else {}
-        return {f['name']: bool(valid.get(f['name'])) for f in fails}
+            got = api('commits/%s/check-runs?per_page=100' % sha)
+            if isinstance(got, dict) and isinstance(got.get('check_runs'), list):
+                return [row(r, (r.get('app') or {}).get('slug')) for r in got['check_runs']]
+            got = api('actions/runs?head_sha=%s&per_page=30' % sha)
+            if not isinstance(got, dict) or not isinstance(got.get('workflow_runs'), list):
+                return None
+            rows = []
+            for w in got['workflow_runs']:
+                jobs = api('actions/runs/%d/jobs?per_page=100' % int(w['id']))
+                if not isinstance(jobs, dict):
+                    return None
+                rows += [row(r, 'github-actions') for r in jobs.get('jobs') or []] or [row(w, 'github-actions')]
+            return rows
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    @classmethod
+    def ci_failing(cls, runs):
+        """{name: run} of the checks that failed and did not also pass on this commit (a branch and its pull request run the same ones)."""
+        good = {r['name'] for r in runs if r['conclusion'] in ('success', 'neutral', 'skipped')}
+        return {r['name']: r for r in runs if r['status'] == 'completed' and r['conclusion'] in cls.BAD and r['name'] not in good}
+
+    def ci_words(self, r):
+        """What a failed check said: the tests it names, else the end of its log. Data, like any output."""
+        if r['app'] != 'github-actions':
+            return r['said']
+        code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/actions/jobs/%d/logs' % (self.jobd['repo'], r['id'])], self.repo, 120)
+        if code != 0:
+            code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/check-runs/%d/annotations' % (self.jobd['repo'], r['id']), '--jq', '.[].message'], self.repo, 60)
+            return out.strip()[-600:] if code == 0 else ''
+        text_ = re.sub(r'(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?', '', out)
+        cases, _ = self.W.cases_from_output(text_)
+        if cases:
+            return '\n'.join('- %s%s' % (n, ': ' + c['message'] if c['message'] else '') for n, c in list(cases.items())[:12])
+        lines = text_.splitlines()                       # up to the last error: what follows is the machine being tidied up
+        last = max((i for i, l in enumerate(lines) if l.startswith('##[error]')), default=len(lines) - 1)
+        return '\n'.join(l for l in lines[:last + 1] if l.strip() and not re.match(r'##\[(?:group|endgroup|debug)|\[command\]', l))[-1500:]
+
+    def ci_wait(self, cand, done, seconds):
+        """Reads GitHub's checks until done(them) or the time is up. The last answer."""
+        end = time.time() + seconds
+        while True:
+            runs = self.ci_runs(cand)
+            if runs is None or done(runs) or time.time() >= end:
+                return runs
+            self.report('testing', message=self.beat_msg)
+            if self.j.cancel_event.wait(float(self.mcfg.get('ci_poll_s', 20))):
+                raise self.W.Cancelled()
+
+    def github_checks(self, cand, wait=True):
+        """(rigor_check, findings). The repository's own checks ran on GitHub for the commit this pass tested: often the whole suite, and systems
+        this box is not (macOS, Windows). What fails there is this run's to fix, before the owner sees the pull request. A check that also
+        fails on the base commit is not. One that fails and then passes when run again is flaky and said so. wait: False when the run goes
+        back to work anyway; only what has already failed counts then."""
+        st, ended = self.st, lambda rs: bool(rs) and all(r['status'] == 'completed' for r in rs)
+        self.beat_msg = "Waiting for GitHub's own checks on %s" % cand[:12]
+        runs = self.ci_wait(cand, bool if wait else (lambda rs: True), float(self.mcfg.get('ci_start_s', 90)))
+        if runs is None:
+            return rigor_check('disabled', required=False, reason="GitHub's checks could not be read with this box's sign-in"), []
+        if not runs:
+            return rigor_check('disabled', required=False, reason='GitHub runs no checks on this branch'), []
+        if wait:
+            runs = self.ci_wait(cand, ended, float(self.mcfg.get('ci_wait_s', 3600))) or runs
+        bad = self.ci_failing(runs)
+        if bad:
+            for name in self.ci_failing(self.ci_runs(st['base']) or []):
+                bad.pop(name, None)
+        if bad and wait:                                 # once more, as a person would: a machine that did not start, a test that depends on timing
+            asked = [n for n, r in bad.items() if r['app'] == 'github-actions' and
+                     self.j.run_cmd([self.gh, 'api', '-X', 'POST', 'repos/%s/actions/jobs/%d/rerun' % (self.jobd['repo'], r['id'])], self.repo, 60)[0] == 0]
+            if asked:
+                self.j.cancel_event.wait(float(self.mcfg.get('ci_poll_s', 20)))
+                old = {r['id'] for r in bad.values()}
+                runs = self.ci_wait(cand, lambda rs: ended(rs) and not any(r['id'] in old and r['name'] in asked for r in rs), float(self.mcfg.get('ci_wait_s', 3600))) or runs
+                again = self.ci_failing(runs)
+                flaky = [n for n in asked if n not in again]
+                if flaky:
+                    self.journal("GitHub's check(s) %s failed once and passed when run again on the same commit." % ', '.join(flaky)[:300])
+                bad = {n: again.get(n, r) for n, r in bad.items() if n not in flaky}
+        findings, tries = [], st.setdefault('ci_tries', {})
+        for name, r in sorted(bad.items()):
+            tries[name] = tries.get(name, 0) + 1
+            words = self.ci_words(r)
+            f = {'ci': name, 'title': 'Make GitHub\'s check "%s" pass' % name[:80],
+                 'detail': 'Rigor T8: it fails on GitHub for %s and does not on the commit the run started from. This box may not be able to run it: .github/workflows says what it does. It said:\n%s' % (cand[:12], words)}
+            if tries[name] > 3:
+                f.update(status='parked', question='GitHub\'s check "%s" still fails after three rounds of work. It says: %s. How should I go about it?' % (name[:80], ' '.join(words.split())[:400]))
+            findings.append(f)
+        if findings:
+            return rigor_check('failed', reason='%d of GitHub\'s checks fail: %s' % (len(bad), ', '.join(sorted(bad))[:120])), findings
+        if not ended(runs):
+            return rigor_check('incomplete', reason="GitHub's checks were still running", retry=True), []
+        return rigor_check('passed'), []
 
     # --- the end -------------------------------------------------------------------------------------------------------
     def verdict(self, published=None, check_head=False):
@@ -2624,6 +2930,8 @@ class MasterRun:
                 c = last['checks'].get(tid)
                 if c:
                     L.append('| %s | %s | %s | %s |' % (label, c['outcome'], 'yes' if c['required'] else 'no', (c.get('reason') or '').replace('|', '/')))
+        for system, files in self.elsewhere().items():
+            L += ['', '**Never run on %s:** %s. The workbench is Linux and no workflow of this repository uses %s.' % (system, ', '.join('`%s`' % f for f in files[:12]), system)]
         L += ['', '## Goals', ''] + ['- **%s**: %s' % (g['id'], g['text']) for g in sp['goals']]
         L += ['', '## Goal checks (frozen at approval)', ''] + ['- %s `%s`' % ('passed' if c['file'] in st['passing'] else 'FAILED', c['file']) for c in self.checks]
         L += ['', '## Objectives', ''] + ['- %s %s (%s%s)%s' % (o['id'], o['title'], o['status'], (', accepted by the owner' if o.get('accepted') else '') + (', %d attempts' % o['attempts'] if o.get('attempts') else ''),

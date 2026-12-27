@@ -113,7 +113,7 @@ def check(kind, out, a):
     if kind == 'judge':
         names = {str(t.get('name')) for t in a.get('tests') or [] if isinstance(t, dict)}
         v = out.get('valid') if isinstance(out.get('valid'), dict) else {}
-        return {'valid': {n: bool(v.get(n)) for n in names}}
+        return {'valid': {n: v[n] for n in names if isinstance(v.get(n), bool)}}   # 0.3.14: one it did not name is not "wrong"
     return {'text': str(out.get('text') or '')[:1500]}
 
 

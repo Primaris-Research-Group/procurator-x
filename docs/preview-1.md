@@ -1,14 +1,24 @@
-# PROCURATOR-X 0.3.13: Preview 1
+# PROCURATOR-X 0.3.14: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.13`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, and 0.3.12 a browser on the workbench and what a first long run showed (below) |
+| Version | PROCURATOR-X `0.3.14`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.9` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.10` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.14 (from the end of the first long master run, Dec 26, 2026; builder 1.8.10):**
+
+That run built its goals in 20 cycles, then wrote tests to break its own work. Ten of them failed, and all ten showed real faults. The box could not read which tests had failed, so it dropped them all, stopped, and handed over a draft marked NOT VERIFIED. The repairs were left to its owner.
+
+- **A run repairs what its own tests find.** The failing tests stay on the branch, become objectives, and the run goes on until they pass. A second reader on another model says first which tests are right. A wrong one is corrected or removed in a cycle that may change nothing else; a right one cannot be deleted or weakened. A test nobody could judge counts as right.
+- **The box reads which tests failed from what the test program prints:** unittest, pytest, node, go, cargo, jest and vitest. No setting is needed. It believes the names only when their number is the one the program itself reports. When it cannot read them, one cycle runs the tests and settles them all, instead of the run ending there.
+- **GitHub's own checks count (T8).** They often run more than the box does, on macOS and Windows too. The run waits for them on the exact commit it tested. One that fails goes back to work with the failing tests from its log. One that also failed before the run, or that passes when run again, does not. A repository without checks loses nothing.
+- **What can never pass is said at the start.** A plan that asks for coverage on a box without a coverage command was told so in the last line of the last report.
+- **Code for a system nobody ran it on is named** in the pull request: Swift or PowerShell files, when no workflow uses macOS or Windows.
 
 **New in 0.3.13 (from a second long master run, on a tester's workbench, Dec 26, 2026; builder 1.8.9):**
 
