@@ -56,7 +56,7 @@ PLAN = {'goals': [{'id': 'a', 'text': 'docs/campos.csv tiene la matriz de campos
         'checks': [{'goal': 'a', 'name': '01-campos', 'script': '#!/bin/sh\n[ "$(grep -c . docs/campos.csv)" -ge 5 ]\n'},
                    {'goal': 'c', 'name': '01-rutas', 'script': '#!/bin/sh\ngrep -q /payments/orders docs/pagos.md\n'},
                    {'goal': 'f', 'name': '01-limpieza-indice', 'script': F01}],
-        'objectives': [{'id': 'o1', 'title': 'Modelo de amenazas', 'goals': ['f']}, {'id': 'o2', 'title': 'Pagos', 'goals': ['c', 'f']},
+        'objectives': [{'id': 'o1', 'title': 'Registro de riesgos', 'goals': ['f']}, {'id': 'o2', 'title': 'Pagos', 'goals': ['c', 'f']},
                        {'id': 'o3', 'title': 'Tabla de campos', 'goals': ['a', 'f']}, {'id': 'o4', 'title': '\u00cdndice', 'goals': ['f']},
                        {'id': 'o5', 'title': 'Retirar .procurator/', 'goals': ['f']}],
         'paths': [], 'frozen': [], 'rigor': {'passes': 1, 'reruns': 1, 'adversarial': False, 'reviewer': 'api'},
@@ -139,7 +139,7 @@ class ClosingTests(Fixture):
         self.assertEqual({o['id']: o['status'] for o in st['objectives']}, dict.fromkeys(('o1', 'o2', 'o3', 'o4', 'o5'), 'done'))
         self.assertEqual(st['passing'], ['a-01-campos.sh', 'c-01-rutas.sh', 'f-01-limpieza-indice.sh'])
         self.assertIn('Cycle 3 (o1): nothing more to change. Its part is done; f-01-limpieza-indice.sh waits for o2, o3, o4, o5. In its words: \u00bfDa por cumplido o1', log)
-        self.assertRegex(self.box_report(i), r'- o1 Modelo de amenazas \(done\)\. The agent, on closing it: \u00bfDa por cumplido o1 con docs/amenazas\.md')
+        self.assertRegex(self.box_report(i), r'- o1 Registro de riesgos \(done\)\. The agent, on closing it: \u00bfDa por cumplido o1 con docs/riesgos\.md')
         self.assertNotIn('Parked', log); self.assertNotIn('discarded', log)
         self.assertLessEqual(len(self.picked()), 11)
         self.assertTrue(r['verification']['passed'], r['verification'])
