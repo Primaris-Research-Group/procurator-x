@@ -12,6 +12,8 @@ import {referenceIds, referenceLines} from './references.mjs';
 // 0.3.12: what the plan needs from the box (needs.mjs), and scope changes: the box asks to change files outside the plan, the owner
 // approves exactly those paths with /masterapprove, the command (and the code over the content) that drafted goal checks have.
 import {needsSaid, needsFound, fittest} from './needs.mjs';
+// 0.3.13: what the owner reads when a run needs them, and what they can send back (steer.mjs).
+import {runFor, openQuestions, answerLines, copyFor, readAnswer, ownWords, saysDone, atLeast} from './steer.mjs';
 
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
@@ -279,7 +281,9 @@ export function statusText(r, st, clock, about = {}) {
     `Plan window: ${st.agent_min} of ${st.budget_min} min of agent time` + (st.sleep_until > Date.now() ? ` · sleeping until ${clock(st.sleep_until)}: ${st.sleep_why}` : ''),
     '', ...st.objectives.map(o => `${o.status === 'done' ? '✔' : o.status === 'parked' ? '⏸' : '•'} ${o.id} ${o.title}${o.attempts ? ` (${o.attempts} attempts)` : ''}`),
     ...(st.more ? [`… and ${st.more} more (ledger.json on the branch)`] : []), '',
-    `Steer: /buildnote ${r.id} <text> · Pause: /masterpause ${r.id} · Stop: /buildcancel ${r.id}`].join('\n');
+    ...(about.questions?.length ? ['Waiting for your answer:', ...about.questions.slice(0, 4).flatMap(q => [`${q.oid}: ${q.question.length > 260 ? q.question.slice(0, 259).trimEnd() + '…' : q.question || q.title}`, ...answerLines(r.id, q)]), ''] : []),
+    ...(r.status === 'waiting_owner' ? [`Let it go on: /mastercontinue ${r.id}`] : []),
+    `Steer: /buildnote ${r.id} YOUR WORDS · Pause: /masterpause ${r.id} · Stop: /buildcancel ${r.id}`].join('\n');
 }
 
 // A note for the box fits the relay's 2,000 characters; a review that would not is shortened, never cut mid-JSON.
@@ -344,7 +348,10 @@ export async function masterSweep(builds, r, rep, {send, now}) {
     if (e.name !== 'master:park' || e.t !== 'question') continue;
     const key = 'park:' + digest(e.text);
     const oid = /^([a-z][a-z0-9-]{0,15}):/.exec(e.text)?.[1] ?? 'OBJECTIVE';
-    if (!r.notified[key]) { await send(key, `MASTER RUN QUESTION — ${r.id} (${title})\n${e.text}\n\nAnswer: /masteranswer ${r.id} ${oid} <your answer>\nThe run goes on with the other objectives meanwhile.`); changed = true; }
+    if (!r.notified[key]) {
+      const q = {oid, question: e.text.slice(oid.length + 1)};
+      await send(key, [`MASTER RUN QUESTION — ${r.id} (${title})`, e.text, '', ...answerLines(r.id, q), 'The run goes on with the other objectives meanwhile.'].join('\n'), copyFor(r.id, q)); changed = true;
+    }
   }
   // 0.3.12: a goal check that cannot run on the box, with no objective waiting on it alone.
   for (const e of all) {
@@ -361,14 +368,14 @@ export async function masterSweep(builds, r, rep, {send, now}) {
     await send(key, q.whole
       ? [`SCOPE CHANGE — ${r.id} (${title})`, `Objective ${q.oid} asks to change files your plan does not allow:`, ...q.paths.map(p => '• ' + p + (p.includes('*') ? ' (every file that matches)' : p.endsWith('/') ? ' (the whole folder)' : '')), `Why, in the agent's words: ${q.why}`, '',
          'It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.', ...(never.length ? [`Still never changed: ${never.join(', ')}`] : []), '',
-         'Allow exactly these files with the entire plain-text line:', `/masterapprove ${r.id} ${q.digest}`, `Or say what to do instead: /masteranswer ${r.id} ${q.oid} <your answer>`].join('\n')
-      : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} <your answer>\nThe run goes on with the other objectives meanwhile.`);
+         'Allow exactly these files with the entire plain-text line:', `/masterapprove ${r.id} ${q.digest}`, `Or say what to do instead: /masteranswer ${r.id} ${q.oid} YOUR ANSWER`].join('\n')
+      : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} YOUR ANSWER\nThe run goes on with the other objectives meanwhile.`);
     changed = true;
   }
   const parked = (st?.objectives ?? []).filter(o => o.status === 'parked');
   if (parked.length && now() - (r.parkRemindedAt ?? r.approvedAt ?? now()) >= DAY) {
     r.parkRemindedAt = now(); changed = true;
-    await send('park-reminder:' + Math.floor(now() / DAY), `Reminder: master run ${r.id} (${title}) has ${parked.length} parked objective(s): ${parked.map(o => o.id + ' ' + o.title).join('; ')}.\nAnswer: /masteranswer ${r.id} <objective> <answer> · Status: /masterstatus ${r.id}`);
+    await send('park-reminder:' + Math.floor(now() / DAY), `Reminder: master run ${r.id} (${title}) has ${parked.length} parked objective(s): ${parked.map(o => o.id + ' ' + o.title).join('; ')}.\nThe questions, and the line that answers each: /masterstatus ${r.id}`);
   }
   if (st && now() - (r.masterDigestAt ?? r.approvedAt ?? now()) >= DAY) {
     const since = r.masterDigestAt ?? 0;
@@ -389,25 +396,45 @@ const WORDS = {
 };
 
 export function registerMasterCommands(cmd, builds) {
+  const run = (name, args) => runFor(name, args, builds.read().jobs);
   const master = id => {
     const r = builds.find(builds.read(), String(id ?? '').trim());
     if (r.plan?.kind !== 'master') throw new Error(`Build ${r.id} is not a master run.`);
     return r;
   };
-  cmd('masterstatus', 'A master run: phase, cycles, goal checks, objectives: /masterstatus ID', args => builds.masterStatus(master(args).id));
-  for (const [name, [desc, text, verb]] of Object.entries(WORDS))
-    cmd(name, desc, args => { const r = master(args); builds.control(r.id, text()); return `${verb} master run ${r.id}; the box reads it within a minute.`; });
+  const state = r => masterState(builds.report(r.id)?.summary);
+  cmd('masterstatus', 'A master run: phase, cycles, goal checks, objectives: /masterstatus ID', args => builds.masterStatus(run('masterstatus', args).r.id));
+  for (const [name, [desc, text, verb]] of Object.entries(WORDS)) {
+    if (name === 'mastercontinue') continue;
+    cmd(name, desc, args => { const {r} = run(name, args); builds.control(r.id, text()); return `${verb} master run ${r.id}; the box reads it within a minute.`; });
+  }
+  // 0.3.13: what follows the id counts. An objective is the one to take next; any other words go to the agent first. Before, "ID o11" was
+  // "no build with that id".
+  cmd('mastercontinue', WORDS.mastercontinue[0], args => {
+    const {r, rest} = run('mastercontinue', args), words = ownWords(rest), go = () => builds.control(r.id, 'CONTROL: continue');
+    const o = state(r)?.objectives.find(x => x.id === words.toLowerCase().replace(/^(?:con|with)\s+/, ''));
+    if (!words) { go(); return `Continuing master run ${r.id}; the box reads it within a minute.`; }
+    if (o?.status === 'open') { builds.control(r.id, `CONTROL: next ${o.id}`); go(); return `Continuing master run ${r.id}, with ${o.id} next; the box reads it within a minute.`; }
+    if (o) {
+      go();
+      return [`Continuing master run ${r.id}; the box reads it within a minute.`, ...(o.status === 'done' ? [`${o.id} is done already.`] : [`${o.id} waits for your answer:`, ...answerLines(r.id, openQuestions(state(r), builds.progressAll(r.id)).find(q => q.oid === o.id))])].join('\n');
+    }
+    builds.note(r.id, words); go();
+    return `Continuing master run ${r.id}, with your words for the agent; the box reads them within a minute.`;
+  });
   cmd('masterextend', 'Give a master run more cycles or days: /masterextend ID cycles 50 (or days 7)', args => {
-    const m = /^([a-f0-9]{16})\s+(cycles|days)\s+(\d{1,4})$/.exec(args);
-    if (!m) return 'Use: /masterextend ID cycles 50   or   /masterextend ID days 7';
-    master(m[1]); builds.control(m[1], `CONTROL: extend ${m[2]} ${m[3]}`);
-    return `Master run ${m[1]}: ${m[3]} more ${m[2]}.`;
+    const {r, rest} = run('masterextend', args), m = /^(cycles|days)\s+(\d{1,4})$/.exec(rest);
+    if (!m) return `Use: /masterextend ${r.id} cycles 50   or   /masterextend ${r.id} days 7`;
+    builds.control(r.id, `CONTROL: extend ${m[1]} ${m[2]}`);
+    return `Master run ${r.id}: ${m[2]} more ${m[1]}.`;
   });
   cmd('masteranswer', 'Answer a parked objective: /masteranswer ID OBJECTIVE your answer', args => {
-    const m = /^([a-f0-9]{16})\s+([a-z][a-z0-9-]{0,15})\s+([\s\S]{2,1500})$/.exec(args);
-    if (!m) return 'Use: /masteranswer ID OBJECTIVE your answer — the objective id is in the question (o1, k3, r5…).';
-    master(m[1]); builds.control(m[1], `ANSWER ${m[2]} ${clean(m[3], 1500)}`);
-    return `Answer for ${m[2]} sent to master run ${m[1]}; it picks the objective up again.`;
+    const {r, rest} = run('masteranswer', args), st = state(r), questions = openQuestions(st, builds.progressAll(r.id));
+    const a = readAnswer(r, rest, st, questions);
+    if (a.reply) return a.reply;
+    builds.control(r.id, `ANSWER ${a.oid} ${clean(a.words, 1500)}`);
+    const closes = saysDone(a.words) && builds.builders().some(b => b.name === r.builder && atLeast(b.version, '1.8.9'));
+    return closes ? `${a.oid} accepted as done in master run ${r.id}; the run goes on with the next objective.` : `Answer for ${a.oid} sent to master run ${r.id}; it picks the objective up again.`;
   });
   cmd('masterapprove', 'Approve drafted goal checks or a scope change: /masterapprove ID DIGEST', args => {
     const m = /^([a-f0-9]{16})\s+([a-f0-9]{16})$/.exec(args);
@@ -420,10 +447,10 @@ export function registerMasterCommands(cmd, builds) {
     return `Goal checks ${m[2]} approved for master run ${m[1]}. If they changed since you read them, it asks again.`;
   });
   cmd('masterredraft', 'Ask for another draft of a master run\'s goal checks: /masterredraft ID what to change', args => {
-    const m = /^([a-f0-9]{16})\s+([\s\S]{5,1500})$/.exec(args);
-    if (!m) return 'Use: /masterredraft ID what to change in the checks';
-    master(m[1]); builds.control(m[1], `CONTROL: redraft ${clean(m[2], 1500)}`);
-    return `Master run ${m[1]}: the planner drafts the checks again with your note.`;
+    const {r, rest} = run('masterredraft', args), words = ownWords(rest);
+    if (words.length < 5) return `Nothing was sent: say what is wrong with the checks, after the id: /masterredraft ${r.id} WHAT IS WRONG`;
+    builds.control(r.id, `CONTROL: redraft ${clean(words, 1500)}`);
+    return `Master run ${r.id}: the planner drafts the checks again with your note.`;
   });
 }
 
@@ -431,7 +458,7 @@ export const MASTER_TOOL = {
   description: 'Prepare a MASTER RUN on the owner\'s workbench box from a MASTER.md (end goals with frozen goal checks, scope, rigor, limits): the box '
     + 'cycles on one branch with Claude Code on their plan until every goal check passes and the rigor passes are clean, then opens ONE draft PR. '
     + 'Sends them the exact review for /buildapprove. Use only when the owner asks for a master run (or gives a MASTER.md).',
-  properties: {markdown: {type: 'string', description: 'The MASTER.md text (see config/MASTER.example.md in procurator-x). When a goal can only be shown in a real browser, put "needs: browser" in its front matter.'},
+  properties: {markdown: {type: 'string', description: 'The MASTER.md text (see config/MASTER.example.md in procurator-x). When a goal can only be shown in a real browser, put "needs: browser" in its front matter. Each objective names only the goals whose checks it makes pass itself; what closes the whole (an index of everything, a clean-up) is a goal of its own with one objective, the last.'},
     request_id: {type: 'string', description: 'Your own id for this request (8-64 chars); reuse it if you retry the same plan'},
     repo: {type: 'string', description: 'Optional: overrides MASTER.md front matter'}, base: {type: 'string'}, builder: {type: 'string'}, model: {type: 'string'}, title: {type: 'string'}},
   required: ['markdown', 'request_id'],

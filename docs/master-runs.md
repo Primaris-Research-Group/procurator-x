@@ -52,7 +52,7 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 | front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles), `needs: browser` when a check or test opens a page in a real browser (0.3.12) |
 | `## Goals` | `- g1: …` end states in plain words (1–12 goals) |
 | `## Checks` | `### g1 01-name` and a `sh` block: commands that exit 0 when the goal is met. **Yours** for the first lab runs; leave the section out and the planner drafts them for you to approve (`/masterapprove ID DIGEST`) |
-| `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them |
+| `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them. Name only the goals whose checks the objective makes pass; what closes the whole (an index, a clean-up) is best a goal of its own, with one objective, the last |
 | `## Scope` | `may change:` paths, `never change:` paths. `.procurator/master/` is always frozen |
 | `## Rigor` | clean passes (2), reruns (3), coverage bar or off, mutation on/off, adversarial on/off, reviewer api/box, `lab: required` to enroll the project in the lab (T7, [lab-incidents.md](lab-incidents.md); off when absent) |
 | `## Limits` | share of each plan window (50%), window (5h), quiet hours (`22:00-06:00` or off), timezone, cycles, days, attempts (3), stall (5), cycle minutes |
@@ -81,12 +81,19 @@ JS
 - In the messenger: hand the assistant the MASTER.md (tool `master_prepare`). You get one **MASTER RUN REVIEW** with the
   goals, your checks, scope, limits and the starting commit, and approve it with `/buildapprove ID HASH`. That approval
   covers the whole run: goals, checks, limits and starting commit are fixed by it.
-- `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall) ·
-  `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective) ·
+- `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall; `/mastercontinue ID o11` takes o11 next) ·
+  `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective; `done` accepts it as it is) ·
   `/masterapprove ID DIGEST` / `/masterredraft ID <what to change>` (drafted checks) · `/buildcancel ID` stops it.
 - **A goal check that is wrong or broken** (0.3.10): `/masterredraft ID <what is wrong>` also works while the run is under way. The planner
   writes the whole set again, the run asks you to approve it (`/masterapprove ID DIGEST`), and only then does it replace the
   frozen one. If no draft is usable, or three in a row are not approved, the run goes on with the checks it had.
+- **When an objective is complete** (0.3.13): the agent says `DONE:`, and the goal checks decide. When only checks that other open objectives
+  name too still fail, its part is done and it closes; the last objective that names the goal answers for its checks. When a check of its
+  own fails, it stays open, the agent is told which one and what the check said, and after the plan's attempts you are asked about the check.
+  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: the frozen checks all have to pass before the run ends.
+- **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or
+  an objective of the plan, says that this folder should be gone from the branch, a check of that goal that passes without the folder counts as
+  passing, and the run takes the folder off in the last step, before the final tests. The journal and the checks stay on the box.
 - **Time.** One goal check may take 10 minutes (0.3.12; it was 2). A longer one: `"master": {"check_timeout_s": 900}` in the builder's `config.json`,
   then a restart of the builder. A check that is cut off counts as not passing and the journal says that it was cut off.
 - **When something is missing on the box** (0.3.12): a goal check that stops because there is no browser, or a program such as `php` is not
@@ -119,7 +126,8 @@ JS
    pushed). Fail: discarded whole, the attempt counted; after 3 attempts the objective is **parked** with a question and
    the run goes on. A cycle that reports `BLOCKED:` is parked at once, also when its work was kept.
 3. **Governor** before every cycle: paused, plan-limit sleep, quiet hours, the run's share of the window, cycle and day
-   limits (asks), five cycles in a row without progress (asks).
+   limits (asks), five cycles in a row without progress (asks). Progress is a goal check that passes or an objective that closes; when an
+   objective is parked with a question for you, the next one starts its own count (0.3.13).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
    coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal (a failure the judge
    accepts becomes an objective, and its test joins the suite); T6 mutation (if set). Any finding becomes an objective
