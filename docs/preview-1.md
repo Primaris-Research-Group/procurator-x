@@ -1,14 +1,24 @@
-# PROCURATOR-X 0.3.12: Preview 1
+# PROCURATOR-X 0.3.13: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.12`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, and 0.3.12 a browser on the workbench and what a first long run showed (below) |
+| Version | PROCURATOR-X `0.3.13`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, and 0.3.12 a browser on the workbench and what a first long run showed (below) |
 | PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.8` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.9` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.13 (from a second long master run, on a tester's workbench, Dec 26, 2026; builder 1.8.9):**
+
+- **An objective closes when its own part is complete.** A plan often has one closing check that most objectives name (an index of everything, a clean-up). It can only pass at the end, and until now no objective could close before it passed: each was built, picked again, touched up, and ended as "do you accept it as done?". Now a check that other objectives share is answered by the last of them. The frozen checks decide when the run is over, as before.
+- **"Yes, it is done" is an answer.** `/masteranswer ID o7 done` closes the objective. Until now any answer only opened it again. A goal check of its own that still fails comes back at the end.
+- **A goal may ask for `.procurator/` to be gone from the branch.** The run needs its own folder there while it works, so such a goal could never be met. Now it judges that check as if its folder were gone and takes the folder off itself in the last step, before the final tests.
+- **A run that stands still says why:** the objective, the goal check that fails and what the check itself says. Any words of yours let it go on; `/mastercontinue ID o11` names the objective to take next.
+- **Every line you are asked to send arrives whole.** The messenger dropped `<your answer>` from our messages, so what was left looked like a finished command and was refused. Placeholders are in capitals now, and a command that lacks something says what, repeats the question and gives the line. A mistyped id is answered with the right one; with one run open the id may be left out (never for an approval).
+- **An approved run waits its turn for as long as it takes.** One queued behind a run that works for days was thrown away after 24 hours ("no builder picked it up"). It still expires when a free builder does not take it.
+- **A run that an older builder left stuck** goes on by itself after the update: objectives parked only with that question are closed.
 
 **New in 0.3.12 (from the first long master run on real code, Dec 26, 2026; builder 1.8.8):**
 - **The workbench has a browser of its own, for tests.** A new box gets Google Chrome, Node and Playwright when it is installed; an older one with one command, `--browser on`. Chrome always runs with its sandbox on, and the installer proves that before it says yes. Checks, tests and the agent find it by themselves. It is for test pages: it has no profile, no sign-in and no password (`docs/install.md`, section 6).

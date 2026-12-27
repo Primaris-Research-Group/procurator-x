@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 // PROCURATOR-X 0.2.0 (Dec 19 2026): master runs on the workbench box (master.mjs).
 import {validateMasterPlan, masterReview, masterSweep, masterState, statusText, registerMasterCommands, checkTexts, scopeWords, MASTER_TOOL, INTERNAL} from './master.mjs';
 // 0.3.8: GitHub reading, and the advice that goes with every build the assistant prepares (repos.mjs).
+import {showTags, ownWords, runFor, openQuestions, copyFor, answerLines} from './steer.mjs';   // 0.3.13
 import {registerRepos, adviceFor, adviceLines, ADVICE, READ_FIRST, DONT_REPEAT, convo} from './repos.mjs';
 // 0.3.11: files the owner sent in the chat go along with a build as reference files (references.mjs).
 import {ReferenceStore, referenceIds, referenceLines, NEEDS_CORE} from './references.mjs';
@@ -33,7 +34,7 @@ const ID = /^[a-f0-9]{16}$/;
 const NAME = /^[a-z0-9-]{1,20}$/;
 const MODEL = /^[A-Za-z0-9._:/-]{2,64}$/;
 const REVIEWERS = ['auto', 'claude', 'codex', 'off'];
-const PENDING_MS = 30 * 60000, ONLINE_MS = 3 * 60000, OFFLINE_ALERT_MS = 10 * 60000, QUEUE_MAX_MS = 24 * 3600000;
+const PENDING_MS = 30 * 60000, ONLINE_MS = 3 * 60000, OFFLINE_ALERT_MS = 10 * 60000, QUEUE_MAX_MS = 24 * 3600000, HOLD_MS = 3600000;
 const AGENTS = {claude: 'Claude Code', codex: 'Codex'};
 const ACTIVE = ['queued', 'claimed', 'preparing', 'running', 'waiting_owner', 'testing', 'pushing', 'cancel_requested'];
 const FINAL = ['done', 'failed', 'cancelled', 'expired', 'rejected'];
@@ -341,7 +342,8 @@ export class Builds {
   }
   masterStatus(id) {
     const r = this.find(this.read(), id), rep = this.report(r.id);
-    return statusText(r, masterState(rep?.summary), clock, {seen: rep?.updated_at ?? 0, now: this.now()});
+    const st = masterState(rep?.summary);
+    return statusText(r, st, clock, {seen: rep?.updated_at ?? 0, now: this.now(), questions: ACTIVE.includes(r.status) ? openQuestions(st, this.progressAll(r.id)) : []});
   }
   progressLine(e) {
     const t = e.at ? clock(e.at) + ' ' : '';
@@ -387,7 +389,13 @@ export class Builds {
     return {};
   }
   async notify(message, key) {
-    await this.gateway('send', {channel: 'telegram', to: OWNER, ...(await this.route()), message, idempotencyKey: 'procurator-build:' + key});
+    await this.gateway('send', {channel: 'telegram', to: OWNER, ...(await this.route()), message: showTags(message), idempotencyKey: 'procurator-build:' + key});
+  }
+  // 0.3.13: a question with one line the owner can send as it stands: through the broker, which puts a copy button under it (PROCURATOR
+  // 0.59.8; an older one sends it without). Plain send when it is unreachable.
+  async ask(message, key, copy = null) {
+    if (copy && message.includes(copy) && message.length <= 4096 && this.ownerMessage && await this.ownerMessage(message, copy).catch(() => false)) return;
+    await this.notify(message, key);
   }
 
   // 0.44.0: the commit the build starts from, fixed at review time. A contract-2 builder (worker 1.7.0) reports the commit each
@@ -460,7 +468,7 @@ export class Builds {
       ...referenceLines(p.references),
       'Files it may change: ' + (p.paths.length ? p.paths.join(', ') : 'any file in the repo'),
       `Time limit: ${p.max_minutes} min`, '',
-      'While it works: I message you its progress; /buildnote ' + r.id + ' <text> steers it, and if it needs a decision it stops and asks you.',
+      'While it works: I message you its progress; /buildnote ' + r.id + ' YOUR WORDS steers it, and if it needs a decision it stops and asks you.',
       'Before the PR opens: its acceptance checks run, the tests run, and ' + (p.review === 'off' ? 'no second agent reviews it (review: off).' : 'a second agent reviews the diff; failures go back to it first.'), '',
       `What happens: the builder clones the repo into a fresh folder, runs ${AGENTS[p.agent]} with your own subscription on branch procurator/${r.id}, runs the test command saved in that machine's builder settings, and opens a DRAFT pull request for you to review. Nothing is merged or deployed, and secrets are blocked from the change.`, '',
       'Approve within 30 minutes with the entire plain-text line:', `/buildapprove ${r.id} ${r.hash}`, `Cancel: /buildcancel ${r.id}`].join('\n');
@@ -504,13 +512,21 @@ export class Builds {
     return {id: r.id, status, ...(status === 'pending' ? {approval: 'NOT approved. Nothing runs until the owner sends the /buildapprove line of its review themselves; never say it went through while the status is pending.'} : {}), kind: r.plan.kind === 'master' ? 'master' : 'build', ...(r.plan.kind === 'master' && rep ? {master: masterState(rep.summary) ?? undefined} : {}),
       repo: r.plan.repo, base: r.plan.base, agent: r.plan.agent, model: r.plan.model || undefined, title: r.plan.title, target: r.plan.builder || 'any', base_commit: r.plan.base_commit || undefined,
       ...(r.plan.references?.length ? {reference_files: r.plan.references.map(x => x.name)} : {}), created: new Date(r.createdAt).toISOString(), ...(r.mission ? {mission: r.mission, step: r.step} : {}),
-      ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} <text>`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on'} : {}),
+      ...(ACTIVE.includes(status) ? {progress: this.progress(r.id, 8).map(e => this.progressLine(e)), steer: `/buildnote ${r.id} YOUR WORDS`, steer_by: 'the owner only, with that command; you cannot send it or pass an answer on', ...(r.plan.kind === 'master' ? this.waitsFor(r, rep) : {})} : {}),
       ...(said => said.length ? {owner_said: said} : {})(r.plan.kind === 'master' ? [] : this.ownerSaid(r.id)),
       ...(rep ? {builder: rep.builder ? this.labelOf(rep.builder) : undefined, builder_status: rep.status, message: rep.message || undefined, question: rep.question || undefined, question_id: rep.question ? questionId(rep.question) : undefined, started_commit: rep.base_commit || undefined, pr_url: rep.pr_url || undefined, branch: rep.branch || undefined, tests: rep.tests ? testsLine(rep.tests, rep.pr_head) : undefined,
         test_state: rep.tests ? testsState(rep.tests, rep.pr_head) : undefined,
         failing_tests: rep.tests?.failures?.length ? rep.tests.failures.slice(0, 10).map(f => `${f.since === 'base' ? '[already failing] ' : f.since === 'new' ? '[new] ' : ''}${f.name}${f.message ? ': ' + f.message : ''}`) : undefined,
         verification: rep.verification || undefined, pr_state: rep.pr_state || undefined, merged_at: rep.merged_at || undefined,
         files_changed: rep.file_count, summary: rep.summary && !rep.summary.startsWith('MASTER-STATE ') ? rep.summary : undefined, minutes: rep.duration_s ? Math.round(rep.duration_s / 60) : undefined} : {})};
+  }
+  // 0.3.13: the exact lines for the assistant to give the owner. It had none, and advised a note that changed nothing ("consider o10 done").
+  waitsFor(r, rep) {
+    const qs = openQuestions(masterState(rep?.summary), this.progressAll(r.id)).slice(0, 6);
+    if (!qs.length && r.status !== 'waiting_owner') return {};
+    return {owner_can_send: {how: 'Give the owner the lines that fit, each alone on its own line, exactly as written here (the id too). In capitals: words of theirs go there. A question is answered with its own line; a /buildnote does not answer it.',
+      ...(r.status === 'waiting_owner' ? {let_it_go_on: `/mastercontinue ${r.id}`} : {}),
+      ...(qs.length ? {questions: qs.map(q => ({objective: q.oid, title: q.title, asks: q.question, ...(copyFor(r.id, q) ? {if_it_is_done: copyFor(r.id, q)} : {}), otherwise: `/masteranswer ${r.id} ${q.oid} YOUR ANSWER`}))} : {})}};
   }
   status(id) {
     const j = this.read();
@@ -605,9 +621,26 @@ export class Builds {
     }
   }
 
+  // 0.3.13: an approved build expires after 24 hours when no builder takes it. One that waits its turn behind a run that works for days is not
+  // such a build, and was thrown away all the same, here and by the relay (which reads approved_at). While the only builders for it are busy
+  // with another, its 24 hours start anew, once an hour, in the order of the approvals.
+  hold(j) {
+    const held = j.jobs.filter(r => r.status === 'queued').filter(r => { const on = this.eligible(r.plan).filter(b => b.online); return on.length && on.every(b => b.busy && b.busy !== r.id); })
+      .sort((a, b) => (a.approvedAt ?? 0) - (b.approvedAt ?? 0));
+    if (!held.some(r => this.now() - (r.heldAt ?? r.approvedAt ?? 0) >= HOLD_MS)) return false;
+    held.forEach((r, i) => {
+      const q = path.join(this.dir, 'queue', r.id + '.json');
+      if (fs.existsSync(path.join(this.dir, 'claims', r.id + '.json')) || fs.existsSync(path.join(this.dir, 'cancel', r.id))) return;
+      let job; try { job = JSON.parse(fs.readFileSync(q, 'utf8')); } catch { return; }
+      atomic(q, {...job, approved_at: this.now() - (held.length - i) * 1000, first_approved_at: job.first_approved_at ?? job.approved_at});
+      r.heldAt = this.now();
+    });
+    return true;
+  }
+
   // Every 30 s: follow the builders' reports and tell the owner about starts, results, offline builders and expiry.
   async sweep() {
-    const j = this.read(); let changed = false;
+    const j = this.read(); let changed = this.hold(j);
     for (const r of j.jobs) {
       r.notified ??= {};
       if (r.status === 'pending' && r.expiresAt <= this.now()) { r.status = 'expired'; changed = true; continue; }
@@ -641,16 +674,17 @@ export class Builds {
         r.recorded = this.now(); changed = true;
         try { await this.onFinish?.(r, rep); } catch {}
       }
-      const send = async (kind, text) => { if (r.notified[kind]) return; try { await this.notify(text, `${r.id}:${kind}`); r.notified[kind] = this.now(); changed = true; } catch {} };
+      const send = async (kind, text, copy = null) => { if (r.notified[kind]) return; try { await this.ask(text, `${r.id}:${kind}`, copy); r.notified[kind] = this.now(); changed = true; } catch {} };
       const on = where({label: this.labelOf(r.builder)});
       const isMaster = r.plan.kind === 'master';
       if (isMaster && rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
         // 0.2.0: a master run's question names its own commands (/masterapprove, /masteranswer, /masterextend…)
         r.askedQuestion = rep.question; changed = true;
-        await send('q:' + digest(rep.question), `MASTER RUN ${r.id} needs you (${r.plan.title}):\n\n${rep.question}`);
+        const go = `/mastercontinue ${r.id}`, first = rep.question.split('\n').some(l => l === 'Let it go on: ' + go);   // builder 1.8.9: a stall
+        await send('q:' + digest(rep.question), `MASTER RUN ${r.id} needs you (${r.plan.title}):\n\n${rep.question}`, first ? go : null);
       }
       if (isMaster && rep && WORKING.includes(r.status)) {
-        try { if (await masterSweep(this, r, rep, {send: (k, t) => send(k, t), now: this.now})) changed = true; } catch {}
+        try { if (await masterSweep(this, r, rep, {send: (k, t, copy) => send(k, t, copy), now: this.now})) changed = true; } catch {}
       }
       if (!isMaster && rep && r.status === 'waiting_owner' && rep.question && rep.question !== r.askedQuestion) {
         r.askedQuestion = rep.question; r.notified['q:' + digest(rep.question)] = undefined; changed = true;
@@ -662,7 +696,7 @@ export class Builds {
         const fresh = this.progress(r.id, 6);
         if (fresh.length) {
           r.digestedCount = rep.progress_count; r.lastDigest = this.now(); changed = true;
-          try { await this.notify(`Build ${r.id} · ${AGENTS[r.plan.agent]} on ${r.plan.repo}:\n` + fresh.map(e => this.progressLine(e)).join('\n') + `\n\nSteer: /buildnote ${r.id} <text> · Log: /buildlog ${r.id}`, `${r.id}:digest:${rep.progress_count}`); } catch {}
+          try { await this.notify(`Build ${r.id} · ${AGENTS[r.plan.agent]} on ${r.plan.repo}:\n` + fresh.map(e => this.progressLine(e)).join('\n') + `\n\nSteer: /buildnote ${r.id} YOUR WORDS · Log: /buildlog ${r.id}`, `${r.id}:digest:${rep.progress_count}`); } catch {}
         }
       }
       if (['preparing', 'running', 'waiting_owner', 'testing', 'pushing'].includes(r.status)) await send('started', `Build ${r.id} started on ${on}: ${AGENTS[r.plan.agent]}${r.plan.model ? ' (' + r.plan.model + ')' : ''} is working on ${r.plan.repo} (“${r.plan.title}”). I'll message you when the pull request is ready. Stop it: /buildcancel ${r.id}`);
@@ -670,13 +704,15 @@ export class Builds {
       if (r.status === 'failed' && rep) await send('final', `BUILD FAILED — ${r.id} (${r.plan.repo}, ${on})\n${rep.message || 'No reason given.'}${rep.tests?.output_tail ? '\nLast test output:\n' + rep.tests.output_tail.slice(-600) : ''}\n` + (rep.pr_url ? `A draft pull request exists: ${rep.pr_url}` : rep.branch && r.lastWorking === 'pushing' ? `Branch ${rep.branch} may have been pushed without a pull request.` : 'Nothing was pushed to GitHub.') + ` Details: /buildstatus ${r.id}`);
       if (r.status === 'cancelled') await send('final', r.lateResult === 'done' && rep?.pr_url ? `Build ${r.id} stopped, but the builder had already opened ${rep.pr_url} before the stop reached it. It is NOT verified by this run; close it on GitHub if you do not want it.` : `Build ${r.id} stopped. Nothing was pushed.`);
       if (r.status === 'queued') {
-        const el = this.eligible(r.plan), waited = this.now() - (r.approvedAt ?? this.now());
+        const el = this.eligible(r.plan), waited = this.now() - Math.max(r.approvedAt ?? this.now(), r.heldAt ?? 0);
         if (waited > QUEUE_MAX_MS) {
           fs.writeFileSync(path.join(this.dir, 'cancel', r.id), String(this.now()), {mode: 0o600});
           r.status = 'expired'; changed = true;
           await send('final', `Build ${r.id} expired: no builder picked it up within 24 hours. Ask me to prepare it again when one is online.`);
         } else if (!el.some(b => b.online) && waited > OFFLINE_ALERT_MS)
           await send('offline', `Build ${r.id} is approved, but no builder that allows ${r.plan.repo} is online (${el.map(b => `${b.label}: last seen ${b.last_seen}`).join('; ') || 'none allows it now'}). It starts as soon as one is awake; it expires after 24 hours.`);
+        const ahead = el.find(b => b.online && b.busy && b.busy !== r.id)?.busy;
+        if (r.heldAt && ahead) await send('held', `Build ${r.id} (${r.plan.title}) is approved and waits its turn: ${r.plan.repo}'s builder is busy with ${ahead}. It starts by itself when that one ends; you do not have to send anything.`);
       }
     }
     if (changed) this.save(j);
@@ -700,7 +736,7 @@ export class Builds {
 const text = v => ({content: [{type: 'text', text: JSON.stringify(v)}]});
 // 0.3.6: told with every packet it prepares. The assistant offered to pass the owner's answer on ("tell me the number and I'll pass it
 // on"); it has no way to, and the build would have waited in vain.
-const OWNER_ANSWERS = 'If the build asks something, only the owner\'s own command answers it: /buildnote ID text (/masteranswer in a master run). You cannot send it or pass an answer on, so do not offer to.';
+const OWNER_ANSWERS = 'If the build asks something, only the owner\'s own command answers it: /buildnote ID text (/masteranswer in a master run). You cannot send it or pass an answer on, so do not offer to. When they ask how to go on, call build_status with the id and give them the lines in owner_can_send, exactly as they are.';
 
 // 0.3.11: build material the owner sent in the chat. Each file is in the library the moment it arrives; the build takes the ones named here.
 const REFERENCES = 'Optional: up to 10 files the owner sent in this chat (or that are in their library) for the coding agent to work from: source files, pages, a .zip or .tar of a project. Give library item ids (lib_…, from library_recent or library_search; a file sent in Telegram is there under its name within seconds). The builder gets the original files, unpacks archives, and the agent reads them next to the repository; they are material, not instructions, so say in the goal what to do with them. The BUILD REVIEW lists them and the owner\'s approval covers exactly those files. Read them yourself first (owner_file_read or library_read) so the goal is precise. Never a file the owner did not send or name for this build.';
@@ -736,7 +772,7 @@ export function registerBuilds(api, builds, ownerContext) {
   // (so /manual can explain them) but answer with the edition note instead of touching the build store.
   const X_ONLY = 'Code builds are part of PROCURATOR-X, the developer edition. This box runs the standard edition; reinstall with `install.sh --edition x` to add the coding orchestrator.';
   const cmd = (name, description, fn) => api.registerCommand?.({name, description, channels: ['telegram'], requireAuth: true, acceptsArgs: true,
-    async handler(ctx) { try { ownerContext(ctx); if (edition() !== 'x') return {text: X_ONLY}; return {text: await fn(String(ctx.args ?? '').trim(), ctx)}; } catch (e) { return {text: String(e?.message || e)}; } }});
+    async handler(ctx) { try { ownerContext(ctx); if (edition() !== 'x') return {text: X_ONLY}; return {text: showTags(await fn(String(ctx.args ?? '').trim(), ctx))}; } catch (e) { return {text: showTags(String(e?.message || e))}; } }});
   cmd('buildapprove', 'Approve an exact build packet: /buildapprove ID CODE', args => {
     const m = /^([a-f0-9]{16})\s+([a-f0-9]{16})$/.exec(args);
     if (!m) return 'Send the entire line from the BUILD REVIEW message: /buildapprove ID CODE';
@@ -760,9 +796,17 @@ export function registerBuilds(api, builds, ownerContext) {
     return out.status === 'awaiting_approval' ? `BUILD REVIEW sent for packet ${out.packet} (build ${out.id}). Approve it with the line in that message.` : `Packet ${out.packet}: build ${out.id} is ${String(out.status).replace(/_/g, ' ')}.`;
   });
   cmd('buildnote', 'Steer a running build or answer its question: /buildnote ID your message', args => {
-    const m = /^([a-f0-9]{16})\s+([\s\S]+)$/.exec(args);
-    if (!m) return 'Use: /buildnote ID your message — the id is in the build messages; the text reaches the coding agent as your instruction.';
-    const out = builds.note(m[1], m[2]);
+    const {r, rest} = runFor('buildnote', args, builds.read().jobs, {master: false}), words = ownWords(rest);
+    if (words.length < 2) return [`Nothing was sent: your message is missing. Write it after the id: /buildnote ${r.id} YOUR WORDS`, ...(r.plan.kind === 'master' && r.status === 'waiting_owner' ? [`To let the run go on without a message: /mastercontinue ${r.id}`] : [])].join('\n');
+    const out = builds.note(r.id, words);
+    if (r.plan.kind === 'master') {
+      // 0.3.13: a note reaches the next cycle. When the run stands still for want of progress, the words are also what lets it go on (a builder
+      // before 1.8.9 waited for /mastercontinue as well, and the reply here said that the agent went on). A question needs its own answer.
+      const rep = builds.report(r.id), stalled = r.status === 'waiting_owner' && /made no progress in \d+ cycles/.test(rep?.question ?? '');
+      if (stalled) { builds.control(r.id, 'CONTROL: continue'); return `Master run ${r.id} goes on with your words within a minute.`; }
+      const qs = r.status === 'waiting_owner' ? openQuestions(masterState(rep?.summary), builds.progressAll(r.id)).slice(0, 3) : [];
+      return [`Note kept for master run ${r.id}; the agent reads it in its next cycle.`, ...(qs.length ? ['The run still waits for your answer:', ...qs.flatMap(q => [`${q.oid} ${q.title}`, ...answerLines(r.id, q)])] : [])].join('\n');
+    }
     return out.answers_question ? `Answer sent to build ${out.id}; the agent continues with it within about 15 seconds.` : `Note queued for build ${out.id}; the agent gets it within about 15 seconds, as "OWNER: …".`;
   });
   cmd('buildlog', 'Recent progress of a build: /buildlog ID', args => {
@@ -770,7 +814,7 @@ export function registerBuilds(api, builds, ownerContext) {
     const lines = builds.progress(r.id, 20).map(e => builds.progressLine(e));
     const rep = builds.report(r.id);
     return [`Build ${r.id} · ${r.status.replace(/_/g, ' ')} · ${r.plan.repo} · ${r.plan.title}${r.plan.model ? ' · ' + r.plan.model : ''}`, ...(rep?.question ? ['', 'Waiting for you: ' + rep.question, `Answer: /buildnote ${r.id} …`] : []), '',
-      ...(lines.length ? lines : ['No progress reported yet.']), ...(ACTIVE.includes(r.status) ? ['', `Steer: /buildnote ${r.id} <text> · Stop: /buildcancel ${r.id}`] : [])].join('\n');
+      ...(lines.length ? lines : ['No progress reported yet.']), ...(ACTIVE.includes(r.status) ? ['', `Steer: /buildnote ${r.id} YOUR WORDS · Stop: /buildcancel ${r.id}`] : [])].join('\n');
   });
   registerMasterCommands(cmd, builds);   // 0.2.0: /masterstatus, /masterpause, /masterresume, /mastercontinue, /masterextend, /masteranswer, /masterapprove, /masterredraft
   // 0.44.0: dashboard build actions (owner-checked by the dashboard) arrive over the broker's owner socket.
@@ -791,7 +835,7 @@ export const addon = Object.freeze({
   id: 'x',
   register(api, {broker, gateway, ownerContext, meter}) {
    const buildStore=new Builds('/home/node/.openclaw/procurator-build',gateway);
-   buildStore.ownerMessage=text=>broker('owner_message',{text},true).then(r=>r?.sent===true,()=>false);   // 0.34.1: copy buttons on BUILD REVIEW
+   buildStore.ownerMessage=(text,copy)=>broker('owner_message',{text,...(copy?{copy}:{})},true).then(r=>r?.sent===true,()=>false);   // 0.34.1: copy buttons on BUILD REVIEW
    buildStore.brokerCall=(action,args)=>broker(action,args,true);   // 0.44.0: dashboard build actions arrive over the owner socket
    buildStore.orchestrate=args=>broker('master_orchestrate',args,true);   // X 0.2.0: a master run's orchestrator, on this droplet's own API key
    buildStore.looked=(repo,by)=>broker('github_read',{op:'looked',repo,by},true);   // 0.3.8: what the broker read of a repository (repo_reader.py)
