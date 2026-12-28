@@ -49,6 +49,8 @@ class Orchestrator(unittest.TestCase):
     def test_judge_answers_for_the_named_tests_only(self):
         out, _ = self.run_with('judge', {'tests': [{'name': 'test_a', 'message': 'boom'}]}, {'valid': {'test_a': True, 'test_injected': True}})
         self.assertEqual(out['valid'], {'test_a': True})
+        out, _ = self.run_with('judge', {'tests': [{'name': 'test_a', 'message': 'boom'}, {'name': 'test_b', 'message': ''}]}, {'valid': {'test_b': False}})
+        self.assertEqual(out['valid'], {'test_b': False}, 'a test it says nothing about is not called wrong')
 
     def test_a_model_error_is_said_plainly(self):
         import urllib.error

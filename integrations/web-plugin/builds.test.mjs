@@ -222,7 +222,7 @@ test('0.31.0: a BUILD.md packet is parsed into a plan; the model rides along; ex
   assert.throws(() => validatePlan({markdown: BUILD_MD.replace('model: opus', 'model: x;rm -rf'), request_id: 'req-md-03'}, builds.builders()), /short model name/);
   const a = await builds.prepare({markdown: BUILD_MD, request_id: 'req-md-04'});
   const review = builds.review(builds.find(builds.read(), a.id));
-  assert.match(review, /Claude Code \(opus\)/); assert.match(review, /\/buildnote [a-f0-9]{16} <text> steers it/);
+  assert.match(review, /Claude Code \(opus\)/); assert.match(review, /\/buildnote [a-f0-9]{16} YOUR WORDS steers it/);
   assert.ok(!fs.existsSync(path.join(dir, 'queue', a.id + '.json')), 'not queued before approval');
   builds.approve(a.id, builds.find(builds.read(), a.id).hash);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'queue', a.id + '.json'), 'utf8')).plan.model, 'opus', 'the relay hands the model to the builder');
@@ -260,7 +260,7 @@ test('0.31.0: live build — the question reaches the owner at once, /buildnote 
   const text = (await log.handler({owner: true, args: a.id})).text;
   assert.match(text, /waiting owner/); assert.match(text, /Waiting for you: English or Spanish\?/); assert.match(text, /❓ English or Spanish\?/); assert.match(text, /▸ Edit src\/hello\.txt/);
   const view = builds.status(a.id).build;
-  assert.equal(view.question, 'English or Spanish?'); assert.equal(view.progress.length, 4); assert.equal(view.steer, `/buildnote ${a.id} <text>`);
+  assert.equal(view.question, 'English or Spanish?'); assert.equal(view.progress.length, 4); assert.equal(view.steer, `/buildnote ${a.id} YOUR WORDS`);
   // answered: the relay clears the question; the same question is not re-sent
   write({status: 'running', progress_count: 5}); await builds.sweep(); await builds.sweep();
   assert.equal(sent.filter(m => /BUILD QUESTION/.test(m.message)).length, 1);
@@ -651,7 +651,7 @@ test('X 0.2.0: the box\'s orchestrator requests are answered as notes; parked ob
   assert.ok(n[1].startsWith('ORCH bbbb0002 ') && n[1].length <= 2000); assert.ok(JSON.parse(n[1].slice(14)).issues.length < 12, 'shortened to fit, still valid JSON');
   assert.equal(asked[1].diff, diff, 'the diff is put back together exactly');
   assert.deepEqual(asked[0].ready, ['o1']); assert.equal(asked[0].objectives[1].status, 'parked'); assert.deepEqual(asked[0].journal, ['Cycle 1 (o1): kept.']);
-  assert.ok(sent.some(m => m.message.startsWith('MASTER RUN QUESTION — ' + out.id) && m.message.includes(`/masteranswer ${out.id} o2 <your answer>`)));
+  assert.ok(sent.some(m => m.message.startsWith('MASTER RUN QUESTION — ' + out.id) && m.message.includes(`/masteranswer ${out.id} o2 YOUR ANSWER`)));
   const before = sent.length;
   await builds.sweep();
   assert.equal(notes().length, 2, 'each request is answered once'); assert.equal(sent.length, before, 'the question is sent once');

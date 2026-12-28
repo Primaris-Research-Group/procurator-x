@@ -7,6 +7,8 @@ review: auto
 builder: any
 paths: [src/, tests/]
 max_minutes: 45
+# references: [lib_0123456789ab]   (optional: files from your library for the agent to work from; ids from /library recent)
+# needs: browser   (optional: a check or test opens a page in a real browser)
 ---
 # Add a /healthz endpoint
 

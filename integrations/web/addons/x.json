@@ -2,7 +2,7 @@
   "id": "x",
   "title": "PROCURATOR-X: code builds and master runs on your machines and workbench box (Claude Code on your plan)",
   "requires": {
-    "core": ">=0.59.0 <0.60.0",
+    "core": ">=0.59.14 <0.60.0",
     "layer_api": 1
   },
   "broker": {
@@ -57,6 +57,12 @@
     "integrations/web/connectors/github.json",
     "integrations/web-plugin/repos.mjs",
     "integrations/web-plugin/repos.test.mjs",
+    "integrations/web-plugin/steer.mjs",
+    "integrations/web-plugin/steer.test.mjs",
+    "integrations/web-plugin/needs.mjs",
+    "integrations/web-plugin/needs.test.mjs",
+    "integrations/web-plugin/references.mjs",
+    "integrations/web-plugin/references.test.mjs",
     "integrations/web/dashboard_builds.py",
     "integrations/web/test_dashboard_builds.py",
     "integrations/web/connectors/builds.json",
@@ -68,6 +74,9 @@
     "integrations/builder/dist/install-procurator-builder-wsl.sh",
     "integrations/builder/README.md",
     "integrations/builder/test_builder.py",
+    "integrations/builder/test_references.py",
+    "integrations/builder/test_workbench.py",
+    "integrations/builder/test_shared_checks.py",
     "integrations/web/master_orchestrator.py",
     "integrations/web/test_master_orchestrator.py",
     "integrations/web/project_store.py",

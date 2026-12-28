@@ -5,6 +5,9 @@
 #   sudo PROCURATOR_HOST=root@<your PROCURATOR droplet> bash install-procurator-builder-server.sh     install or update
 #   sudo bash install-procurator-builder-server.sh --terminal on      the web terminal for the dashboard (a test; off by default)
 #   sudo bash install-procurator-builder-server.sh --terminal off
+#   sudo bash install-procurator-builder-server.sh --browser on       a browser for tests: Chrome, Node and Playwright (a new box gets
+#                                                                     it by default; PROCURATOR_BROWSER=off with the install leaves it out)
+#   sudo bash install-procurator-builder-server.sh --browser off|status
 #   sudo bash install-procurator-builder-server.sh --remove           stop and remove the builder (keeps the service user's files)
 # What it does:
 #   1. installs git, gh, python3, tmux and ttyd; turns on the firewall (SSH in, nothing else);
@@ -14,9 +17,10 @@
 #   4. installs worker.py and master.py in ~procurator/Procurator/builder with the box's settings (builder "workbench",
 #      subscription_only, require_protected: only repos whose default branch is protected on GitHub);
 #   5. makes the builder's key (it can only run the build relay on your droplet, as builder "workbench");
-#   6. a systemd service, procurator-builder, that starts at boot and restarts on failure; a master run that was going
-#      when the box restarted carries on from its ledger and its branch;
-#   7. prints what you do next: register the key, give the box your Claude token and a GitHub token, allow a repo.
+#   6. a new box only (or --browser on): a browser for tests, proven to start with its sandbox on;
+#   7. a systemd service, procurator-builder, that starts at boot and restarts on failure; a master run that was going
+#      when the box restarted, or when this installer updated the builder, carries on from its ledger and its branch;
+#   8. prints what you do next: register the key, give the box your Claude token and a GitHub token, allow a repo.
 # It never asks for or prints a secret.
 set -euo pipefail
 HOST="${PROCURATOR_HOST:-__HOST__}"
@@ -58,6 +62,171 @@ if [[ "${1:-}" == "--remove" ]]; then
   systemctl daemon-reload
   say "Builder stopped and removed. The user $U and its files stay (rm -r $UH to delete them). On your PROCURATOR server's console, remove its key: sudo procurator machine remove $NAME --builder   (Core 0.58.5 and older: PROCURATOR_HOST=${HOST:-root@<droplet>} bash bin/setup-builder.sh --uninstall $NAME in a procurator-core clone)"
   exit 0
+fi
+
+# --- the builder's service, and stopping it with a master run open (0.3.12) ---------------------------------------------------
+worker_version() { sed -n "s/^VERSION = '\([^']*\)'.*/\1/p" "$BASE/worker.py" 2>/dev/null | head -n 1; }
+newer_or_same() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" == "$2" ]]; }   # version a >= version b
+open_work() { # what the builder is doing now: "master ID", "build ID" or nothing
+  python3 - "$BASE" "$UH" <<'PY' 2>/dev/null || true
+import json, os, sys
+base, home = sys.argv[1], sys.argv[2]
+try:
+    b = str(json.load(open(base + '/current.json'))['id'])
+    cfg = json.load(open(base + '/config.json'))
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(0)
+builds = str(cfg.get('builds_dir') or '~/Procurator/builds')
+m = os.path.join(home + builds[1:] if builds.startswith('~') else builds, b, 'master')
+if not b.isalnum():
+    sys.exit(0)
+if not os.path.exists(m + '/packet.json'):
+    print('build', b); sys.exit(0)
+try:
+    phase = json.load(open(m + '/state.json')).get('phase')
+except (OSError, ValueError, AttributeError):
+    phase = ''
+if phase not in ('done', 'failed', 'stopped'):
+    print('master', b)
+PY
+}
+# How the running builder has to be stopped so that an open master run survives. Builder 1.8.7 pauses the run on a normal
+# stop and carries on afterwards. An older one cancels it, and only an abrupt stop leaves it to be picked up from its last kept
+# cycle (error E22). Decided BEFORE the files are replaced: it is the builder that is running now that counts.
+STOP=normal
+plan_stop() {
+  local work v started
+  systemctl is-active --quiet procurator-builder 2>/dev/null || return 0
+  work="$(open_work)"; v="$(worker_version)"; v="${v:-0}"
+  started="$(date -d "$(systemctl show -p ActiveEnterTimestamp --value procurator-builder 2>/dev/null)" +%s 2>/dev/null || echo 0)"
+  case "$work" in
+    master*)
+      # worker.py newer than the service's start: an install that stopped half way; the one running is an older one
+      if newer_or_same "$v" 1.8.7 && (( $(stat -c %Y "$BASE/worker.py") <= started )); then
+        say "Master run ${work#master } is open. It is paused for the restart and carries on by itself."
+      else
+        STOP=abrupt
+        say "Master run ${work#master } is open, and this builder ($v) would cancel it on a normal stop. It is stopped at once instead; the run carries on by itself from its last kept cycle."
+      fi ;;
+    build*) say "Build ${work#build } is running now. The restart stops it; approve it again afterwards." ;;
+  esac
+}
+restart_builder() {
+  if [[ $STOP == abrupt ]]; then systemctl kill -s KILL procurator-builder 2>/dev/null || true; STOP=normal; fi
+  systemctl restart procurator-builder
+}
+
+# --- a browser for tests (0.3.12) ------------------------------------------------------------------------------------------------
+# Google Chrome from Google's own signed package source (Ubuntu 24.04 lets a sandbox like Chrome's start only for programs it has a
+# security profile for, and it ships one for Chrome at this path), Node 22 from NodeSource's when the box has none that is new
+# enough, and playwright-core at one pinned version, its contents checked against the hash below. All of it belongs to root: the
+# builder's user can run it, not change it. Chrome is only ever used with its sandbox on, and Ubuntu's own restriction stays on.
+BDIR=/opt/procurator-browser
+CHROME=/opt/google/chrome/chrome
+PW=$BDIR/node_modules/playwright-core
+PW_VERSION=1.64.1
+PW_SHA512='BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ=='
+BPATH=$UH/.local/bin:/usr/local/bin:/usr/bin:/bin
+WHY=""
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 "$@"; }
+node_major() { local v; v="$(PATH=$BPATH node --version 2>/dev/null)" || v=""; v="${v#v}"; v="${v%%.*}"; [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo 0; }
+browser_field() { python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))
+except (OSError, ValueError, AttributeError): pass' "$BDIR/browser.json" "$1" 2>/dev/null || true; }
+
+browser_prove() { # starts Chrome as the builder's user under the service's own restrictions; writes browser.json; sets WHY when it does not work
+  local out ours="${1:-}"
+  [[ -n "$ours" ]] || ours="$(browser_field chrome_ours)"
+  out="$(systemd-run --quiet --wait --pipe --collect --uid=$U --gid=$U -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=full \
+        -p WorkingDirectory=$UH -E PATH="$BPATH" -E HOME="$UH" /usr/bin/python3 "$BASE/worker.py" browser-check --chrome "$CHROME" --playwright "$PW" --json 2>&1 </dev/null)" || true
+  WHY="$(python3 - "$BDIR/browser.json" "$ours" "$PW_VERSION" 3<<<"$out" <<'PY'
+import json, os, sys, time
+path, ours, pw = sys.argv[1:4]
+text = open(3).read()
+line = [l for l in text.splitlines() if l.startswith('BROWSER-CHECK ')]
+try:
+    b = json.loads(line[-1][14:])
+except (IndexError, ValueError):
+    b = {'ok': False, 'why': 'The proof gave no answer: ' + (' '.join(text.split())[-400:] or 'nothing was printed')}
+b.update({'chrome_ours': ours == 'True', 'playwright_version': pw, 'proved_at': int(time.time())})
+tmp = path + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(b, f, indent=2)
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+print('' if b.get('ok') is True else b.get('why') or 'no reason given')
+PY
+)" || WHY="browser.json could not be written in $BDIR."
+  [[ -z "$WHY" ]]
+}
+
+browser_on() { # installs what is missing, then proves it. Returns 1 with WHY set; the builder works on without a browser
+  local arch free tmp ours major
+  WHY=""
+  arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  [[ "$arch" == amd64 ]] || { WHY="Google makes Chrome for Linux servers with an amd64 processor only, and this one is $arch."; return 1; }
+  newer_or_same "$(worker_version)" 1.8.7 || { WHY="The builder here is $(worker_version), and the browser needs 1.8.7. Run this installer without options first: it updates the builder, and an open master run carries on."; return 1; }
+  ours="$(browser_field chrome_ours)"
+  if [[ ! -x $CHROME ]] || (( $(node_major) < 20 )); then
+    free="$(df --output=avail -k /opt 2>/dev/null | tail -n 1 | tr -d ' ')"
+    [[ "$free" =~ ^[0-9]+$ ]] && (( free > 1500000 )) || { WHY="This needs 1.5 GB of free disk space, and there is less."; return 1; }
+  fi
+  install -d -m 755 /etc/apt/keyrings
+  if [[ ! -x $CHROME ]]; then
+    curl -fsSL --retry 3 https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google-chrome.asc || { WHY="Google's signing key could not be downloaded."; return 1; }
+    chmod 644 /etc/apt/keyrings/google-chrome.asc
+    printf 'repo_add_once="false"\nrepo_reenable_on_distupgrade="false"\n' > /etc/default/google-chrome   # the package would add its source a second time
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
+    ours=True
+  fi
+  major="$(node_major)"
+  if (( major < 20 )); then
+    curl -fsSL --retry 3 https://deb.nodesource.com/gpgkey/nodesource.gpg.key -o /etc/apt/keyrings/nodesource.asc || { WHY="NodeSource's signing key could not be downloaded."; return 1; }
+    chmod 644 /etc/apt/keyrings/nodesource.asc
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  fi
+  apt_get update -qq >/dev/null 2>&1 || { WHY="apt-get update did not finish. Run it by hand to see why."; return 1; }
+  [[ -x $CHROME ]] || apt_get install -y -qq google-chrome-stable >/dev/null 2>&1 || { WHY="Google Chrome could not be installed. By hand, to see why: apt-get install google-chrome-stable"; return 1; }
+  (( major >= 20 )) || apt_get install -y -qq nodejs >/dev/null 2>&1 || { WHY="Node 22 could not be installed. By hand, to see why: apt-get install nodejs"; return 1; }
+  (( $(node_major) >= 20 )) || { WHY="Node $(node_major) comes first on the builder's PATH, and Playwright needs 20 or newer."; return 1; }
+  apt_get install -y -qq fonts-liberation fonts-noto-color-emoji >/dev/null 2>&1 || say "  The fonts did not install; pages may look different here."
+  if ! grep -q "\"version\": \"$PW_VERSION\"" $PW/package.json 2>/dev/null; then
+    tmp="$(mktemp -d)"
+    curl -fsSL --retry 3 "https://registry.npmjs.org/playwright-core/-/playwright-core-$PW_VERSION.tgz" -o "$tmp/pw.tgz" || { rm -rf "$tmp"; WHY="playwright-core $PW_VERSION could not be downloaded from npm."; return 1; }
+    [[ "$(python3 -c 'import base64,hashlib,sys; print(base64.b64encode(hashlib.sha512(open(sys.argv[1],"rb").read()).digest()).decode())' "$tmp/pw.tgz")" == "$PW_SHA512" ]] \
+      || { rm -rf "$tmp"; WHY="playwright-core $PW_VERSION from npm is not the file this installer knows. Nothing of it was used."; return 1; }
+    rm -rf $PW; install -d -m 755 $BDIR $BDIR/node_modules $PW
+    tar -xzf "$tmp/pw.tgz" -C $PW --strip-components=1 --no-same-owner && chown -R root:root $BDIR && chmod -R u+rwX,go+rX,go-w $BDIR || { rm -rf "$tmp"; WHY="playwright-core could not be unpacked in $BDIR."; return 1; }
+    rm -rf "$tmp"
+  fi
+  browser_prove "${ours:-False}"
+}
+browser_words() { echo "Chrome $("$CHROME" --version 2>/dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1) · Playwright $PW_VERSION · Node $(PATH=$BPATH node --version 2>/dev/null)"; }
+
+if [[ "${1:-}" == "--browser" ]]; then
+  id $U >/dev/null 2>&1 && [[ -f $BASE/worker.py ]] || fail "Install the builder first (run this script without options)."
+  case "${2:-}" in
+    on)
+      say "A browser for tests on this box (Google Chrome, Node, Playwright; a few minutes)"
+      browser_on || fail "$WHY The builder works on without a browser. To take away what was installed: sudo bash $0 --browser off"
+      say "On: $(browser_words). It started with its sandbox on and used a test page."
+      echo "  Builds and master runs use it from their next cycle. Nothing needs restarting."
+      exit 0 ;;
+    off)
+      ours="$(browser_field chrome_ours)"
+      rm -rf $BDIR
+      if [[ "$ours" == True ]]; then
+        apt_get purge -y -qq google-chrome-stable >/dev/null 2>&1 || say "  Chrome did not uninstall; by hand: apt-get purge google-chrome-stable"
+        rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/keyrings/google-chrome.asc /etc/default/google-chrome
+      fi
+      say "Browser off. Playwright's folder$([[ "$ours" == True ]] && echo ' and Chrome are' || echo ' is') gone. Node and the fonts stay (other tools may use them)."
+      exit 0 ;;
+    status)
+      [[ -f $BDIR/browser.json ]] || { say "No browser on this box. Turn it on: sudo bash $0 --browser on"; exit 1; }
+      if browser_prove; then say "Browser: $(browser_words). It started with its sandbox on and used a test page just now."; exit 0; fi
+      say "Browser: not usable. $WHY"; exit 1 ;;
+    *) fail "Use --browser on, --browser off or --browser status." ;;
+  esac
 fi
 
 if [[ "${1:-}" == "--terminal" ]]; then
@@ -111,10 +280,13 @@ WantedBy=multi-user.target"
   esac
 fi
 
+# 0.3.12: an update knows the server from the box's own settings
+[[ -n "$HOST" ]] || HOST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["relay"][-1])' $BASE/config.json 2>/dev/null)" || HOST=""
 [[ -n "$HOST" ]] || fail "Which droplet? Run as: PROCURATOR_HOST=root@<your PROCURATOR droplet> bash $0"
 [[ "$HOST" == *@* ]] || HOST="root@$HOST"
+NEWBOX=yes; [[ ! -f /etc/systemd/system/procurator-builder.service ]] || NEWBOX=no
 
-say "1/7 Packages and the firewall"
+say "1/8 Packages and the firewall"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git openssh-client python3 tmux curl ca-certificates ufw >/dev/null
@@ -132,20 +304,21 @@ ufw default allow outgoing >/dev/null
 ufw --force enable >/dev/null
 echo "  git · gh · python3 · tmux$(command -v ttyd >/dev/null && echo ' · ttyd') · firewall: SSH in, nothing else"
 
-say "2/7 The user $U (no sudo)"
+say "2/8 The user $U (no sudo)"
 id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
 install -d -o $U -g $U -m 700 $UH/.ssh $UH/Procurator $BASE $BASE/logs $UH/Procurator/builds
 sudo -u $U git config --global user.name >/dev/null || sudo -u $U git config --global user.name "PROCURATOR workbench"
 sudo -u $U git config --global user.email >/dev/null || sudo -u $U git config --global user.email "workbench@procurator.invalid"
 
-say "3/7 Claude Code for $U (it runs on your Claude plan)"
+say "3/8 Claude Code for $U (it runs on your Claude plan)"
 if [[ ! -x $UH/.local/bin/claude ]]; then
   sudo -u $U -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash' >/dev/null 2>&1 || fail "The Claude Code installer did not finish. Try by hand: sudo -u $U -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
 fi
 CLAUDE=$UH/.local/bin/claude
 sudo -u $U -H $CLAUDE --version >/dev/null 2>&1 && echo "  $(sudo -u $U -H $CLAUDE --version 2>/dev/null | head -1)" || fail "claude did not run for $U."
 
-say "4/7 The builder in $BASE"
+say "4/8 The builder in $BASE"
+[[ $NEWBOX == yes ]] || plan_stop
 base64 -d > $BASE/worker.py.new <<'WORKER_B64'
 __WORKER_B64__
 WORKER_B64
@@ -177,11 +350,23 @@ print('  config: %s (allowed repos: %s)' % (p, ', '.join(c['repos']) or 'none ye
 PY
 chown $U:$U $BASE/config.json
 
-say "5/7 The builder's key"
+say "5/8 The builder's key"
 PUB=$(awk '{print $1" "$2}' $KEY.pub)
 echo "  $KEY.pub"
 
-say "6/7 The service procurator-builder"
+say "6/8 A browser for tests"
+if [[ "${PROCURATOR_BROWSER:-}" == off ]]; then
+  echo "  left out (PROCURATOR_BROWSER=off). Later: sudo bash $0 --browser on"
+elif [[ $NEWBOX == no && ! -f $BDIR/browser.json ]]; then
+  echo "  none on this box. To give it one: sudo bash $0 --browser on"
+elif browser_on; then
+  echo "  $(browser_words): it started with its sandbox on and used a test page"
+else
+  say "  No browser for now: $WHY"
+  echo "  Everything else works without it. To try again: sudo bash $0 --browser on"
+fi
+
+say "7/8 The service procurator-builder"
 unit procurator-builder "[Unit]
 Description=PROCURATOR-X builder (workbench box)
 After=network-online.target
@@ -200,11 +385,11 @@ ProtectSystem=full
 [Install]
 WantedBy=multi-user.target"
 systemctl enable procurator-builder >/dev/null
-systemctl restart procurator-builder
+restart_builder
 sleep 2
 systemctl is-active --quiet procurator-builder && echo "  running (it connects once the key is registered)" || echo "  not running yet: journalctl -u procurator-builder"
 
-say "7/7 What you do next"
+say "8/8 What you do next"
 cat <<NEXT
 
   1. Register this box's key with your PROCURATOR server. On that server's console (your provider's web console, or

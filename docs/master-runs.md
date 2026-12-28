@@ -49,29 +49,67 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
 
 | Section | What it holds |
 |---|---|
-| front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles) |
+| front matter | `repo`, `base`, `builder: workbench`, `model` (Claude Code model for cycles), `needs: browser` when a check or test opens a page in a real browser (0.3.12) |
 | `## Goals` | `- g1: …` end states in plain words (1–12 goals) |
 | `## Checks` | `### g1 01-name` and a `sh` block: commands that exit 0 when the goal is met. **Yours** for the first lab runs; leave the section out and the planner drafts them for you to approve (`/masterapprove ID DIGEST`) |
-| `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them |
+| `## Objectives` | optional: `- o1 [g1]: …` the first slices. Without them the planner writes them. Name only the goals whose checks the objective makes pass; what closes the whole (an index, a clean-up) is best a goal of its own, with one objective, the last |
 | `## Scope` | `may change:` paths, `never change:` paths. `.procurator/master/` is always frozen |
 | `## Rigor` | clean passes (2), reruns (3), coverage bar or off, mutation on/off, adversarial on/off, reviewer api/box, `lab: required` to enroll the project in the lab (T7, [lab-incidents.md](lab-incidents.md); off when absent) |
 | `## Limits` | share of each plan window (50%), window (5h), quiet hours (`22:00-06:00` or off), timezone, cycles, days, attempts (3), stall (5), cycle minutes |
 | `## Ask` | what the run decides itself and what it must ask |
+
+**Reference files (0.3.11).** A plan can take files from your library along (`references: [lib_…]` in the front matter, or ask the assistant to use files you sent in the chat). They are listed in the review, covered by your approval, fetched once to `builds/<id>/reference/` on the box, and every session of the run (the planner and each cycle) may read them. See "Reference files" in `docs/builds.md`.
+
+**What the plan needs (0.3.12).** `needs: browser` says that a goal check or test opens a page in a real browser. A check that names one (Playwright, Puppeteer, Chrome) counts as saying so; `needs: none` says it only mentions it. The review names the box's browser, or nothing is prepared and you read the command that turns it on (`docs/install.md`, section 6). In a check, use what the box provides and answer the page yourself, so that no real site is touched:
+
+```sh
+node - <<'JS'
+const {chromium} = require(process.env.PROCURATOR_PLAYWRIGHT_PATH || 'playwright-core');
+(async () => {
+  const browser = await chromium.launch({headless: true, chromiumSandbox: true, executablePath: process.env.PROCURATOR_TEST_CHROME});
+  const page = await browser.newPage();
+  await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: require('fs').readFileSync('site/index.html', 'utf8')}));
+  await page.goto('https://site.invalid/');
+  if (await page.textContent('h1') !== 'Hola') process.exitCode = 1;
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });
+JS
+```
 
 ## 3. Start it and follow it
 
 - In the messenger: hand the assistant the MASTER.md (tool `master_prepare`). You get one **MASTER RUN REVIEW** with the
   goals, your checks, scope, limits and the starting commit, and approve it with `/buildapprove ID HASH`. That approval
   covers the whole run: goals, checks, limits and starting commit are fixed by it.
-- `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall) ·
-  `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective) ·
+- `/masterstatus ID` · `/masterpause ID` · `/masterresume ID` · `/mastercontinue ID` (after a stall; `/mastercontinue ID o11` takes o11 next) ·
+  `/masterextend ID cycles 50` or `days 7` · `/masteranswer ID o3 <answer>` (a parked objective; `done` accepts it as it is) ·
   `/masterapprove ID DIGEST` / `/masterredraft ID <what to change>` (drafted checks) · `/buildcancel ID` stops it.
 - **A goal check that is wrong or broken** (0.3.10): `/masterredraft ID <what is wrong>` also works while the run is under way. The planner
   writes the whole set again, the run asks you to approve it (`/masterapprove ID DIGEST`), and only then does it replace the
   frozen one. If no draft is usable, or three in a row are not approved, the run goes on with the checks it had.
+- **When an objective is complete** (0.3.13): the agent says `DONE:`, and the goal checks decide. When only checks that other open objectives
+  name too still fail, its part is done and it closes; the last objective that names the goal answers for its checks. When a check of its
+  own fails, it stays open, the agent is told which one and what the check said, and after the plan's attempts you are asked about the check.
+  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: the frozen checks all have to pass before the run ends.
+- **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or
+  an objective of the plan, says that this folder should be gone from the branch, a check of that goal that passes without the folder counts as
+  passing, and the run takes the folder off in the last step, before the final tests. The journal and the checks stay on the box.
+- **Time.** One goal check may take 10 minutes (0.3.12; it was 2). A longer one: `"master": {"check_timeout_s": 900}` in the builder's `config.json`,
+  then a restart of the builder. A check that is cut off counts as not passing and the journal says that it was cut off.
+- **When something is missing on the box** (0.3.12): a goal check that stops because there is no browser, or a program such as `php` is not
+  installed, is asked about as soon as it shows, at the start of the run for most. Objectives that wait on such checks alone are parked;
+  the rest goes on. When the browser or the program is there, the run goes on with them by itself. A missing package (`npm`, `pip`) is
+  only told to the agent.
+- **When other files must change too** (0.3.12): the run never touches a file outside `may change:`. It asks: a **SCOPE CHANGE** message with the
+  exact paths, the reason and `/masterapprove ID CODE`. The code is over exactly those paths. `/masteranswer ID o9 <what to do instead>`
+  refuses it, and a "yes" in words allows nothing. `never change:` always wins, and git's folder, the run's own files and key files cannot
+  be asked for. The report lists what you added.
+- **Updating or restarting the box** (0.3.12) pauses the run; it goes on by itself. Until builder 1.8.6 a normal stop cancelled it.
 - **When GitHub refuses the run's branch** (0.3.10), the run stops and says why. A run that adds a file under
   `.github/workflows/` needs the box's token to have the **Workflows** permission for that repository; without it GitHub
   refuses the upload. Change the token on GitHub, then `/mastercontinue ID`.
+- `/masterstatus ID` starts with what the run is doing **now** and since when (0.3.12): the cycle and its objective, the tests, the final review; or that it
+  sleeps, waits for your answer, or that the box has not been heard from for five minutes. The journal only gets a line when a cycle ends.
 - Once a day: a short digest of the day, and a reminder for each parked objective.
 - The dashboard's Builds tab shows a **Master run** card: phase, cycles kept and discarded, goal checks passing,
   agent time used in the window, sleeping and why, and each objective.
@@ -86,12 +124,13 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
    gate: frozen paths untouched; no test deleted, skipped or stripped of assertions unless the objective says so; no
    goal check that passed now fails; no new test failure against the baseline. Pass: the cycle is kept (one commit,
    pushed). Fail: discarded whole, the attempt counted; after 3 attempts the objective is **parked** with a question and
-   the run goes on. A cycle that reports `BLOCKED:` is parked at once.
+   the run goes on. A cycle that reports `BLOCKED:` is parked at once, also when its work was kept.
 3. **Governor** before every cycle: paused, plan-limit sleep, quiet hours, the run's share of the window, cycle and day
-   limits (asks), five cycles in a row without progress (asks).
+   limits (asks), five cycles in a row without progress (asks). Progress is a goal check that passes or an objective that closes; when an
+   objective is parked with a question for you, the next one starts its own count (0.3.13).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
-   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal (a failure the judge
-   accepts becomes an objective, and its test joins the suite); T6 mutation (if set). Any finding becomes an objective
+   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal; T6 mutation (if set);
+   T7 the lab (if enrolled); T8 GitHub's own checks on the same commit (0.3.14). Any finding becomes an objective
    and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
    Every check ends **passed**, **failed**, **incomplete** or **disabled** (not asked for by the plan). A pass is clean
    only when every check the plan asked for passed: a missing coverage or mutation command, a missing score, a timeout,
@@ -106,6 +145,17 @@ See `config/MASTER.example.md` (it targets the fixture repository in `fixtures/x
    passes on it. Just before the pull request the branch head on GitHub is read again: a different head is **STALE**, and
    the result keeps naming the commit that was tested. A restart during publication finds the pull request it already
    made and runs no pass again (X-LAB packet 02).
+   **T5, when tests fail** (0.3.14): they stay on the branch and the run goes on until they pass. A second reader (the droplet's API, or
+   another model on the box) judges each one; "wrong" always takes the reader on the box, who has the test itself. The ones it finds right
+   become objectives of about five tests, under the usual rule that a test is never deleted or weakened. The ones it finds wrong are
+   corrected or removed in a cycle that may touch nothing else: one that touches another test is discarded. The agent can object once more
+   with `WRONG TEST: <name>: <why>`; the second reader decides again. No answer counts as right. Which tests failed comes from the JUnit
+   report (`add-repo --test-report`), or else from what the test program prints. When neither says, one objective settles them all by the
+   same rules. What the session wrote is also kept as `adversarial-N.patch` in the run's folder.
+   **T8** needs nothing when the repository is public. For a private one, give the box's token **Actions: read** (with **write** it can run a
+   failed check once more, to tell chance from fault); without it T8 is off and the report says so. It waits up to an hour
+   (`"master": {"ci_wait_s": 3600}`); checks still running then are "incomplete", never a pass. A check that fails after three rounds of
+   work is a question to you.
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)

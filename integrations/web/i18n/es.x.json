@@ -2,6 +2,16 @@
  "language": "es",
  "about": "PROCURATOR-X words, read beside es.json by i18n.py and i18n.mjs of PROCURATOR 0.58.8 or later",
  "lines": {
+  "Last cycles:": "Últimos ciclos:",
+  "Its part is done.": "Su parte está hecha.",
+  "It asks the owner.": "Le pregunta a usted.",
+  "Waiting for your answer:": "Espera su respuesta:",
+  "The run still waits for your answer:": "La ejecución todavía espera su respuesta:",
+  "Nothing was sent: your answer is missing.": "No se envió nada: falta su respuesta.",
+  "Nothing was sent: say which objective you answer.": "No se envió nada: diga a qué objetivo responde.",
+  "Nothing was sent: no objective of this run waits for an answer now.": "No se envió nada: ningún objetivo de esta ejecución espera una respuesta ahora.",
+  "No master run is open.": "No hay ninguna ejecución maestra abierta.",
+  "No build is open.": "No hay ningún build abierto.",
   "While it runs: one line per day; a parked objective asks you (/masteranswer); /masterpause, /masterresume, /buildnote steer it; /buildcancel stops it.": "Mientras trabaja: una línea por día; un objetivo en espera le pregunta (/masteranswer); /masterpause, /masterresume y /buildnote la dirigen; /buildcancel la detiene.",
   "Before the PR opens: its acceptance checks run, the tests run, and a second agent reviews the diff; failures go back to it first.": "Antes de abrir el PR: se ejecutan sus comprobaciones de aceptación y las pruebas, y un segundo agente revisa los cambios; si algo falla, vuelve primero al agente.",
   "Before the PR opens: its acceptance checks run, the tests run, and no second agent reviews it (review: off).": "Antes de abrir el PR: se ejecutan sus comprobaciones de aceptación y las pruebas; ningún segundo agente lo revisa (review: off).",
@@ -40,7 +50,19 @@
   "Verification: verified — the tests passed at this commit and the review approved": "Verificación: verificado — las pruebas pasaron en este commit y la revisión lo aprobó",
   "Verification: verified — the tests passed at this commit, every acceptance check passed and the review approved": "Verificación: verificado — las pruebas pasaron en este commit, pasaron todas las comprobaciones de aceptación y la revisión lo aprobó",
   "I read this repository first: its overview": "Leí primero este repositorio: su resumen",
-  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió"
+  "I have not read this repository: the reading service did not answer": "No he leído este repositorio: el servicio de lectura no respondió",
+  "If other files must change too, it asks you with the exact paths (SCOPE CHANGE) and leaves them alone until you approve.": "Si también hay que cambiar otros archivos, le pregunta con las rutas exactas (CAMBIO DE ALCANCE) y no los toca hasta que usted lo apruebe.",
+  "The run goes on with the other work meanwhile.": "Mientras tanto, la ejecución sigue con el resto del trabajo.",
+  "It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.": "No los toca hasta que usted decida; mientras tanto, la ejecución sigue con los demás objetivos.",
+  "Allow exactly these files with the entire plain-text line:": "Permita exactamente estos archivos enviando la línea completa:",
+  "Needs: a browser. No builder that allows this repository has one now; it waits until one does.": "Necesita: un navegador. Ahora ninguna máquina que permita este repositorio tiene uno; espera hasta que alguna lo tenga.",
+  "Now: getting the repository ready, less than a minute": "Ahora: preparando el repositorio, menos de un minuto",
+  "Now: Claude Code is planning the run, less than a minute": "Ahora: Claude Code está planificando la ejecución, menos de un minuto",
+  "Now: Claude Code is rewriting the goal checks, less than a minute": "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto",
+  "Now: running the tests, less than a minute": "Ahora: ejecutando las pruebas, menos de un minuto",
+  "Now: running the goal checks, less than a minute": "Ahora: ejecutando las comprobaciones, menos de un minuto",
+  "Now: writing the report and the pull request, less than a minute": "Ahora: escribiendo el informe y el pull request, menos de un minuto",
+  "Now: waiting for your answer (its question is above in this chat)": "Ahora: esperando su respuesta (la pregunta está más arriba en este chat)"
  },
  "heads": {
   "BUILD REVIEW": "REVISIÓN DE BUILD",
@@ -50,7 +72,8 @@
   "BUILD QUESTION": "PREGUNTA DEL BUILD",
   "BUILD STILL WAITING": "EL BUILD SIGUE ESPERANDO",
   "MASTER RUN REVIEW": "REVISIÓN DE EJECUCIÓN MAESTRA",
-  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA"
+  "MASTER RUN QUESTION": "PREGUNTA DE LA EJECUCIÓN MAESTRA",
+  "SCOPE CHANGE": "CAMBIO DE ALCANCE"
  },
  "labels": {
   "Repo": "Repositorio",
@@ -67,7 +90,9 @@
   "The agent asked": "El agente preguntó",
   "You decided": "Usted decidió",
   "You wrote": "Usted escribió",
-  "Not answered in time": "Sin respuesta a tiempo"
+  "Not answered in time": "Sin respuesta a tiempo",
+  "Why, in the agent's words": "Motivo, en palabras del agente",
+  "Still never changed": "Sigue sin poder cambiarse"
  },
  "items": {
   "adversarial tests": "pruebas adversariales"
@@ -122,8 +147,8 @@
    "Límite de tiempo: {n} min"
   ],
   [
-   "While it works: I message you its progress; /buildnote {id} <text> steers it, and if it needs a decision it stops and asks you.",
-   "Mientras trabaja: le envío los avances; /buildnote {id} <texto> lo dirige, y si necesita una decisión se detiene y le pregunta."
+   "While it works: I message you its progress; /buildnote {id} YOUR WORDS steers it, and if it needs a decision it stops and asks you.",
+   "Mientras trabaja: le envío los avances; /buildnote {id} SUS PALABRAS lo dirige, y si necesita una decisión se detiene y le pregunta."
   ],
   [
    "What happens: the builder clones the repo into a fresh folder, runs {agent} with your own subscription on branch {branch}, runs the test command saved in that machine's builder settings, and opens a DRAFT pull request for you to review. Nothing is merged or deployed, and secrets are blocked from the change.",
@@ -186,12 +211,12 @@
    "Build {id} · {agent} en {repo}:"
   ],
   [
-   "Steer: /buildnote {id} <text> · Log: /buildlog {id2}",
-   "Dirigir: /buildnote {id} <texto> · Registro: /buildlog {id2}"
+   "Steer: /buildnote {id} YOUR WORDS · Log: /buildlog {id2}",
+   "Dirigir: /buildnote {id} SUS PALABRAS · Registro: /buildlog {id2}"
   ],
   [
-   "Steer: /buildnote {id} <text> · Stop: /buildcancel {id2}",
-   "Dirigir: /buildnote {id} <texto> · Detener: /buildcancel {id2}"
+   "Steer: /buildnote {id} YOUR WORDS · Stop: /buildcancel {id2}",
+   "Dirigir: /buildnote {id} SUS PALABRAS · Detener: /buildcancel {id2}"
   ],
   [
    "{agent} needs your decision:",
@@ -378,12 +403,12 @@
    "LA EJECUCIÓN MAESTRA {id} le necesita ({title}):"
   ],
   [
-   "Answer: /masteranswer {id} {o} <your answer>",
-   "Responder: /masteranswer {id} {o} <su respuesta>"
+   "Answer: /masteranswer {id} {o} YOUR ANSWER",
+   "Responder: /masteranswer {id} {o} SU RESPUESTA"
   ],
   [
-   "Answer: /masteranswer {id} <objective> <answer> · Status: /masterstatus {id2}",
-   "Responder: /masteranswer {id} <objetivo> <respuesta> · Estado: /masterstatus {id2}"
+   "The questions, and the line that answers each: /masterstatus {id}",
+   "Las preguntas, y la línea que responde cada una: /masterstatus {id}"
   ],
   [
    "Reminder: master run {id} ({title}) has {n} parked objective(s): {list}.",
@@ -492,6 +517,326 @@
   [
    "I have not read this repository: {why}",
    "No he leído este repositorio: {why}"
+  ],
+  [
+   "Reference files ({n}, {size} in all): copied to the builder for this build, where the agent reads them. This approval covers exactly these files.",
+   "Archivos de referencia ({n}, {size} en total): se copian al builder para este build, donde el agente los lee. Esta aprobación cubre exactamente estos archivos."
+  ],
+  [
+   "Needs: a browser. {b} has {v}.",
+   "Necesita: un navegador. {b} tiene {v}."
+  ],
+  [
+   "Note: the plan names a browser, and {b} has not said whether it has one.",
+   "Nota: el plan menciona un navegador, y {b} no ha dicho si tiene uno."
+  ],
+  [
+   "Objective {o} asks to change files your plan does not allow:",
+   "El objetivo {o} pide cambiar archivos que su plan no permite:"
+  ],
+  [
+   "Or say what to do instead: /masteranswer {id} {o} YOUR ANSWER",
+   "O diga qué hacer en su lugar: /masteranswer {id} {o} SU RESPUESTA"
+  ],
+  [
+   "Scope change approved for master run {id}: it may now change {paths} too.",
+   "Cambio de alcance aprobado para la ejecución maestra {id}: ahora también puede cambiar {paths}."
+  ],
+  [
+   "• {p} (the whole folder)",
+   "• {p} (toda la carpeta)"
+  ],
+  [
+   "• {p} (every file that matches)",
+   "• {p} (todos los archivos que coincidan)"
+  ],
+  [
+   "Now: no word from the box for {t} min. It reports every minute while the builder runs.",
+   "Ahora: sin noticias del servidor de trabajo desde hace {t} min. Informa cada minuto mientras el builder funciona."
+  ],
+  [
+   "Now: sleeping until {t}: {why}",
+   "Ahora: durmiendo hasta las {t}: {why}"
+  ],
+  [
+   "Now: getting the repository ready, {t} min",
+   "Ahora: preparando el repositorio, {t} min"
+  ],
+  [
+   "Now: getting the repository ready, less than a minute of at most {m}",
+   "Ahora: preparando el repositorio, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: getting the repository ready, {t} min of at most {m}",
+   "Ahora: preparando el repositorio, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min",
+   "Ahora: Claude Code está planificando la ejecución, {t} min"
+  ],
+  [
+   "Now: Claude Code is planning the run, less than a minute of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is planning the run, {t} min of at most {m}",
+   "Ahora: Claude Code está planificando la ejecución, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, less than a minute of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is rewriting the goal checks, {t} min of at most {m}",
+   "Ahora: Claude Code está reescribiendo las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), less than a minute of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: Claude Code is working on {o} (cycle {n}), {t} min of at most {m}",
+   "Ahora: Claude Code está trabajando en {o} (ciclo {n}), {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min",
+   "Ahora: ejecutando las pruebas, {t} min"
+  ],
+  [
+   "Now: running the tests, less than a minute of at most {m}",
+   "Ahora: ejecutando las pruebas, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the tests, {t} min of at most {m}",
+   "Ahora: ejecutando las pruebas, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min",
+   "Ahora: ejecutando las comprobaciones, {t} min"
+  ],
+  [
+   "Now: running the goal checks, less than a minute of at most {m}",
+   "Ahora: ejecutando las comprobaciones, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: running the goal checks, {t} min of at most {m}",
+   "Ahora: ejecutando las comprobaciones, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute",
+   "Ahora: revisión final, pase {n}, menos de un minuto"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min",
+   "Ahora: revisión final, pase {n}, {t} min"
+  ],
+  [
+   "Now: final review, pass {n}, less than a minute of at most {m}",
+   "Ahora: revisión final, pase {n}, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: final review, pass {n}, {t} min of at most {m}",
+   "Ahora: revisión final, pase {n}, {t} min, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min",
+   "Ahora: escribiendo el informe y el pull request, {t} min"
+  ],
+  [
+   "Now: writing the report and the pull request, less than a minute of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, menos de un minuto, de {m} como máximo"
+  ],
+  [
+   "Now: writing the report and the pull request, {t} min of at most {m}",
+   "Ahora: escribiendo el informe y el pull request, {t} min, de {m} como máximo"
+  ],
+  [
+   "Master run {id} made no progress in {n} cycles.",
+   "La ejecución maestra {id} no avanzó en {n} ciclos."
+  ],
+  [
+   "It works on {o}: {t}",
+   "Trabaja en {o}: {t}"
+  ],
+  [
+   "Still failing: {list}",
+   "Todavía falla: {list}"
+  ],
+  [
+   "Cycle {n} ({o}): kept. Checks {a}/{b}.",
+   "Ciclo {n} ({o}): conservado. Comprobaciones {a}/{b}."
+  ],
+  [
+   "Cycle {n} ({o}): kept, objective done. Checks {a}/{b}.",
+   "Ciclo {n} ({o}): conservado, objetivo cumplido. Comprobaciones {a}/{b}."
+  ],
+  [
+   "Cycle {n} ({o}): nothing changed.",
+   "Ciclo {n} ({o}): sin cambios."
+  ],
+  [
+   "Cycle {n} ({o}): nothing more to change.",
+   "Ciclo {n} ({o}): no queda nada por cambiar."
+  ],
+  [
+   "Cycle {n} ({o}): discarded: no change",
+   "Ciclo {n} ({o}): descartado: sin cambios"
+  ],
+  [
+   "Cycle {n} ({o}): discarded: {why}",
+   "Ciclo {n} ({o}): descartado: {why}"
+  ],
+  [
+   "Its part is done; {f} waits for {list}.",
+   "Su parte está hecha; {f} espera a {list}."
+  ],
+  [
+   "It calls itself complete, but {f} still fails.",
+   "Se da por completo, pero {f} todavía falla."
+  ],
+  [
+   "It calls itself complete, but {f} still fail.",
+   "Se da por completo, pero todavía fallan {f}."
+  ],
+  [
+   "Let it go on: /mastercontinue {id}",
+   "Para que continúe: /mastercontinue {id}"
+  ],
+  [
+   "To let it go on: /mastercontinue {id}",
+   "Para que continúe: /mastercontinue {id}"
+  ],
+  [
+   "Or tell it what to do; it goes on with your words: /buildnote {id} YOUR WORDS",
+   "O dígale qué hacer; continúa con sus palabras: /buildnote {id} SUS PALABRAS"
+  ],
+  [
+   "To tell it something: /buildnote {id} YOUR WORDS",
+   "Para decirle algo: /buildnote {id} SUS PALABRAS"
+  ],
+  [
+   "If a goal check itself is wrong: /masterredraft {id} WHAT IS WRONG",
+   "Si una comprobación está mal: /masterredraft {id} QUÉ ESTÁ MAL"
+  ],
+  [
+   "/buildcancel {id} stops it for good.",
+   "/buildcancel {id} la detiene definitivamente."
+  ],
+  [
+   "Master run {id} is waiting for your answer: nothing else is left to do until then.",
+   "La ejecución maestra {id} espera su respuesta: hasta entonces no queda nada más por hacer."
+  ],
+  [
+   "{n} more: /masterstatus {id}",
+   "{n} más: /masterstatus {id}"
+  ],
+  [
+   "Answer each one in a message of its own: /masteranswer {id} {o} YOUR ANSWER",
+   "Responda cada una en un mensaje aparte: /masteranswer {id} {o} SU RESPUESTA"
+  ],
+  [
+   "Or, when it is done as it is: /masteranswer {id} {o} done",
+   "O, si ya está cumplido así: /masteranswer {id} {o} done"
+  ],
+  [
+   "If it is done, send: /masteranswer {id} {o} done",
+   "Si está cumplido, envíe: /masteranswer {id} {o} done"
+  ],
+  [
+   "To answer in your own words: /masteranswer {id} {o} YOUR ANSWER",
+   "Para responder con sus palabras: /masteranswer {id} {o} SU RESPUESTA"
+  ],
+  [
+   "{o}: The agent calls it complete, but goal check {why} still fails. What is missing, or is the check wrong (/masterredraft {id} WHAT IS WRONG)?",
+   "{o}: El agente lo da por completo, pero la comprobación {why} todavía falla. ¿Qué falta, o está mal la comprobación (/masterredraft {id} QUÉ ESTÁ MAL)?"
+  ],
+  [
+   "{o}: Tried {n} times without a change that passes the checks. Last reason: {why}. How should I go about it?",
+   "{o}: Se intentó {n} veces sin un cambio que pase las comprobaciones. Último motivo: {why}. ¿Cómo debo hacerlo?"
+  ],
+  [
+   "Master run {id} reached its limit of {n} cycles ({k} kept). Extend it: /masterextend {id2} cycles 50, or stop it: /buildcancel {id3}",
+   "La ejecución maestra {id} llegó a su límite de {n} ciclos ({k} conservados). Amplíela: /masterextend {id2} cycles 50, o deténgala: /buildcancel {id3}"
+  ],
+  [
+   "Master run {id} reached its limit of {n} days. Extend it: /masterextend {id2} days 7, or stop it: /buildcancel {id3}",
+   "La ejecución maestra {id} llegó a su límite de {n} días. Amplíela: /masterextend {id2} days 7, o deténgala: /buildcancel {id3}"
+  ],
+  [
+   "There is no run {x}. The one that is open is {id} ({t}). Nothing was done. Send this instead:",
+   "No existe la ejecución {x}. La que está abierta es {id} ({t}). No se hizo nada. Envíe esto en su lugar:"
+  ],
+  [
+   "Which run? Put its id after the command: {list}",
+   "¿Cuál ejecución? Ponga su id después del comando: {list}"
+  ],
+  [
+   "Nothing was sent: your message is missing. Write it after the id: /buildnote {id} YOUR WORDS",
+   "No se envió nada: falta su mensaje. Escríbalo después del id: /buildnote {id} SUS PALABRAS"
+  ],
+  [
+   "To let the run go on without a message: /mastercontinue {id}",
+   "Para que continúe sin mensaje: /mastercontinue {id}"
+  ],
+  [
+   "Nothing was sent: say what is wrong with the checks, after the id: /masterredraft {id} WHAT IS WRONG",
+   "No se envió nada: diga qué está mal en las comprobaciones, después del id: /masterredraft {id} QUÉ ESTÁ MAL"
+  ],
+  [
+   "Nothing was sent: this run has no objective {o}.",
+   "No se envió nada: esta ejecución no tiene el objetivo {o}."
+  ],
+  [
+   "Nothing was sent: {o} is done already and waits for no answer.",
+   "No se envió nada: {o} ya está cumplido y no espera respuesta."
+  ],
+  [
+   "Its objectives: /masterstatus {id}",
+   "Sus objetivos: /masterstatus {id}"
+  ],
+  [
+   "{o} accepted as done in master run {id}; the run goes on with the next objective.",
+   "{o} aceptado como cumplido en la ejecución maestra {id}; continúa con el siguiente objetivo."
+  ],
+  [
+   "Continuing master run {id}, with {o} next; the box reads it within a minute.",
+   "Continuando la ejecución maestra {id}, ahora con {o}; el servidor de trabajo lo lee en un minuto."
+  ],
+  [
+   "Continuing master run {id}, with your words for the agent; the box reads them within a minute.",
+   "Continuando la ejecución maestra {id}, con sus palabras para el agente; el servidor de trabajo las lee en un minuto."
+  ],
+  [
+   "{o} is done already.",
+   "{o} ya está cumplido."
+  ],
+  [
+   "{o} waits for your answer:",
+   "{o} espera su respuesta:"
+  ],
+  [
+   "Master run {id} goes on with your words within a minute.",
+   "La ejecución maestra {id} continúa con sus palabras en un minuto."
+  ],
+  [
+   "Note kept for master run {id}; the agent reads it in its next cycle.",
+   "Nota guardada para la ejecución maestra {id}; el agente la lee en su próximo ciclo."
+  ],
+  [
+   "Build {id} ({t}) is approved and waits its turn: {repo}'s builder is busy with {x}. It starts by itself when that one ends; you do not have to send anything.",
+   "El build {id} ({t}) está aprobado y espera su turno: el equipo de {repo} trabaja en {x}. Empieza solo cuando ese termine; no tiene que enviar nada."
   ]
  ]
 }

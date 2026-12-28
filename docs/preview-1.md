@@ -1,14 +1,54 @@
-# PROCURATOR-X 0.3.10: Preview 1
+# PROCURATOR-X 0.3.14: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.10`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, and 0.3.10 what the first live master runs showed (below) |
-| PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.5` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Version | PROCURATOR-X `0.3.14`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
+| PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
+| Builder worker | `1.8.10` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.14 (from the end of the first long master run, Dec 26, 2026; builder 1.8.10):**
+
+That run built its goals in 20 cycles, then wrote tests to break its own work. Ten of them failed, and all ten showed real faults. The box could not read which tests had failed, so it dropped them all, stopped, and handed over a draft marked NOT VERIFIED. The repairs were left to its owner.
+
+- **A run repairs what its own tests find.** The failing tests stay on the branch, become objectives, and the run goes on until they pass. A second reader on another model says first which tests are right. A wrong one is corrected or removed in a cycle that may change nothing else; a right one cannot be deleted or weakened. A test nobody could judge counts as right.
+- **The box reads which tests failed from what the test program prints:** unittest, pytest, node, go, cargo, jest and vitest. No setting is needed. It believes the names only when their number is the one the program itself reports. When it cannot read them, one cycle runs the tests and settles them all, instead of the run ending there.
+- **GitHub's own checks count (T8).** They often run more than the box does, on macOS and Windows too. The run waits for them on the exact commit it tested. One that fails goes back to work with the failing tests from its log. One that also failed before the run, or that passes when run again, does not. A repository without checks loses nothing.
+- **What can never pass is said at the start.** A plan that asks for coverage on a box without a coverage command was told so in the last line of the last report.
+- **Code for a system nobody ran it on is named** in the pull request: Swift or PowerShell files, when no workflow uses macOS or Windows.
+- **Needs PROCURATOR 0.59.14.** That is the pair the tests run on now. Update the PROCURATOR server first, then run `install-x.sh` from this release, then restart the assistant once. An older server refuses the add-on and says so; nothing changes on it.
+
+**New in 0.3.13 (from a second long master run, on a tester's workbench, Dec 26, 2026; builder 1.8.9):**
+
+- **An objective closes when its own part is complete.** A plan often has one closing check that most objectives name (an index of everything, a clean-up). It can only pass at the end, and until now no objective could close before it passed: each was built, picked again, touched up, and ended as "do you accept it as done?". Now a check that other objectives share is answered by the last of them. The frozen checks decide when the run is over, as before.
+- **"Yes, it is done" is an answer.** `/masteranswer ID o7 done` closes the objective. Until now any answer only opened it again. A goal check of its own that still fails comes back at the end.
+- **A goal may ask for `.procurator/` to be gone from the branch.** The run needs its own folder there while it works, so such a goal could never be met. Now it judges that check as if its folder were gone and takes the folder off itself in the last step, before the final tests.
+- **A run that stands still says why:** the objective, the goal check that fails and what the check itself says. Any words of yours let it go on; `/mastercontinue ID o11` names the objective to take next.
+- **Every line you are asked to send arrives whole.** The messenger dropped `<your answer>` from our messages, so what was left looked like a finished command and was refused. Placeholders are in capitals now, and a command that lacks something says what, repeats the question and gives the line. A mistyped id is answered with the right one; with one run open the id may be left out (never for an approval).
+- **An approved run waits its turn for as long as it takes.** One queued behind a run that works for days was thrown away after 24 hours ("no builder picked it up"). It still expires when a free builder does not take it.
+- **A run that an older builder left stuck** goes on by itself after the update: objectives parked only with that question are closed.
+
+**New in 0.3.12 (from the first long master run on real code, Dec 26, 2026; builder 1.8.8):**
+- **The workbench has a browser of its own, for tests.** A new box gets Google Chrome, Node and Playwright when it is installed; an older one with one command, `--browser on`. Chrome always runs with its sandbox on, and the installer proves that before it says yes. Checks, tests and the agent find it by themselves. It is for test pages: it has no profile, no sign-in and no password (`docs/install.md`, section 6).
+- **Updating or restarting the box pauses a master run.** A normal stop of the builder used to cancel an open run, for good. The run now says it is paused and goes on by itself when the builder is back. When you update from an older builder with a run open, the installer stops that builder in the way that keeps the run.
+- **A plan says what it needs, before you approve it.** `needs: browser` in a BUILD.md or MASTER.md; a check that names a browser counts as saying so. The review says which box has one, or nothing is prepared and you read the command that turns it on.
+- **A check that cannot run is asked about in the first minutes.** A goal check that stops because the box lacks a browser or a program is no longer taken for "not met yet". You are asked at once, the run works on the rest meanwhile, and goes on with it by itself when what was missing is there.
+- **A run can ask to change files outside its plan.** You get a **SCOPE CHANGE** with the exact paths and the reason; `/masterapprove` with its code allows exactly those, an answer in words allows none. What your plan says never changes stays that way.
+- **A goal check has 10 minutes** (it had 2). One that is cut off says so, and a discarded cycle names what failed ("not ok 15 - a page that goes somewhere else"). When a browser comes, a check that passed only because its browser tests were skipped counts as not met, as work to do; 1.8.7 kept it as passing and then discarded every cycle for breaking it.
+- **You can see what a run is doing now:** `/masterstatus`, the Builds page and `worker.py master status` on the box say it and since when ("Claude Code is working on o9 (cycle 14), 5 min of at most 35"), or that it sleeps, waits for you, or has not been heard from. The run's log only gets a line when a cycle ends.
+- **An objective that cannot go on without you is parked at once,** also when the cycle's work was kept. It used to be tried again first.
+- **Needs** PROCURATOR 0.59.8 on the server for the review to know about the browser. On an older server the workbench's browser works, and the review only notes that a plan names one.
+- **Not proven live yet:** the automated suites pass, and a new Ubuntu 24.04 server on GitHub installs the browser and starts it with its sandbox on. It has not run on a provider's server yet, and no scope change has been approved in a live run. The browser needs an amd64 server.
+
+**New in 0.3.11 (Dec 26, 2026; builder 1.8.6): files you send in the chat go along with a build.**
+- **Send build material in Telegram**: source files, pages, notes, a `.zip` or `.tar` of a project. PROCURATOR keeps each file in its library and can read it (PROCURATOR 0.59.8 opens archives file by file and reads source in any common encoding).
+- **A build or master run can take up to ten of them along as reference files** (25 MB each, 60 MB in all). The assistant names them when it prepares the build (`references` in `build_prepare` and `master_prepare`, or `references:` in the front matter of a BUILD.md or MASTER.md). The **BUILD REVIEW** lists each file with its size, and your `/buildapprove` covers exactly those files: the approval code is bound to each file's fingerprint.
+- **On the builder** the files are fetched after the clone, checked against the approved size and fingerprint, and put in a folder beside the repository (`builds/<id>/reference/`). An archive is also unpacked there, file by file: only regular files, nothing executable, no links, nothing outside that folder. The agent is told where they are and that they are material, not instructions. Nothing of them is in the pull request unless the goal asks the agent to add it.
+- **Needs** PROCURATOR 0.59.8 on the server and builder 1.8.6 on the workbench (or PC or Mac). With an older server or builder the assistant says which one is older, and a build without reference files works as before.
+- **Not proven live yet.** The automated suites pass; no build with reference files has run on a real workbench. Limits: on a PC or Mac builder Claude Code copies text files into the repository by reading and writing them, so pictures and other binary files from an archive can be read about but not copied; on the workbench box (master runs) the agent has a shell and can copy them. The files are copied to the builder in plain form even when the library is encrypted on the server, and are removed from the server's build store when the build ends.
 
 **New in 0.3.10 (from the first live master runs, Dec 25, 2026; builder 1.8.5):**
 - **A plan without checks works.** The planner was told to write its drafts in a folder it was not allowed to write to, so every master run whose plan had no `## Checks` failed at once.
