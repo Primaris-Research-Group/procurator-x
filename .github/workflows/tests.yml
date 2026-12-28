@@ -110,7 +110,9 @@ jobs:
           python3 integrations/web/addons.py check
       - name: Core's repo-level tests
         working-directory: core
-        run: python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --no-skips --min 123
+        run: |
+          python3 ../x/.github/ci/suites.py run --name core-tests --dir tests --discover . --min 170 \
+            --allow-skip 'test_install_0592.OneAtATime.test_a_second_installer_stops_and_does_nothing=it runs the installer, which needs root; the install gate runs the real one'
       - name: builder (talks to Core's build relay)
         working-directory: core
         run: python3 ../x/.github/ci/suites.py run --name builder --dir integrations/builder --discover . --min 130

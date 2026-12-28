@@ -6,7 +6,7 @@ Preview 1 is for testers and developers who want to run real builds on their own
 | | |
 |---|---|
 | Version | PROCURATOR-X `0.3.14`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
-| PROCURATOR (Core) | `>=0.59.0 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
+| PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
 | Builder worker | `1.8.10` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
 
@@ -19,6 +19,7 @@ That run built its goals in 20 cycles, then wrote tests to break its own work. T
 - **GitHub's own checks count (T8).** They often run more than the box does, on macOS and Windows too. The run waits for them on the exact commit it tested. One that fails goes back to work with the failing tests from its log. One that also failed before the run, or that passes when run again, does not. A repository without checks loses nothing.
 - **What can never pass is said at the start.** A plan that asks for coverage on a box without a coverage command was told so in the last line of the last report.
 - **Code for a system nobody ran it on is named** in the pull request: Swift or PowerShell files, when no workflow uses macOS or Windows.
+- **Needs PROCURATOR 0.59.14.** That is the pair the tests run on now. Update the PROCURATOR server first, then run `install-x.sh` from this release, then restart the assistant once. An older server refuses the add-on and says so; nothing changes on it.
 
 **New in 0.3.13 (from a second long master run, on a tester's workbench, Dec 26, 2026; builder 1.8.9):**
 

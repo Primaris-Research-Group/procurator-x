@@ -5,7 +5,7 @@
   "channel": "preview",
   "kind": "add-on",
   "requires": {
-    "procurator": ">=0.59.0 <0.60.0",
+    "procurator": ">=0.59.14 <0.60.0",
     "layer_api": 1
   },
   "components": {

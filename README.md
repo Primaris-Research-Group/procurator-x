@@ -29,7 +29,7 @@ approved master run gets a conversation of its own, and a decision you make in o
 [open pull requests](https://github.com/Primaris-Research-Group/procurator-x/pulls); none of it is in 0.3.14. The design, and what
 each side does: `docs/two-agents.md`.
 
-It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.59.0 <0.60.0`, layer interface 1), and it only adds files:
+It is an add-on, not a separate assistant. It needs a PROCURATOR box in its range (`requires` in `integrations/web/addons/x.json`: core `>=0.59.14 <0.60.0`, layer interface 1), and it only adds files:
 the builds connector, the Builds tab, the build-action channel, the master-run orchestrator and the builder worker.
 
 ## Install

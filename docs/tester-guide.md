@@ -13,7 +13,7 @@ It is the most useful thing you can send back. A blank run sheet: `docs/run-shee
 
 | Item | Detail |
 |---|---|
-| A PROCURATOR droplet | Core `>=0.59.0 <0.60.0`, installed and through its setup page (Core's README). 8 GB of memory. `sudo procurator version` shows the release |
+| A PROCURATOR droplet | Core `>=0.59.14 <0.60.0`, installed and through its setup page (Core's README). 8 GB of memory. `sudo procurator version` shows the release |
 | A second droplet for the workbench box | 4 vCPU, 8 GB, Ubuntu 24.04. Not the PROCURATOR droplet: the installer refuses to run there |
 | Each droplet's console | Your provider's web console (DigitalOcean: the droplet's **Console**) or SSH. No other computer needs root SSH to the droplet |
 | A Claude Pro or Max plan | Claude Code on the box runs on your plan. No API key is ever put on the box |

@@ -6,7 +6,7 @@ PROCURATOR-X adds code builds and master runs to a PROCURATOR server. This page 
 
 | Item | For | Note |
 |---|---|---|
-| A PROCURATOR server, release 0.59.0 or newer (below 0.60) | The assistant itself | Install it with PROCURATOR Core's guide and finish its setup page. 8 GB of memory for PROCURATOR-X. `sudo procurator version` shows the release |
+| A PROCURATOR server, release 0.59.14 or newer (below 0.60) | The assistant itself | Install it with PROCURATOR Core's guide and finish its setup page. 8 GB of memory for PROCURATOR-X. `sudo procurator version` shows the release |
 | A second server: the workbench box | Where Claude Code builds and tests | Ubuntu 24.04, 4 vCPU, 8 GB. It must be a separate server: its installer refuses to run on the PROCURATOR server |
 | A Claude Pro or Max plan | Claude Code on the workbench box | No API key is ever put on the box; the builder refuses to start an agent if one appears |
 | A GitHub account and a fine-grained token | The repositories the box may work on | Contents and Pull requests: read and write. **No Workflows permission.** Limit it to those repositories |
