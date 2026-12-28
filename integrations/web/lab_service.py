@@ -200,6 +200,9 @@ class PoolProvider(Provider):
     name = 'pool'
     OPS = ('provision', 'health', 'reset', 'run', 'collect', 'destroy', 'list')
     MAX_REPLY = 96 * 1024 * 1024
+    # How long each operation may take on real machines (0.3.15; it was 60 s for all, less than a machine needs to start, and a run was
+    # given up after a minute whatever its own limit was). A run has its job's time and the way there and back on top.
+    PATIENCE = {'provision': 420.0, 'health': 150.0, 'collect': 240.0, 'destroy': 200.0}
 
     def __init__(self, socket_path, paid=False, timeout_s=60.0, pool_name='pool'):
         self.path, self.paid, self.timeout, self.name = socket_path, bool(paid), float(timeout_s), 'pool:' + pool_name
@@ -212,7 +215,7 @@ class PoolProvider(Provider):
         req = json.dumps({'v': 1, 'op': op, 'args': args}, sort_keys=True).encode() + b'\n'
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.settimeout(self.timeout)
+                s.settimeout(self.patience(op, args))
                 s.connect(self.path)
                 s.sendall(req)
                 s.shutdown(socket.SHUT_WR)
@@ -237,6 +240,11 @@ class PoolProvider(Provider):
                 raise NotFound(str(args.get('lab_id')))
             raise ProviderError('The pool refused %s: %s' % (op, str(rep.get('error'))[:300]))
         return rep.get('result')
+
+    def patience(self, op, args):
+        if op == 'run':
+            return max(self.timeout, float((args.get('job') or {}).get('timeout_s') or 60) + 240.0)
+        return max(self.timeout, self.PATIENCE.get(op, 0.0))
 
     def provision(self, key, request):
         r = self._call('provision', key=key, request=request)

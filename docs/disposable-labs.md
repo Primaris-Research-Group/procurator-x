@@ -37,7 +37,26 @@ The adapter must:
 - enforce the network policy (`none` or `fixture-only`) and the limits;
 - report health truthfully, including the guest's environment variable names and the names of files in its home directory.
 
-No adapter ships with X. Each pool technology needs its own, written by the operator. Until one exists and its smoke has passed, the real pool is unused.
+One adapter ships with X from 0.3.15: `integrations/web/lab_pool_do.py`, for DigitalOcean (below). Another pool technology needs its own, written by its operator. Until an adapter's smoke has passed, its pool is unused.
+
+A call waits as long as its operation can take on real machines (`PoolProvider.PATIENCE`): seven minutes for `provision`, the job's own time and four minutes for `run`. Until 0.3.15 every call was given up after 60 seconds.
+
+### The DigitalOcean pool
+
+One lab is one droplet, made from the lab image's snapshot and destroyed after its case. `sudo bash install-lab-pool.sh` sets it up on the machine that controls the lab: a user of its own (`xlab`), the adapter and the sweeper as services, the image, and the smoke test.
+
+| Wall | How |
+|---|---|
+| The token reaches nothing else | The labs live in a DigitalOcean team of their own. `setup` refuses a token that can see any machine that is not a lab |
+| The token stays here | In `/var/lib/procurator-xlab/token`, for the user `xlab` only. The builder and Claude Code run as another user and cannot open the pool's socket either |
+| No way in but one | A firewall on the lab's tag: ssh from this machine's address. Each lab gets a new host key with its order, and the adapter speaks to no other |
+| No way out | The same firewall lets nothing out, and the program in the lab checks that it cannot get out before the lab is used |
+| The code under test has less than the lab | A user without rights, in a systemd sandbox: loopback only, the source read-only, one writable folder of the requested size, limits on processor, memory, processes and time (`lab_guest/guest.py`). `health` reports what that code can see and use, measured from inside |
+| Results are not trusted | Only the driver's named files are read, never through a link, a pipe or a folder |
+| Money | At most 2 labs at once, 60 minutes a machine and $5 a day (UTC), counted as if every open machine stayed to its last minute. `lab_pool_do.py cost` lists the days |
+| Nothing is left behind | The service destroys each lab after its case and sees it gone; the sweeper runs every five minutes; the adapter ends its own machines after 60 minutes, whoever forgot them |
+
+**The image** is named by the digest of its manifest (`lab_image.py`): the public Ubuntu image it starts from, the program in the lab, and each driver's files. The catalog has that digest, a plan pins it, and each lab computes it again from the files it really has. The operating system's packages are not in the digest: the snapshot fixes them, and the pool keeps their versions beside it. After a change to one of those files, run the installer again: it builds the new image.
 
 ## What enters a guest, and what comes out
 
@@ -108,9 +127,12 @@ The record is kept in the ledger. Until it says `passed`, the service leases not
 | Provider | Smoke |
 |---|---|
 | FakePool (tests) | passed, every test run |
-| Operator pool (PoolProvider) | **pending**: never run; no adapter exists yet |
+| Operator pool (PoolProvider) with the DigitalOcean adapter, on virtual machines under QEMU and a stand-in for DigitalOcean's API (`.github/ci/lab_vm_gate.py`) | passed, Dec 28, 2026 |
+| The same at DigitalOcean | **pending**: never run |
 
-## Operator steps (not done)
+## Operator steps
+
+On DigitalOcean: make a team for labs only and a token in it, then `sudo bash install-lab-pool.sh` on the machine that controls the lab. It does all of the following and ends with READY. For another pool:
 
 1. Write the pool's local adapter. Start it with its socket readable only by the PROCURATOR user.
 2. Set `PROCURATOR_LAB_POOL_SOCKET` (and `PROCURATOR_LAB_POOL_NAME`; `PROCURATOR_LAB_POOL_PAID=1` if labs cost money).

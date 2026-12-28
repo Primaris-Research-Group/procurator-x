@@ -41,7 +41,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import difflib, fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.5.0'             # 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.6.0'             # 1.6.0 (worker 1.8.11, Dec 28 2026): T4 reads the whole change in parts, keeps what it read when the plan's limit stops it, and that wait is no failed pass. 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -471,6 +471,8 @@ def review_outcome(review):
         if summary:
             return rigor_check('passed'), []
         return rigor_check('incomplete', reason='the review approved without saying anything', retry=True), []
+    if verdict == 'incomplete':                          # 1.6.0: a part of a big change that nobody read
+        return rigor_check('incomplete', reason='the review did not read the whole change: %s' % (r.get('why') or 'no reason given'), retry=r.get('retry') is not False), []
     return rigor_check('incomplete', reason='the whole-diff review gave no verdict (%s)' % (verdict if isinstance(verdict, str) and verdict else 'malformed')[:20], retry=True), []
 
 
@@ -2110,7 +2112,9 @@ class MasterRun:
         if out:
             return 'discard', 'changed files outside the incident\'s allowed files: ' + ', '.join(out[:5]), None, None
         deleted = [f for f in self.git('diff', '--cached', '--name-only', '--diff-filter=D', st['kept'])[1].splitlines() if f]
-        _, diff = self.git('diff', '--cached', '-U0', st['kept'], timeout=120)
+        diff, note = W.change_text(self.git, self.repo, '--cached', '-U0', st['kept'])
+        if note:                                         # 1.6.0: a change that cannot be read is not kept
+            return 'discard', note, None, None
         wrong = o['tests'] if o.get('wrong') else o.get('allowed') or []
         mine = o['test_files'] if wrong else None
         if mine:                                         # 1.5.0: adversarial tests of this run that a second reader called wrong: those are open, the others in their files are not
@@ -2120,7 +2124,9 @@ class MasterRun:
                 touched += other_tests_touched(old[1] if old[0] == 0 else '', now[1] if now[0] == 0 else '', wrong)
             if touched:
                 return 'discard', 'it also changed tests that were not judged wrong: ' + '; '.join(touched[:4])[:400], None, None
-            _, guarded = self.git('diff', '--cached', '-U0', st['kept'], '--', '.', *[':(exclude)' + f for f in mine], timeout=120)
+            guarded, note = W.change_text(self.git, self.repo, '--cached', '-U0', st['kept'], '--', '.', *[':(exclude)' + f for f in mine])
+            if note:
+                return 'discard', note, None, None
             problems = weakening_problems(guarded, [f for f in deleted if f not in mine])
         else:
             problems = [] if o.get('allow_test_changes') else weakening_problems(diff, deleted)
@@ -2604,7 +2610,8 @@ class MasterRun:
                 st['phase'] = 'finish'
         else:
             st['clean_passes'], st['changed_rounds'] = 0, 0
-            st['blocked_rounds'] = st.get('blocked_rounds', 0) + 1
+            waits = st.get('limit_until', 0) > time.time()   # 1.6.0: the plan's limit stopped a session: the run sleeps and goes on, however often
+            st['blocked_rounds'] = st.get('blocked_rounds', 0) + (0 if waits else 1)
             why = '; '.join(verdict['reasons'])[:400]
             if verdict['retry'] and st['blocked_rounds'] < BLOCKED_ROUNDS:
                 line = 'Rigor pass %d: not clean, nothing to act on yet (%s). Running the pass again.' % (rnd, why)
@@ -2643,9 +2650,9 @@ class MasterRun:
     def review(self):
         """T4. The orchestrator on the control droplet (the API, a different model) when the diff fits the relay; otherwise,
         or when it does not answer, a read-only Claude Code review on a different model on the box."""
-        W = self.W
-        _, diff = self.git('diff', self.st['base'], 'HEAD', '--', '.', ':(exclude)%s' % STATE_DIR, timeout=120)
-        if self.spec['rigor']['reviewer'] == 'api' and len(diff) <= REVIEW_MAX:
+        W, st = self.W, self.st
+        diff, note = W.change_text(self.git, self.repo, st['base'], 'HEAD', '--', '.', ':(exclude)%s' % STATE_DIR)
+        if not note and self.spec['rigor']['reviewer'] == 'api' and len(diff) <= REVIEW_MAX:
             ans = self.orch('review', diff, wait_s=float(self.mcfg.get('review_wait_s', 300 if float(self.mcfg.get('orch_wait_s', 60)) > 0 else 0)))
             if isinstance(ans, dict) and ans.get('verdict') in ('approve', 'request_changes'):
                 r = W.parse_review(json.dumps(ans))
@@ -2654,15 +2661,36 @@ class MasterRun:
         model = str(self.mcfg.get('review_model') or ('opus' if 'opus' not in (self.model or '') else 'sonnet'))
         goals = '\n'.join('%s: %s' % (g['id'], g['text']) for g in self.spec['goals'])
         job = dict(self.jobd, goal='The run\'s goals:\n' + goals, acceptance=[])
-        prompt = W.review_prompt(job, 'Master run %s: %d kept cycles.' % (self.id, self.kept_count), diff, {'checks': [], 'tests': getattr(self, 'last_tests', {}) or {}})
-        code, summary, raw, limit = self.claude(prompt, 15, 'review.log', allowed='Read,Grep,Glob,LS,Bash(git diff:*),Bash(git log:*),Bash(git show:*)',
-                                                denied='Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(git checkout:*),Bash(git reset:*)',
-                                                model=model, permission='default')
-        if limit is not None:
-            self.st['limit_until'] = limit or (time.time() + float(self.cfg.get('limit_sleep_s', 1800)))
-            return {'verdict': 'unavailable', 'summary': 'The plan limit stopped the review.', 'issues': [], 'agent': 'claude', 'model': model}
-        self.discard_tree()
-        r = W.parse_review(summary or raw)
+        # 1.6.0: a big change takes many sessions. What was read before the plan's limit (or a restart) stopped the review is kept for this
+        # commit until the review has its verdict, so the next pass goes on instead of reading it all again.
+        kept = st.get('review_read') if isinstance(st.get('review_read'), dict) and st['review_read'].get('commit') == self.head() else {'commit': self.head(), 'parts': {}}
+        st['review_read'] = kept
+
+        def ask(prompt, what):
+            key = hashlib.sha256((model + '\0' + prompt).encode('utf-8', 'replace')).hexdigest()[:24]
+            if key in kept['parts']:
+                return kept['parts'][key]
+            try:
+                code, summary, raw, limit = self.claude(prompt, 15, 'review.log', allowed='Read,Grep,Glob,LS,Bash(git diff:*),Bash(git log:*),Bash(git show:*)',
+                                                        denied='Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(git checkout:*),Bash(git reset:*)',
+                                                        model=model, permission='default')
+            except OSError as e:                         # the session could not start: no verdict, and the run goes on
+                return {'verdict': 'unavailable', 'summary': 'The reviewer could not run: %s' % str(e)[:300], 'issues': []}
+            if limit is not None:
+                st['limit_until'] = limit or (time.time() + float(self.cfg.get('limit_sleep_s', 1800)))
+                return {'verdict': 'unavailable', 'summary': 'The plan limit stopped the review.', 'issues': [], 'limit': True}
+            self.discard_tree()
+            r = W.parse_review(summary or raw)
+            if W.answered(r) and what != 'the change':
+                kept['parts'][key] = r
+                self.save()
+            return r
+
+        r = W.review_change(job, 'Master run %s: %d kept cycles.' % (self.id, self.kept_count), diff, {'checks': [], 'tests': getattr(self, 'last_tests', {}) or {}}, (), ask,
+                            how='git diff %s HEAD' % st['base'][:12], note=note, most=W.parts_most(self.mcfg.get('review_parts')),
+                            tell=lambda t: self.report('testing', message='Rigor pass %d: the review, %s' % (st['rigor_round'], t)))
+        if r['verdict'] != 'unavailable':
+            st.pop('review_read', None)
         r.update({'agent': 'claude', 'model': model, 'via': 'box'})
         return r
 
@@ -3020,7 +3048,7 @@ class MasterRun:
             tests['commit'] = v['tested']             # the commit the passes ran on, never a later one (packet 02)
         review = st.get('last_review') or getattr(self, 'last_review', None)
         verification = {'checks': [{'n': i + 1, 'text': c['file'], 'status': 'passed' if c['file'] in st['passing'] else 'failed', 'output': ''} for i, c in enumerate(self.checks[:10])],
-                        'review': {k: review[k] for k in ('verdict', 'summary', 'issues', 'agent', 'model')} if review and review.get('verdict') in ('approve', 'request_changes', 'unclear', 'unavailable') else None,
+                        'review': W.review_to_send(review) if review and review.get('verdict') in ('approve', 'request_changes', 'unclear', 'unavailable', 'incomplete') else None,
                         'rounds': st['rigor_round'], 'unresolved': None, 'screenshots': 0, 'screenshot_note': '',
                         'passed': v['passed'], 'gaps': [g[:200] for g in v['reasons']][:10]}
         work = '%d cycles (%d kept, %d discarded), %d min of agent time.' % (st['cycle'], self.kept_count, st['discarded'], st.get('agent_s', 0) // 60)

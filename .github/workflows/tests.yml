@@ -40,6 +40,7 @@ jobs:
           bash -n install-x.sh
           bash -n x-terminal.sh
           bash -n x-report.sh
+          bash -n install-lab-pool.sh
           bash -n .github/ci/install-gate-x.sh
           bash -n integrations/builder/dist/install-procurator-builder-wsl.sh
           bash -n integrations/builder/dist/install-procurator-builder-server.sh
@@ -55,8 +56,8 @@ jobs:
       - name: X's suites that need no Core
         run: |
           python3 .github/ci/suites.py run --name x-tests --dir tests --min 57 test_scorecard test_lab_example test_preview_gate test_x_report test_builder_installers
-          python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 190 \
-            test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_grading test_lab_design \
+          python3 .github/ci/suites.py run --name x-web-standalone --dir integrations/web --min 216 \
+            test_project_store test_budgets_leases test_lab_plan test_lab_service test_lab_pool test_lab_grading test_lab_design \
             test_lab_incidents test_coordinator test_multirepo test_pr_feedback test_team test_experiments test_master_orchestrator
       - name: running the tests left no tracked or stray files
         run: git status --porcelain && test -z "$(git status --porcelain)"

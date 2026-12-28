@@ -1,14 +1,27 @@
-# PROCURATOR-X 0.3.14: Preview 1
+# PROCURATOR-X 0.3.15: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.14`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
+| Version | PROCURATOR-X `0.3.15`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
 | PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.10` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.11` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.15 (what has to be right before the lab is built on it, Dec 28, 2026; builder 1.8.11):**
+
+- **The review reads the whole change.** A change over 60,000 characters was cut there, and an "approve" of the first part counted for all of it. A run could end verified with a fault nobody had read. A big change is now read in parts, a fresh session for each, and a last session judges how the parts fit together. "Approve" means that every part was read. A part without a verdict makes the review incomplete, and an incomplete review is never a pass.
+- **A limit you can set.** A builder reads at most 20 parts (1.2 million characters). A bigger change is not read at all, and the result says so with its biggest files. `review.parts` (builds) and `master.review_parts` (master runs) in the builder's `config.json` change it. A big change takes more sessions of your Claude plan: one per part and one for the whole, in every rigor pass.
+- **What was read is kept** when your plan's limit stops a master run's review. After the wait it goes on with the next part. That wait no longer counts as a pass without a result.
+- **A repository cannot hide a file from the review.** One line in `.gitattributes` made git say "binary files differ" for a text file, and neither the reviewer nor the search for keys and tokens saw its content. Both see it now.
+- **A change full of accents or other scripts is reviewed.** 60,000 characters could be more bytes than Linux passes to a program, and the reviewer did not start.
+- **A file name with an accent is inside its folder.** `docs/guía.md` was refused as outside `docs/`.
+- **A result is not lost.** The last report of a build was sent once. When the server was down at that moment, for example during an update, the chat never heard how the build ended. The builder now keeps the report until it has arrived. If the server refuses it, a shorter one goes, which never says verified.
+- **The lab pool, a first piece of X-LAB.** `install-lab-pool.sh` sets up labs on DigitalOcean: one new machine per case, no way out for the code in it, a daily spending limit, and every machine seen destroyed (`docs/disposable-labs.md`). No build or master run uses it yet. Do not install it for ordinary builds.
+- For builds only the builder changes. On the workbench, run the installer again; the server's part of 0.3.14 works with it.
+- **Not proven live yet:** the automated suites pass, with a stand-in for Claude Code.
 
 **New in 0.3.14 (from the end of the first long master run, Dec 26, 2026; builder 1.8.10):**
 

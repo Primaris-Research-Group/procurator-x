@@ -108,7 +108,7 @@ A repair that makes only the public case pass fails the held-out variant and sta
 
 - The box binds a final to its own run id, base and project, not to the lab plan or configuration, which it never sees: those are checked on the controller, which it trusts through the owner relay.
 
-- The controller's lab needs a pool adapter and a lab image (packets 06 and 07), plus a configuration (`PROCURATOR_LAB_CONFIG`) with:
+- The controller's lab needs a pool ([disposable-labs.md](disposable-labs.md); one for DigitalOcean ships from 0.3.15), plus a configuration (`PROCURATOR_LAB_CONFIG`) with:
   - the ledger, the pool socket and the plan's canonical file;
   - the catalog, the graders and the incident store;
   - the private directory;

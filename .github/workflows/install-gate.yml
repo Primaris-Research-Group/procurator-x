@@ -63,3 +63,22 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with: {name: install-gate-workbench-logs, path: /var/tmp/procurator-x-gate/*, if-no-files-found: ignore}
+
+  lab:
+    name: the lab pool on real virtual machines
+    # X-LAB stage 1 (0.3.15): Ubuntu machines under QEMU, ordered through a stand-in for DigitalOcean's API. First the lab from end to end and
+    # a program that means harm inside it (lab_vm_gate.py), then install-lab-pool.sh the way the owner runs it, on this machine.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: what the machines are made with
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-system-x86 qemu-utils mmdebstrap dosfstools mtools
+          ls -l /dev/kvm || echo "no KVM here: every machine will be slow"
+      - name: the lab, and code that means harm in it
+        run: sudo python3 .github/ci/lab_vm_gate.py --dir /var/tmp/lab-gate
+      - name: install-lab-pool.sh, its smoke test, status, removal
+        run: sudo bash .github/ci/lab-install-gate.sh /var/tmp/lab-gate

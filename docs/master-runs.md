@@ -129,7 +129,7 @@ JS
    limits (asks), five cycles in a row without progress (asks). Progress is a goal check that passes or an objective that closes; when an
    objective is parked with a question for you, the next one starts its own count (0.3.13).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
-   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal; T6 mutation (if set);
+   coverage (if set); T4 whole-diff review on another model (a big change in parts, then as a whole; a part nobody judged is never a pass, 0.3.15); T5 adversarial tests against each goal; T6 mutation (if set);
    T7 the lab (if enrolled); T8 GitHub's own checks on the same commit (0.3.14). Any finding becomes an objective
    and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
    Every check ends **passed**, **failed**, **incomplete** or **disabled** (not asked for by the plan). A pass is clean
