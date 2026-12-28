@@ -1,4 +1,5 @@
 grid.test.cjs
+runner.accountbox.test.cjs
 runner.autonomous.test.cjs
 runner.bigpage.test.cjs
 runner.budget.test.cjs
@@ -6,6 +7,7 @@ runner.busy.test.cjs
 runner.chats.test.cjs
 runner.choice.test.cjs
 runner.claude.test.cjs
+runner.cookies.test.cjs
 runner.cvs.test.cjs
 runner.depth.test.cjs
 runner.detached.test.cjs
@@ -32,11 +34,13 @@ runner.platforms.test.cjs
 runner.postback.test.cjs
 runner.preview.test.cjs
 runner.projects.test.cjs
+runner.protected0597.test.cjs
 runner.r2.test.cjs
 runner.read.test.cjs
 runner.readback.test.cjs
 runner.relaxed.test.cjs
 runner.scope.test.cjs
+runner.scripted.test.cjs
 runner.scroll.test.cjs
 runner.sections.test.cjs
 runner.select.test.cjs
