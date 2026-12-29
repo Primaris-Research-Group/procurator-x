@@ -179,6 +179,50 @@ class Retry(unittest.TestCase):
             demo.judge(out, 'retry', 17)
 
 
+    def replay_variant(self, old, new, case='retry'):
+        """fixed.py with one piece of text replaced, run in process in place of the shipped source."""
+        text = (CART / 'fixed.py').read_text()
+        self.assertEqual(text.count(old), 1, old)
+        out = self.root / ('variant-%d' % len(list(self.root.iterdir())))
+        with mock.patch.object(demo, 'shipped', return_value=text.replace(old, new).encode()), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = demo.main(['run', '--fixture', 'fixed', '--case', case, '--seed', '17', '--out', str(out)])
+        return code, json.loads(printed.getvalue())
+
+    def test_another_sku_than_the_requested_one_is_a_failed_app(self):
+        code, summary = self.replay_variant("(body['sku'], body['qty'],", "('W-000', body['qty'],")
+        self.assertEqual((code, summary['status'], summary['rows'], summary['units']), (1, 'FAIL', 1, 1), summary)
+        self.assertFalse(summary['predicates']['one_effect_per_request'])
+
+    def test_a_row_change_the_store_does_not_show_gives_no_verdict(self):
+        insert = "INSERT OR IGNORE INTO cart_items (sku, qty, request_id, at) VALUES (?,?,?,?)'"
+        upsert = insert.replace('OR IGNORE ', '')[:-1] + " ON CONFLICT(request_id) DO UPDATE SET qty = excluded.qty'"
+        code, summary = self.replay_variant(insert, upsert)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertIn('do not match', summary['reason'])
+
+    def test_a_trace_with_impossible_ids_counts_or_statuses_gives_no_verdict(self):
+        _, _, out = self.run_retry('fixed', 17)
+        good = self.events(out)
+        post = next(i for i, e in enumerate(good) if e['kind'] == 'commit')
+        answer = next(i for i, e in enumerate(good) if e['kind'] == 'response')
+
+        def changed(at, **values):
+            return [dict(e, **values) if i in at else e for i, e in enumerate(good)]
+
+        every = range(len(good))
+        for name, events, reason in (('null run ids', changed(every, run=None), 'run id'),
+                                     ('another run id', changed([post], run='other'), 'run id'),
+                                     ('empty request ids', [dict(e, rid='') if e.get('rid') else e for e in good], 'request id'),
+                                     ('boolean count', changed([post], changes=True), 'row changes'),
+                                     ('no count', changed([post], changes=None), 'row changes'),
+                                     ('other status', changed([answer], status=200), 'status')):
+            with self.subTest(name):
+                self.write_events(out, events)
+                with self.assertRaisesRegex(demo.Blocked, reason):
+                    demo.judge(out, 'retry', 17)
+
+
 class Recheck(unittest.TestCase):
     setUp, cli, run_case, events, write_events = Retry.setUp, Retry.cli, Retry.run_case, Retry.events, Retry.write_events
     NAMES = ('receipt.json', 'store.sqlite3', 'trace.jsonl')

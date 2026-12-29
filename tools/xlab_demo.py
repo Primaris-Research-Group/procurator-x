@@ -6,8 +6,9 @@
 
 retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app restarts between the commit and the retry); twice is
 a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
-needs exactly one persisted effect per distinct request id: a repeat of a request that changes nothing is expected, and rows
-are counted in the store even when the page collapses them into one line.
+needs exactly one persisted effect per distinct request id, and a store that holds exactly what those requests asked for (the
+seed's SKU, one unit each): a repeat of a request that changes nothing is expected, and rows are counted in the store even when
+the page collapses them into one line.
 
 One shipped synthetic fixture is copied as cart/app.py into a fresh temporary source and replayed by lab_cart/replay.py in an
 isolated Python process. After that process exits, lab_grade.py grades the stored trace and SQLite store. NEW_DIRECTORY gets
@@ -26,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import stat
 import subprocess
@@ -122,6 +124,11 @@ def transcript(case, rids):
     return out + sent('GET', '/cart', None) + [('ui', None, None, None)]
 
 
+def requested_sku(seed):
+    """The SKU every add of this seed asks for, one unit at a time: the first draw of the pinned driver (lab_cart/replay.py)."""
+    return 'W-%03d' % random.Random(seed).randrange(1000)
+
+
 def judge(directory, case, seed):
     """Grade the stored files and recount from them. Blocked unless the trace and the store tell the same story."""
     pinned = contract(case)
@@ -137,10 +144,16 @@ def judge(directory, case, seed):
         raise Blocked('; '.join(grade['reasons']))
     events = G.read_trace(files['trace'])
     run_id = next(e for e in events if e['kind'] == 'case').get('run')
+    if not isinstance(run_id, str) or not run_id or any(e.get('run') != run_id for e in events):
+        raise Blocked('the trace does not carry one run id on every event')
     rows = grade['normalized']['rows']
     kinds = [e['kind'] for e in events]
     posts = [e for e in events if e['kind'] == 'commit' and e.get('method') == 'POST']
     views = [e.get('lines') for e in events if e['kind'] == 'ui']
+    if not all(isinstance(e.get('rid'), str) and e['rid'] for e in posts):
+        raise Blocked('an add in the trace has no request id')
+    if not all(type(e.get('changes')) is int and e['changes'] >= 0 for e in events if e['kind'] == 'commit'):
+        raise Blocked('a commit in the trace has no valid count of row changes')
     if (kinds.count('lost'), kinds.count('retry')) != (1, 1) or len(posts) != distinct + 1 or posts[0]['rid'] != posts[1]['rid'] \
             or len({e['rid'] for e in posts}) != distinct:
         raise Blocked('the trace does not show one lost acknowledgment, one retry of that request and %d distinct request(s)' % distinct)
@@ -151,6 +164,8 @@ def judge(directory, case, seed):
     rids = list(dict.fromkeys(e['rid'] for e in posts))
     if [tuple(e.get(k) for k in ('kind', 'method', 'path', 'rid')) for e in events] != transcript(case, rids):
         raise Blocked('the trace does not show the events of this case, in order and under one id per request')
+    if any(after['kind'] == 'response' and after['status'] != before['status'] for before, after in zip(events, events[1:])):
+        raise Blocked('a response in the trace has another status than its commit')
     per_request = {}                                       # request id -> rows it changed, over all its attempts
     for e in posts:
         per_request[e['rid']] = per_request.get(e['rid'], 0) + e['changes']
@@ -159,11 +174,16 @@ def judge(directory, case, seed):
     for sku, qty in rows:
         if qty > 0:
             page[sku] = max(qty, page.get(sku, qty))
-    if effects != len(rows) or views[-1] != [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]:
+    units = sum(qty for _, qty in rows if qty > 0)
+    # Each row change is a stored row. A change without a new row (an add applied to a row already there) is believed only
+    # when the store shows it, as more units than were asked for.
+    changes_stored = effects == len(rows) or (len(rows) < effects <= units and units > distinct)
+    if not changes_stored or views[-1] != [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]:
         raise Blocked('the trace and the store do not match')
-    predicates = dict(grade['predicates'], one_effect_per_request=all(n == 1 for n in per_request.values()))
+    as_requested = sorted(rows) == [[requested_sku(seed), 1]] * distinct
+    predicates = dict(grade['predicates'], one_effect_per_request=as_requested and all(n == 1 for n in per_request.values()))
     return {'run': run_id, 'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
-            'effects': effects, 'requests': len(per_request), 'effects_per_request': list(per_request.values()),
+            'units': units, 'effects': effects, 'requests': len(per_request), 'effects_per_request': list(per_request.values()),
             'ui_lines': len(views[-1]), 'predicates': predicates, 'outcome_digest': grade['outcome_digest']}
 
 

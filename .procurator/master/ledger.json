@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 5,
- "kept": "6883453a92db3fe1cb251f202f36552fbed786f3",
+ "cycle": 6,
+ "kept": "c04c325ffc716ecbc1f8ee281cfbad1b2688bc40",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -128,7 +128,7 @@
    "id": "r6",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 4 adversarial tests pass: \u2026e_whose_request_ids_are_all_null_gives_no_verdict; \u2026nges_that_cancel_a_duplicate_give_no_verdict; test_a_retry_that_doubles_the_stored_quan",

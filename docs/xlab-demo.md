@@ -46,8 +46,15 @@ Expected outcomes, with the number of stored rows:
 | `store.sqlite3` | The cart's database after the run. |
 | `receipt.json` | Written last: verdict, counts, `outcome_digest`, the fixture, case and seed, digests of the source, scenario, driver, grader and tool, and the size and SHA-256 of the two files above. |
 
-A verdict also needs the two raw files to agree. The trace must hold exactly the case's events, in order and under one id per
-request, and the page it recorded must show the stored SKUs and quantities. Otherwise the result is `BLOCKED`.
+`PASS` also needs the store to hold exactly what was asked for: one row of one unit of the seed's SKU for each distinct
+request. In the summary this is part of the `one_effect_per_request` predicate, so a wrong SKU or quantity is a `FAIL` even
+with the right number of rows. `units` is the total quantity stored.
+
+A verdict also needs the two raw files to agree. The trace must hold exactly the case's events, in order, under one run id and
+one non-empty id per request, with non-negative row counts and each response matching its commit. The page it recorded must
+show the stored SKUs and quantities. Each row change in the trace must be a stored row; where an add changed a row already
+there, the store must hold more units than were asked for (a `FAIL`). Otherwise the result is `BLOCKED`, also for an app that
+rewrites a row unchanged on a retry or merges two intended adds into one row: this demo cannot grade those.
 
 ## Failed app or unavailable proof
 
