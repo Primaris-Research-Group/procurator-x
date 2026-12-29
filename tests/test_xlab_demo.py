@@ -511,6 +511,28 @@ class Review(unittest.TestCase):
         code, summary = self.main('check', '--dir', out, '--digest', '0' * 64)
         self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
 
+    def test_a_write_that_fails_leaves_no_half_written_file(self):
+        real, written = open, ['trace.jsonl', 'store.sqlite3', 'receipt.json']
+        for i, name in enumerate(written):
+            def opening(path, mode='r', *args, **kwargs):
+                f = real(path, mode, *args, **kwargs)
+                if mode == 'xb' and name in Path(path).name:
+                    write = f.write
+
+                    def full(data):
+                        write(data[:len(data) // 2])
+                        raise OSError(28, 'No space left on device')
+                    f.write = full
+                return f
+
+            with self.subTest(name):
+                out = self.root / ('full%d' % i)
+                with mock.patch.object(demo, 'open', opening, create=True):
+                    code, summary = self.main('run', '--fixture', 'fixed', '--case', 'retry', '--seed', 17, '--out', out)
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+                self.assertIn('No space left', summary['reason'])
+                self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(written[:i]))
+
     def test_a_missing_grader_is_blocked_and_not_a_failed_app(self):
         alone = self.fresh('tools') / CLI.name                          # the tool without the repository around it
         shutil.copyfile(CLI, alone)

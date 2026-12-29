@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 10,
- "kept": "16965aca2d78f6f6ec8838cdaac4c5eb53575ebc",
+ "cycle": 11,
+ "kept": "14260b65780ce788939c1e5e02a179e5193e56be",
  "discarded": 1,
  "clean_passes": 0,
  "goals": [
@@ -209,7 +209,7 @@
    "id": "r10",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 1 adversarial test pass: \u2026ceipt_is_written_leaves_no_partial_receipt",

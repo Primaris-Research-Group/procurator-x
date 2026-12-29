@@ -19,3 +19,4 @@
 - 2026-12-29 16:41  Cycle 10 (r9): kept, objective done. Checks 6/6. The four target tests now pass. The full suite ran 125 tests with no failures and 7 skips, and all 6 goal checks pass.
 - 2026-12-29 16:42  Every goal check passes and no objective is open: rigor pass 1 starts.
 - 2026-12-29 16:55  Rigor pass 3: 3 finding(s), back to cycles: Review: The Rollback section says to remove tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md, and that 'Nothing; Review: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(_; Make 1 adversarial test pass: …ceipt_is_written_leaves_no_partial_receipt
+- 2026-12-29 16:58  Cycle 11 (r10): kept, objective done. Checks 6/6. `run` no longer leaves a truncated `receipt.json` when the disk fills. All three result files are now written to a `.part` file and renamed into place only after a successful close.

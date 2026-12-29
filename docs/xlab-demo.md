@@ -78,7 +78,8 @@ A result counts only when the exit code **and** the `status` in the JSON summary
 
 An exit code of 1 without a `FAIL` summary is not a failed app. A `BLOCKED` `check` may still print `receipt_sha256`; that
 is not a verdict either. A `run` blocked after it wrote its raw files leaves a directory without `receipt.json`, which is
-not evidence: keep it for diagnosis and use a new `--out`.
+not evidence: keep it for diagnosis and use a new `--out`. A write that fails (a full disk, say) leaves no half-written
+file under any of the three names; only a run killed outright can leave a `.part` file beside them.
 
 | `reason` | Usual cause |
 |---|---|

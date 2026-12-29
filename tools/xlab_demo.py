@@ -261,6 +261,18 @@ def holds_result(directory):
     return os.path.lexists(directory / 'receipt.json') or all(os.path.lexists(directory / name) for name in EVIDENCE)
 
 
+def write_new(path, data):
+    """`path`, in the directory this run made, appears whole or not at all: a full disk or an interrupted run never leaves a
+    truncated file under that name."""
+    part = path.with_name('.%s.part' % path.name)
+    try:
+        with open(part, 'xb') as f:
+            f.write(data)
+        os.replace(part, path)                              # after the close, which can report a full disk too
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def run(args):
     if args.seed < 0:
         raise Blocked('--seed is a non-negative integer')
@@ -283,12 +295,10 @@ def run(args):
         raw = {name: (done / name).read_bytes() for name in EVIDENCE}
     out.mkdir()
     for name in EVIDENCE:
-        with open(out / name, 'xb') as f:
-            f.write(raw[name])
+        write_new(out / name, raw[name])
     receipt = receipt_for(raw, args.fixture, source, args.case, args.seed)
     data = encode(receipt)
-    with open(out / 'receipt.json', 'xb') as f:             # last: a directory without it is not evidence
-        f.write(data)
+    write_new(out / 'receipt.json', data)                   # last: a directory without it is not evidence
     return dict(receipt, receipt_sha256=sha256(data))
 
 
