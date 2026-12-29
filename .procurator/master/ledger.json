@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 16,
- "kept": "35a975b55b67c23ed146dc191b0edd38cd404301",
+ "cycle": 17,
+ "kept": "fe70357a69627183b2eeee4418bd5903e05635a1",
  "discarded": 2,
  "clean_passes": 0,
  "goals": [
@@ -288,7 +288,7 @@
    "id": "r15",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 1 adversarial test pass: \u2026cess_memory_survives_the_simulated_restart",

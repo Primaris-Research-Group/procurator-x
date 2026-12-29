@@ -4,8 +4,9 @@
     python3 -B tools/xlab_demo.py run --fixture fixed|faulty|overfit --case retry|restart|twice --seed N --out NEW_DIRECTORY
     python3 -B tools/xlab_demo.py check --dir DIRECTORY --digest HEX_SHA256_OF_RECEIPT
 
-retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app restarts between the commit and the retry); twice is
-a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
+retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app is reloaded between the commit and the retry, in the
+same process and over the same database connection: not a process restart, so memory kept outside the app's module survives);
+twice is a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
 needs exactly one persisted effect per distinct request id, and a store that holds exactly what those requests asked for (the
 seed's SKU, one unit each): a repeat of a request that changes nothing is expected, and rows are counted in the store even when
 the page collapses them into one line. A stored row's request id, when it has one, must be in this run's trace, so another

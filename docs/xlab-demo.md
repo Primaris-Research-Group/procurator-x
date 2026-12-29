@@ -25,7 +25,7 @@ python3 -B tools/xlab_demo.py check --dir "$work/faulty" --digest HEX_SHA256_OF_
 | Case | What happens |
 |---|---|
 | `retry` | One add; its acknowledgment is lost and the client sends it again. |
-| `restart` | The same, with the app restarted between the commit and the retry. |
+| `restart` | The same, with the app reloaded between the commit and the retry. It is not a new process ([Limitations](#limitations)). |
 | `twice` | Two intended adds of one SKU under distinct request ids; the first acknowledgment is lost. |
 
 Expected outcomes, with the number of stored rows:
@@ -142,6 +142,11 @@ missing (a `procurator-core` checkout, or a machine that is not a PROCURATOR box
 
 - Synthetic, public inputs and three shipped fixtures only. The tool takes no source path and runs no uploaded code.
 - It certifies no live deployment, and a public exercise is not a blind trial.
+- `restart` is not a process restart. The lab driver runs `cart/app.py` again and builds a new app object inside the same
+  Python process, over the same database connection. The app's own module globals and object attributes are lost, but what it
+  put elsewhere in process memory (on `sys`, say) or on the connection (a temporary table named after a request id, say)
+  survives. A repair that remembers request ids only there can `PASS` `restart` and would repeat the add after a real
+  restart. A `PASS` does not rule that out: review the source for it.
 - The receipt is not signed. `check` shows that a directory is intact and regrades the same way, not who produced it or that
   a replay happened. The separately kept digest and a second reviewer's own replay are what add confidence.
 - `check` runs no fixture, and needs the same tool, grader, driver and fixture files as the run. After any of them changes, run again.
