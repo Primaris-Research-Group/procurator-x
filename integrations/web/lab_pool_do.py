@@ -431,7 +431,7 @@ def _when(iso):
 
 
 # ------------------------------------------------------------------------------------------------------------- set-up and image
-def setup(pool, region, controller_ip=None, size=None):
+def setup(pool, region, controller_ip=None, size=None, take_over=False):
     c, cfg = pool.cloud, pool.cfg
     acct = c.call('GET', '/v2/account')['account']
     others = [d['name'] for d in c.pages('/v2/droplets', 'droplets') if TAG not in (d.get('tags') or [])]
@@ -446,6 +446,12 @@ def setup(pool, region, controller_ip=None, size=None):
             raise PoolError('this machine\'s public address is not known: add --controller-ip')
     if not re.match(r'^\d{1,3}(\.\d{1,3}){3}$', controller_ip):
         raise PoolError('--controller-ip is an IPv4 address')
+    old = next((f for f in c.pages('/v2/firewalls', 'firewalls') if f.get('name') == TAG), None)
+    if old and old['id'] != cfg.get('firewall_id') and not take_over:
+        # The wall, the sweeper and the clock are the team's, not one machine's: two that share a team lock each other out and end each other's labs.
+        who = ', '.join(a for r in old.get('inbound_rules') or [] for a in (r.get('sources') or {}).get('addresses') or []) or 'unknown'
+        raise PoolError('another machine (%s) already controls the labs of this DigitalOcean team. Each needs a lab team of its own: make another team, a token in it, and run this '
+                        'again with --token. If that machine is gone or was installed anew: --take-over' % who)
     sizes = [s for s in c.pages('/v2/sizes', 'sizes') if s.get('available') and region in (s.get('regions') or []) and s.get('memory', 0) >= 1024 and s.get('disk', 0) >= 25 and not s.get('gpu_info')]
     pick = next((s for s in sizes if s['slug'] == size), None) if size else min(sizes, key=lambda s: (s['price_hourly'], s['memory']), default=None)
     if not pick:
@@ -460,7 +466,6 @@ def setup(pool, region, controller_ip=None, size=None):
     if c.call('GET', '/v2/tags/' + TAG, missing_ok=True) is None:
         c.call('POST', '/v2/tags', {'name': TAG})
     wall = {'name': TAG, 'tags': [TAG], 'inbound_rules': [{'protocol': 'tcp', 'ports': '22', 'sources': {'addresses': [controller_ip]}}], 'outbound_rules': []}
-    old = next((f for f in c.pages('/v2/firewalls', 'firewalls') if f.get('name') == TAG), None)
     fw = c.call('PUT', '/v2/firewalls/' + old['id'], wall) if old else c.call('POST', '/v2/firewalls', wall)
     pool.save(region=region, size=pick['slug'], price_hourly=pick['price_hourly'], disk_mb=int(pick['disk']) * 1024, ssh_key_id=key_id, firewall_id=fw['firewall']['id'], controller_ip=controller_ip)
     return {'team': (acct.get('team') or {}).get('name'), 'region': region, 'size': pick['slug'], 'usd_per_hour': pick['price_hourly'], 'controller_ip': controller_ip, 'droplet_limit': acct.get('droplet_limit')}
@@ -670,6 +675,7 @@ def main(argv=None):
     p.add_argument('--region', default='nyc3')
     p.add_argument('--controller-ip')
     p.add_argument('--size')
+    p.add_argument('--take-over', action='store_true')
     p = sub.add_parser('build-image')
     p.add_argument('template', nargs='?', default='cart-lab-v1')
     p = sub.add_parser('serve')
@@ -681,7 +687,7 @@ def main(argv=None):
     pool = Pool(a.state)
     try:
         if a.cmd == 'setup':
-            print(json.dumps(setup(pool, a.region, a.controller_ip, a.size), indent=1))
+            print(json.dumps(setup(pool, a.region, a.controller_ip, a.size, a.take_over), indent=1))
         elif a.cmd == 'build-image':
             print(json.dumps(build_image(pool, a.template), indent=1))
         elif a.cmd == 'serve':

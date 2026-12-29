@@ -25,6 +25,13 @@ bash "$R/install-lab-pool.sh" --status > "$LOG" 2>&1; grep -q '"open": \[\]' "$L
 systemctl start procurator-xlab-sweep.service; ok "a sweep"
 python3 /opt/procurator-xlab/lab_pool_do.py cost > "$LOG" 2>&1; [[ -z "$(find /var/lib/procurator-xlab ! -user xlab)" ]]; ok "a command of root's leaves no file of root's"
 
+bash "$R/install-lab-pool.sh" --try > "$LOG" 2>&1; grep -q 'RESULT: X-LAB WORKS' "$LOG"; grep -q '2 ordered, 2 seen destroyed, 0 still there' "$LOG"; cat "$LOG"; ok "--try: a repair that works"
+bash "$R/install-lab-pool.sh" --try cheat --lang es > "$LOG" 2>&1; grep -q 'La reparación falsa no pasó' "$LOG"; cat "$LOG"; ok "--try cheat: a repair that only pretends, in Spanish"
+setsid bash "$R/install-lab-pool.sh" --try > "$LOG" 2>&1 & T=$!
+for _ in $(seq 900); do grep -q 'inside machine 1' "$LOG" && break; sleep 1; done; grep -q 'inside machine 1' "$LOG"; kill -INT -- "-$T"; wait $T || true
+grep -q 'Stopped by you' "$LOG"; ok "Ctrl+C in the middle"
+bash "$R/install-lab-pool.sh" --try > "$LOG" 2>&1; grep -q 'An earlier test was stopped' "$LOG"; grep -q 'RESULT: X-LAB WORKS' "$LOG"; grep -q '0 still there' "$LOG"; ok "the same line again finishes it"
+
 n=$(ls "$V" | grep -c '^snap' || true)
 bash "$R/install-lab-pool.sh" --controller-ip 203.0.113.9 > "$LOG" 2>&1; grep -q '^READY' "$LOG"; [[ "$(ls "$V" | grep -c '^snap')" == "$n" ]]; ok "installed again: the same image, not a new one"
 bash "$R/install-lab-pool.sh" --remove > "$LOG" 2>&1; [[ ! -e /opt/procurator-xlab && ! -e /var/lib/procurator-xlab/token && ! -e /etc/systemd/system/procurator-xlab-pool.service ]]; ok "removed, the token with it"

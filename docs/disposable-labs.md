@@ -166,6 +166,20 @@ The record is kept in the ledger. Until it says `passed`, the service leases not
 | Operator pool (PoolProvider) with the DigitalOcean adapter, on virtual machines under QEMU and a stand-in for DigitalOcean's API (`.github/ci/lab_vm_gate.py`) | passed, Dec 28, 2026 |
 | The same at DigitalOcean | **pending**: never run |
 
+## Try it
+
+After `install-lab-pool.sh` says READY, two small tests show what the lab is for. Each takes about 5 minutes and $0.02, on two real machines:
+
+| Line | What happens | What the lab must say |
+|---|---|---|
+| `sudo bash install-lab-pool.sh --try` | An invented shop cart: the connection drops after an item was saved, and the browser sends it again. Before the repair the page shows one item and the database holds two | FAILED before the repair, PASSED after it |
+| `sudo bash install-lab-pool.sh --try cheat` | The same cart with a "repair" that works only for the items that everybody tests | FAILED both times |
+
+`--lang es` says it in Spanish. Ctrl+C stops a test; the same line again settles the machines it left and finishes it (that is the durable replay above). Code: `lab_try.py`.
+
+One DigitalOcean team belongs to one machine that controls labs. The firewall and the sweeper are the team's, so a second machine in it would lock the first one out and
+destroy its labs: the installer refuses. When the first one is gone or was installed anew: `--take-over`.
+
 ## Operator steps
 
 On DigitalOcean: make a team for labs only and a token in it, then `sudo bash install-lab-pool.sh` on the machine that controls the lab. It does all of the following and ends with READY. For another pool:

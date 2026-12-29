@@ -92,6 +92,21 @@ class Setup(Base):
             P.setup(self.pool, 'nyc3', '203.0.113.9')
         self.assertEqual([c for c in self.cloud.calls if c[0] != 'GET'], [], 'nothing was made')
 
+    def test_two_machines_do_not_share_a_team(self):
+        """The firewall and the sweeper are the team's: a second controller would lock the first one out and destroy its labs."""
+        P.setup(self.pool, 'nyc3', '203.0.113.9')
+        with tempfile.TemporaryDirectory() as other:
+            with open(os.path.join(other, 'token'), 'w') as f:
+                f.write(C.TOKEN)
+            second = Quiet(other)
+            second.cloud, wall = self.pool.cloud, json.dumps(self.cloud.firewalls, sort_keys=True)
+            with self.assertRaisesRegex(P.PoolError, r'another machine \(203\.0\.113\.9\) already controls the labs of this DigitalOcean team.*--take-over'):
+                P.setup(second, 'nyc3', '203.0.113.77')
+            self.assertEqual(json.dumps(self.cloud.firewalls, sort_keys=True), wall, 'nothing was changed')
+            P.setup(second, 'nyc3', '203.0.113.77', take_over=True)
+            self.assertEqual(len(self.cloud.firewalls), 1)
+            self.assertIn('203.0.113.77', json.dumps(self.cloud.firewalls))
+
     def test_the_wall_lets_one_address_in_and_nothing_out(self):
         out = P.setup(self.pool, 'nyc3', '203.0.113.9')
         self.assertEqual((out['size'], out['usd_per_hour']), ('s-1vcpu-1gb', 0.00893), 'the cheapest that is big enough')

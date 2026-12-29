@@ -955,6 +955,11 @@ class Replays:
     def cancel(self, rid, by='owner'):
         return self._end(rid, 'cancelled', 'cancelled by %s' % by, 'Nothing. A fresh repetition runs it again.')
 
+    def let_go(self, rid, worker):
+        """A worker that was told to stop says so: the next one takes over at once and settles its labs, instead of waiting for the lease."""
+        with self.svc._db() as db:
+            return db.execute("UPDATE replays SET lease_until=0, updated=? WHERE id=? AND worker=? AND state='running'", (self.now(), rid, str(worker)[:120])).rowcount == 1
+
     def supersede(self, project, run, base, candidate):
         """This is what the run is about now. Work for any other commits ends; what it found is kept and marked stale. Returns the ids it ended."""
         why = 'the run moved to candidate %s on base %s' % (candidate[:12], base[:12])

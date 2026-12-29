@@ -97,6 +97,8 @@
     "integrations/web/lab_guest/guest.py",
     "integrations/web/lab_pool_do.py",
     "integrations/web/test_lab_pool.py",
+    "integrations/web/lab_try.py",
+    "integrations/web/test_lab_try.py",
     "integrations/web/lab_fixtures/pool/cloud.py",
     "integrations/web/test_lab_service.py",
     "integrations/web/lab_grade.py",
