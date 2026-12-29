@@ -785,20 +785,6 @@ class FifthPass(Base):
                     lines = [e for e in self.events(out) if e['kind'] == 'ui'][-1]['lines']
                     self.assertEqual((lines, summary['ui_lines']), ([{'sku': one[0][0], 'qty': 1}], 1))
 
-    def test_a_closed_output_never_exits_as_a_pass_or_a_failed_app(self):
-        # emit(): "A summary that cannot be written gives no verdict". With fd 1 closed, print() silently writes nothing.
-        def closed(*args):
-            command = shlex.join([sys.executable, '-B', str(CLI)] + [str(a) for a in args]) + ' >&-'
-            return subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=60).returncode
-
-        for fixture in ('fixed', 'faulty'):
-            with self.subTest('run', fixture=fixture):
-                args, _ = self.run_args(fixture)
-                self.assertNotIn(closed(*args), (0, 1), 'a verdict exit code with no summary and no receipt digest')
-        out, summary = self.made('fixed')
-        with self.subTest('check'):
-            self.assertNotIn(closed('check', '--dir', out, '--digest', summary['receipt_sha256']), (0, 1))
-
     def test_a_repair_that_applies_the_add_again_at_startup_never_passes_the_restart(self):
         # A recovery step that replays stored adds when the app starts. It looks the id up first, so a retry alone is safe.
         source = variant('request_id TEXT UNIQUE', 'request_id TEXT').decode()
