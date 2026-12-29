@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "cycles",
+ "phase": "rigor",
  "cycle": 14,
- "kept": "f89140c5838e8203809257a050eedb27467e55fa",
+ "kept": "7f870671cbcba36fc4aa6a9b161f90b249d90eab",
  "discarded": 2,
  "clean_passes": 0,
  "goals": [
