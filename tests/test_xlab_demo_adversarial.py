@@ -12,14 +12,17 @@ import importlib.util
 import io
 import json
 import os
+import py_compile
 import random
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -891,6 +894,121 @@ class FifthPass(Base):
         p = compare(fixed, self.root / 'never-sent')
         self.assertNotEqual(p.returncode, 0)
         self.assertNotIn('same outcome', p.stdout)
+
+
+class SixthPass(Base):
+    """Rigor pass 6: cached bytecode, CI, temporary paths, killed runs, effects outside the cart table, the outcome table."""
+    replayed = ThirdPass.replayed
+    clone = ThirdPass.clone
+    tool = ThirdPass.tool
+
+    def test_stale_bytecode_beside_the_driver_is_not_run_under_the_pinned_driver_digest(self):
+        # -B stops Python writing .pyc files, not reading them. A cached server.pyc is trusted when the source has the same
+        # size and mtime, so what runs need not be what the receipt's driver digest was taken from.
+        checkout = self.clone('stale')
+        server = checkout / 'integrations' / 'web' / 'lab_cart' / 'server.py'
+        pinned = server.read_text()
+        handle = "            status, reply = self.app.handle(method, path, dict(body or {}))\n"
+        self.assertEqual(pinned.count(handle), 1)
+        other = pinned.replace(handle, "            seen = self.__dict__.setdefault('s', set())\n"
+                                       "            status, reply = (201, {}) if rid in seen else "
+                                       "self.app.handle(method, path, dict(body or {}))\n"
+                                       "            seen.add(rid)\n")     # this server hides the retry from the app
+        head, quotes, rest = other.partition('"""\nimport ')
+        self.assertTrue(quotes, 'the docstring of server.py was not found')
+        filler = len(head) - (len(other) - len(pinned))
+        self.assertGreater(filler, 3)
+        other = '"""' + 'x' * (filler - 3) + quotes + rest
+        self.assertEqual(len(other.encode()), len(pinned.encode()))
+        stamp = 1_700_000_000
+        server.write_text(other)
+        os.utime(server, (stamp, stamp))
+        py_compile.compile(str(server), cfile=str(server.parent / '__pycache__' / ('server.%s.pyc' % sys.implementation.cache_tag)),
+                           doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        server.write_text(pinned)
+        os.utime(server, (stamp, stamp))
+        code, got = self.tool(checkout, 'run', '--fixture', 'faulty', '--case', 'retry', '--seed', 17, '--out',
+                              self.root / 'result')
+        self.assertNotEqual((code, got['status']), (0, 'PASS'),
+                            'the faulty app PASSES: stale bytecode ran, and the receipt names driver %s'
+                            % got.get('driver', {}).get('digest'))
+
+    def test_the_repository_ci_runs_the_test_files_of_this_tool(self):
+        # CI names the modules of tests/ one by one, so a file it does not name never runs there.
+        workflow = (X / '.github' / 'workflows' / 'tests.yml').read_text().replace('\\\n', ' ')
+        named = set()
+        for line in workflow.splitlines():
+            found = re.search(r'suites\.py run .*--dir (?:x/)?tests\s(.*)', line)
+            if found and '--discover' not in line:
+                named.update(re.findall(r'\btest_\w+', found.group(1)))
+        self.assertIn('test_scorecard', named)                            # the lines were read
+        mine = sorted(p.stem for p in (X / 'tests').glob('test_xlab_demo*.py'))
+        self.assertEqual([name for name in mine if name not in named], [], 'no CI job runs these')
+
+    def test_a_temporary_directory_spelled_with_two_slashes_still_gives_the_verdict(self):
+        # POSIX allows a leading //, as in TMPDIR="$ROOT/tmp" with ROOT=/ . The files are the same files.
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        env = dict(os.environ, TMPDIR='/' + str(tmp))
+        p = subprocess.run([sys.executable, '-B', str(CLI), 'run', '--fixture', 'fixed', '--case', 'retry', '--seed', '17',
+                            '--out', str(self.root / 'result')], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, json.loads(p.stdout)['status']), (0, 'PASS'), p.stdout + p.stderr)
+
+    def test_an_interrupted_or_killed_run_leaves_nothing_that_reads_as_a_result(self):
+        checkout = self.clone('slow')
+        source = checkout / 'integrations' / 'web' / 'lab_fixtures' / 'cart' / 'fixed.py'
+        add = "            self.store.execute('INSERT OR IGNORE"
+        source.write_bytes(variant(add, "            __import__('time').sleep(6)\n" + add))
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        for name in ('SIGINT', 'SIGTERM', 'SIGKILL'):
+            with self.subTest(name):
+                out = self.root / name
+                p = subprocess.Popen([sys.executable, '-B', str(checkout / 'tools' / 'xlab_demo.py'), 'run', '--fixture', 'fixed',
+                                      '--case', 'retry', '--seed', '17', '--out', str(out)], env=dict(os.environ, TMPDIR=str(tmp)),
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+                try:
+                    time.sleep(1.5)
+                    self.assertIsNone(p.poll(), 'the replay should still be in the add')
+                    p.send_signal(getattr(signal, name))
+                    p.wait(timeout=30)
+                finally:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)                  # the replay a killed tool leaves behind
+                    except ProcessLookupError:
+                        pass
+                    said = p.communicate(timeout=30)[0]
+                self.assertNotIn(p.returncode, (0, 1), said)
+                self.assertNotIn('"PASS"', said)
+                self.assertFalse((out / 'receipt.json').exists())
+
+    def test_a_retry_that_persists_its_effect_in_another_table_never_passes(self):
+        add = "            self.store.execute('INSERT OR IGNORE"
+        source = variant(add, "            if self.store.execute('SELECT 1 FROM cart_items WHERE request_id=?', "
+                              "(body['request_id'],)):\n"
+                              "                self.store.execute('CREATE TABLE IF NOT EXISTS orders (sku TEXT)')\n"
+                              "                self.store.execute('INSERT INTO orders VALUES (?)', (body['sku'],))\n"
+                              "                return 201, {'ok': True}\n" + add)
+        for case in ('retry', 'restart', 'twice'):
+            with self.subTest(case):
+                code, summary, _ = self.replayed(source, case)
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+
+    def test_every_cell_of_the_walkthrough_outcome_table_is_what_a_run_gives(self):
+        rows = re.findall(r'(?m)^\| `(fixed|faulty|overfit)` \| ([^|]+) \| (\w+), (\d+) \| (\w+), (\d+) \| (\w+), (\d+) \|$',
+                          DOC.read_text())
+        self.assertEqual(len(rows), 4)
+        cells = 0
+        for fixture, seeds, *wanted in rows:
+            for seed in re.findall(r'\d+', seeds):
+                for case, status, count in zip(('retry', 'restart', 'twice'), wanted[::2], wanted[1::2]):
+                    with self.subTest(fixture=fixture, seed=seed, case=case):
+                        args, _ = self.run_args(fixture, case, int(seed))
+                        code, got = self.main(*args)
+                        self.assertEqual((code, got['status'], got['rows'], got['ui_lines']),
+                                         ({'PASS': 0, 'FAIL': 1}[status], status, int(count), 1), got)
+                        cells += 1
+        self.assertEqual(cells, 18)
 
 
 if __name__ == '__main__':
