@@ -20,6 +20,14 @@ torn down: the server stopped, the browser closed, the scratch directory (store,
 receipt. verify() needs two runs of the same journey on fresh allocations at two viewports, every required artifact present,
 unexpired and matching its digest, every grade passed, no duplicate effects, and the same outcome; a missing artifact blocks.
 
+Cleanup is part of the result (packet B1). The receipt (teardown.json) names its run and allocation and says, each on its own,
+whether the browser closed, the server stopped and the scratch directory is gone. It is written whatever happened before it:
+a driver, a grader or a copy that raises still ends in every cleanup step being tried and recorded, and the first failure is
+the one reported. A scratch directory that could not be removed stays listed (Allocations.leftovers) with its allocation. The
+manifest is written last, in one move, so a run never looks finished before its cleanup is on record; reconcile() closes what a
+lost process left open, as an error, never as a pass. verify() takes no run whose receipt is missing, cut short, edited, of
+another run or allocation, outside the run's folder, or not three times "yes".
+
 The watchdog: the page sends a heartbeat every 100 ms. A step during which no heartbeat arrives for `stuck_after_ms` is a
 stuck renderer; the watchdog (a thread that never touches the browser driver) samples the renderer processes, ends the
 busiest one, and the step's driver call fails; the journey then opens a new page, which must show the cart and keep beating
@@ -43,6 +51,8 @@ from web import CartWeb, FixtureError  # noqa: E402
 
 SECRET = re.compile(r'(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|(?i:bearer)\s+\S{12,}|(?i:password|token|secret|api[_-]?key)\s*[:=]\s*\S+)')
 REQUIRED = ('trace', 'browser', 'state', 'screenshot')
+TEARDOWN = 'teardown.json'           # the cleanup receipt: required of every run, whatever else is (B1)
+RUN = re.compile(r'[A-Za-z0-9-]{4,40}')
 ALIVE_BEATS = 3                      # heartbeats (100 ms apart) a recovered page must send within the deadline
 # The pinned browser runs with its own background traffic off: the lab's network is the fixture's loopback only.
 BROWSER_ARGS = ['--no-sandbox', '--disable-background-networking', '--disable-sync', '--no-first-run', '--disable-component-update',
@@ -119,21 +129,58 @@ class Allocations:
         aid = 'alloc-%s-%s' % (run_id, hashlib.sha256(('%s%f' % (run_id, self.now())).encode()).hexdigest()[:6])
         scratch = os.path.join(self.root, aid)
         os.makedirs(scratch)
-        a = {'id': aid, 'fixture': True, 'state': 'active', 'scratch': scratch, 'created': self.now(), 'expires': self.now() + self.minutes * 60}
+        a = {'id': aid, 'run': run_id, 'fixture': True, 'state': 'active', 'scratch': scratch, 'created': self.now(), 'expires': self.now() + self.minutes * 60}
         with open(os.path.join(scratch, 'allocation.json'), 'w') as f:
             json.dump(a, f)
         return a
 
-    def teardown(self, a, web=None, browser_closed=True):
-        """Stop what ran, remove the scratch directory, and say so. Evidence was copied out before this."""
-        stopped = web.stop() if web else True
+    def teardown(self, a, web=None, browser_closed=True, server_stopped=None):
+        """Stop what ran, remove the scratch directory, and say so: each step is tried whatever the one before did, and each has its
+        own answer. Evidence was copied out before this. Safe to call again: what is gone stays gone. A directory that could not
+        be removed keeps its allocation record (state teardown_failed), so leftovers() shows it."""
+        errors = []
+        stopped = True if server_stopped is None else server_stopped is True
+        if web:
+            try:
+                stopped = web.stop() is True
+            except Exception as e:  # noqa: BLE001
+                stopped = False
+                errors.append('server: %s' % clean(type(e).__name__))
         removed = []
-        for dirpath, dirs, files in os.walk(a['scratch']):
-            removed += [os.path.relpath(os.path.join(dirpath, f), a['scratch']) for f in files]
-        shutil.rmtree(a['scratch'], ignore_errors=True)
-        a['state'] = 'destroyed'
-        return {'allocation': a['id'], 'server_stopped': stopped, 'browser_closed': bool(browser_closed),
-                'removed': sorted(removed), 'gone': not os.path.exists(a['scratch']), 'at': self.now()}
+        try:
+            for dirpath, dirs, files in os.walk(a['scratch']):
+                removed += [os.path.relpath(os.path.join(dirpath, f), a['scratch']) for f in files]
+            shutil.rmtree(a['scratch'], ignore_errors=True)
+        except Exception as e:  # noqa: BLE001
+            errors.append('scratch: %s' % clean(type(e).__name__))
+        gone = not os.path.lexists(a['scratch'])
+        a['state'] = 'destroyed' if gone else 'teardown_failed'
+        if not gone:
+            try:
+                with open(os.path.join(a['scratch'], 'allocation.json'), 'w') as f:
+                    json.dump(dict(a, failed_at=self.now()), f)
+            except OSError as e:
+                errors.append('record: %s' % clean(type(e).__name__))
+        return {'allocation': a['id'], 'run': a.get('run'), 'server_stopped': stopped, 'browser_closed': browser_closed is True,
+                'removed': sorted(removed), 'gone': gone, 'errors': errors, 'at': self.now()}
+
+    def leftovers(self):
+        """The allocations whose scratch directory is still there: running now, left by a lost process, or not removable. For recovery."""
+        out = []
+        for name in sorted(os.listdir(self.root)) if os.path.isdir(self.root) else []:
+            scratch = os.path.join(self.root, name)
+            if not name.startswith('alloc-') or not os.path.isdir(scratch) or os.path.islink(scratch):
+                continue
+            try:
+                with open(os.path.join(scratch, 'allocation.json')) as f:
+                    a = json.load(f)
+                if not isinstance(a, dict) or a.get('id') != name:
+                    raise ValueError('not this allocation')
+            except (OSError, ValueError):
+                m = re.fullmatch(r'alloc-([A-Za-z0-9-]{4,40})-[0-9a-f]{6}', name)
+                a = {'id': name, 'run': m.group(1) if m else None, 'state': 'unknown'}
+            out.append(dict(a, scratch=scratch))                # where it is, not where a record says it is
+        return out
 
 
 # ------------------------------------------------------------------------------------------------------- the watchdog
@@ -285,58 +332,131 @@ def run_journey(allocs, jid, seed, viewport, source_dir, evidence_root, pin, run
                 page.screenshot(path=os.path.join(out, 'screenshot.png'), full_page=True)
                 ctx.close()
             finally:
-                b.close()
-                closed = True
+                try:                                            # its own answer; never in place of what failed first
+                    b.close()
+                    closed = True
+                except Exception as e:  # noqa: BLE001
+                    note(event='browser_close_failed', why=clean(type(e).__name__))
         ok = True
     finally:
         if web:
-            stopped = web.stop()
+            try:
+                stopped = web.stop() is True
+            except Exception as e:  # noqa: BLE001
+                stopped = False
+                note(event='server_stop_failed', why=clean(type(e).__name__))
         if a and not ok:                                 # a failed run keeps what it saw, and still tears its allocation down
-            os.makedirs(out, exist_ok=True)
-            _write(out, 'browser.jsonl', ''.join(json.dumps(e, sort_keys=True) + '\n' for e in btrace))
-            if web and os.path.isfile(web.trace_path):
-                shutil.copy(web.trace_path, os.path.join(out, 'trace.jsonl'))
-            if stuck:
-                _write(out, 'resources.json', json.dumps(stuck, sort_keys=True, indent=1))
-                _write(out, 'recovery.json', json.dumps(recovery, sort_keys=True, indent=1))
-            _write(out, 'teardown.json', json.dumps(allocs.teardown(a, None, browser_closed=closed), sort_keys=True, indent=1))
-            _write(out, 'manifest.json', json.dumps({'journey': jid, 'run': run_id, 'allocation': a['id'], 'status': 'error', 'stuck': bool(stuck),
-                                                     'recovered': (recovery or {}).get('recovered'), 'artifacts': {}, 'expires': allocs.now() + retention_days * 86400},
-                                                    sort_keys=True, indent=1))
-    # grade outside the app: the store and the lab's trace, after the server stopped
-    graders = G.load_graders()
-    spec = graders[j['grader']]
-    case = {'grader': {'id': j['grader'], 'digest': G.spec_digest(spec)}, 'scenario': {'digest': journey_digest(jid)}, 'seed': seed}
-    if j['grader'] == 'persisted-once.v1':
-        case['thresholds'] = {'max_mutations': 1}
-    events = G.read_trace(os.path.join(scratch, 'trace.jsonl'))
-    g = G.grade(case, spec, {'store': os.path.join(scratch, 'store.sqlite3'), 'trace': os.path.join(scratch, 'trace.jsonl')})
-    dups = duplicate_effects(events)
-    state = {'grade': G.sanitize(g), 'outcome_digest': g['outcome_digest'], 'duplicate_effects': dups, 'rows': G.read_store(os.path.join(scratch, 'store.sqlite3'))}
-    shutil.copy(os.path.join(scratch, 'trace.jsonl'), os.path.join(out, 'trace.jsonl'))
-    _write(out, 'browser.jsonl', ''.join(json.dumps(e, sort_keys=True) + '\n' for e in btrace))
-    _write(out, 'state.json', json.dumps(state, sort_keys=True, indent=1))
-    if stuck:
-        _write(out, 'resources.json', json.dumps(stuck, sort_keys=True, indent=1))
-        _write(out, 'recovery.json', json.dumps(recovery, sort_keys=True, indent=1))
-    receipt = allocs.teardown(a, None, browser_closed=closed)
-    receipt['server_stopped'] = stopped
-    _write(out, 'teardown.json', json.dumps(receipt, sort_keys=True, indent=1))
+            _close_failed(allocs, a, out, jid, run_id, btrace, web, stuck, recovery, stopped, closed, retention_days, quiet=True)
+    # grade outside the app: the store and the lab's trace, after the server stopped. Whatever raises here (the grader, a read, a
+    # copy), the allocation is still torn down and that is on record before anything else is said about the run (B1).
     expires = allocs.now() + retention_days * 86400
-    arts = {k: {'file': f, 'sha256': sha(os.path.join(out, f)), 'bytes': os.path.getsize(os.path.join(out, f)), 'expires': expires}
-            for k, f in (('trace', 'trace.jsonl'), ('browser', 'browser.jsonl'), ('state', 'state.json'), ('screenshot', 'screenshot.png'),
-                         ('resources', 'resources.json'), ('recovery', 'recovery.json'), ('teardown', 'teardown.json'))
+    try:
+        graders = G.load_graders()
+        spec = graders[j['grader']]
+        case = {'grader': {'id': j['grader'], 'digest': G.spec_digest(spec)}, 'scenario': {'digest': journey_digest(jid)}, 'seed': seed}
+        if j['grader'] == 'persisted-once.v1':
+            case['thresholds'] = {'max_mutations': 1}
+        events = G.read_trace(os.path.join(scratch, 'trace.jsonl'))
+        g = G.grade(case, spec, {'store': os.path.join(scratch, 'store.sqlite3'), 'trace': os.path.join(scratch, 'trace.jsonl')})
+        dups = duplicate_effects(events)
+        state = {'grade': G.sanitize(g), 'outcome_digest': g['outcome_digest'], 'duplicate_effects': dups, 'rows': G.read_store(os.path.join(scratch, 'store.sqlite3'))}
+        shutil.copy(os.path.join(scratch, 'trace.jsonl'), os.path.join(out, 'trace.jsonl'))
+        _write(out, 'browser.jsonl', ''.join(json.dumps(e, sort_keys=True) + '\n' for e in btrace))
+        _write(out, 'state.json', json.dumps(state, sort_keys=True, indent=1))
+        if stuck:
+            _write(out, 'resources.json', json.dumps(stuck, sort_keys=True, indent=1))
+            _write(out, 'recovery.json', json.dumps(recovery, sort_keys=True, indent=1))
+    except BaseException:
+        _close_failed(allocs, a, out, jid, run_id, btrace, web, stuck, recovery, stopped, closed, retention_days, quiet=True)
+        raise                                            # the first failure, not one of the cleanup's
+    _receipt(allocs, a, out, stopped, closed)
+    arts = {k: _listed(out, f, expires) for k, f in (('trace', 'trace.jsonl'), ('browser', 'browser.jsonl'), ('state', 'state.json'), ('screenshot', 'screenshot.png'),
+                                                     ('resources', 'resources.json'), ('recovery', 'recovery.json'), ('teardown', TEARDOWN))
             if os.path.isfile(os.path.join(out, f))}
     manifest = {'journey': jid, 'journey_digest': journey_digest(jid), 'seed': seed, 'viewport': viewport, 'allocation': a['id'], 'run': run_id,
                 'browser': browser_version, 'pin': pin, 'status': g['status'], 'outcome_digest': g['outcome_digest'], 'duplicate_effects': dups,
                 'stuck': bool(stuck), 'recovered': (recovery or {}).get('recovered'), 'artifacts': arts, 'expires': expires}
-    _write(out, 'manifest.json', json.dumps(manifest, sort_keys=True, indent=1))
+    _write(out, 'manifest.json', json.dumps(manifest, sort_keys=True, indent=1))   # last: a run is complete only with its cleanup on record
     return manifest
 
 
+def _listed(out, name, expires):
+    p = os.path.join(out, name)
+    return {'file': name, 'sha256': sha(p), 'bytes': os.path.getsize(p), 'expires': expires}
+
+
+def _receipt(allocs, a, out, stopped, closed):
+    """Tear the allocation down and write the receipt beside the evidence. Returns it."""
+    receipt = allocs.teardown(a, None, browser_closed=closed, server_stopped=stopped)
+    os.makedirs(out, exist_ok=True)
+    _write(out, TEARDOWN, json.dumps(receipt, sort_keys=True, indent=1))
+    return receipt
+
+
+def _close_failed(allocs, a, out, jid, run_id, btrace, web, stuck, recovery, stopped, closed, retention_days, why='error', quiet=False):
+    """A run that did not finish: keep what it saw, as far as that can be kept; then the cleanup and its receipt, whatever the keeping
+    did; then the manifest, as an error. quiet: nothing raised here replaces the failure that brought the run here; a receipt that
+    could not be written is then simply missing, which verify() blocks on and reconcile() finds."""
+    def tried(fn):
+        try:
+            fn()
+        except Exception:  # noqa: BLE001  evidence of a failed run is kept where possible; the cleanup below does not depend on it
+            pass
+    if quiet:
+        return tried(lambda: _close_failed(allocs, a, out, jid, run_id, btrace, web, stuck, recovery, stopped, closed, retention_days, why))
+    os.makedirs(out, exist_ok=True)
+    tried(lambda: _write(out, 'browser.jsonl', ''.join(json.dumps(e, sort_keys=True) + '\n' for e in btrace)))
+    if web and not os.path.isfile(os.path.join(out, 'trace.jsonl')):
+        tried(lambda: os.path.isfile(web.trace_path) and shutil.copy(web.trace_path, os.path.join(out, 'trace.jsonl')))
+    if stuck:
+        tried(lambda: _write(out, 'resources.json', json.dumps(stuck, sort_keys=True, indent=1)))
+        tried(lambda: _write(out, 'recovery.json', json.dumps(recovery, sort_keys=True, indent=1)))
+    expires = allocs.now() + retention_days * 86400
+    _receipt(allocs, a, out, stopped, closed)
+    _write(out, 'manifest.json', json.dumps({'journey': jid, 'run': run_id, 'allocation': a['id'], 'status': why, 'stuck': bool(stuck),
+                                             'recovered': (recovery or {}).get('recovered'), 'artifacts': {'teardown': _listed(out, TEARDOWN, expires)},
+                                             'expires': expires}, sort_keys=True, indent=1))
+
+
+def reconcile(allocs, evidence_root, retention_days=7):
+    """After a lost process: every allocation still on disk is torn down, with its receipt; a run that has no manifest gets one that
+    says it was interrupted. Nothing here can turn a run into a pass: a run that had not written its manifest never finished.
+    Returns [{run, allocation, gone, manifest}] ('kept': the run had finished and its manifest stands; 'interrupted': written now)."""
+    out = []
+    for a in allocs.leftovers():
+        run = a.get('run')
+        if not isinstance(run, str) or not RUN.fullmatch(run):
+            receipt = allocs.teardown(a)
+            out.append({'run': None, 'allocation': a['id'], 'gone': receipt['gone'], 'manifest': None})
+            continue
+        d = os.path.join(evidence_root, run)
+        if os.path.isfile(os.path.join(d, 'manifest.json')):
+            receipt = allocs.teardown(a)                     # a finished run whose scratch could not be removed then: tried again; its record stands
+            out.append({'run': run, 'allocation': a['id'], 'gone': receipt['gone'], 'manifest': 'kept'})
+            continue
+        os.makedirs(d, exist_ok=True)
+        receipt = allocs.teardown(a)
+        receipt.update(server_stopped=False, browser_closed=False, interrupted=True)   # nobody saw them stop: not known is not yes
+        _write(d, TEARDOWN, json.dumps(receipt, sort_keys=True, indent=1))
+        expires = allocs.now() + retention_days * 86400
+        _write(d, 'manifest.json', json.dumps({'run': run, 'allocation': a['id'], 'status': 'interrupted', 'artifacts': {'teardown': _listed(d, TEARDOWN, expires)},
+                                               'expires': expires}, sort_keys=True, indent=1))
+        out.append({'run': run, 'allocation': a['id'], 'gone': receipt['gone'], 'manifest': 'interrupted'})
+    return out
+
+
 def _write(d, name, text):
-    with open(os.path.join(d, name), 'w') as f:
-        f.write(text)
+    """In one move: the file is there whole, or not at all."""
+    tmp = os.path.join(d, '.%s.%d.tmp' % (name, os.getpid()))
+    try:
+        with open(tmp, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(d, name))
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
 
 
 def _settle(web, wd, stuck_after_ms):
@@ -377,40 +497,95 @@ def _step(page, url, step, sku, deadline_ms):
 
 
 # ------------------------------------------------------------------------------------------------------- verification
+def _artifact(evidence_root, run, a):
+    """(path, problem) of a listed artifact. Only a plain file of its own name inside the run's own folder is one."""
+    if not isinstance(a, dict) or not isinstance(a.get('file'), str):
+        return None, 'is missing'
+    if not isinstance(run, str) or not RUN.fullmatch(run) or os.path.basename(a['file']) != a['file'] or a['file'] in ('', '.', '..'):
+        return None, 'is not in the run\'s own folder'
+    folder = os.path.join(os.path.realpath(evidence_root), run)
+    path = os.path.join(folder, a['file'])
+    if not os.path.lexists(path):
+        return None, 'is missing'
+    if os.path.islink(path) or os.path.islink(folder) or not os.path.isfile(path) or os.path.dirname(os.path.realpath(path)) != folder:
+        return None, 'is not in the run\'s own folder'
+    return path, None
+
+
+def teardown_problem(m, evidence_root, now=time.time):
+    """Why a run's cleanup is not proven, or None: the receipt is listed, in the run's folder, whole and unchanged (digest and size),
+    not expired, names this run and this allocation, and says yes to each of: the browser closed, the server stopped, the scratch
+    directory is gone. Anything else, also "not known", is no."""
+    a = (m.get('artifacts') or {}).get('teardown') if isinstance(m.get('artifacts'), dict) else None
+    if not a:
+        return 'the cleanup receipt is missing.'
+    if a.get('file') != TEARDOWN:
+        return 'the cleanup receipt is not the run\'s own (%s).' % clean(a.get('file'))[:60]
+    path, why = _artifact(evidence_root, m.get('run'), a)
+    if why:
+        return 'the cleanup receipt %s.' % why
+    if os.path.getsize(path) != a.get('bytes') or sha(path) != a.get('sha256'):
+        return 'the cleanup receipt changed since it was recorded.'
+    if not isinstance(a.get('expires'), (int, float)) or a['expires'] <= now():
+        return 'the cleanup receipt expired.'
+    try:
+        with open(path) as f:
+            r = json.load(f)
+        if not isinstance(r, dict):
+            raise ValueError('not a record')
+    except (OSError, ValueError):
+        return 'the cleanup receipt cannot be read.'
+    if r.get('run') != m.get('run') or r.get('allocation') != m.get('allocation') or not m.get('allocation'):
+        return 'the cleanup receipt is for run %s on %s, not for this run on %s.' % (clean(r.get('run')), clean(r.get('allocation')), clean(m.get('allocation')))
+    no = [label for key, label in (('browser_closed', 'the browser closed'), ('server_stopped', 'the server stopped'), ('gone', 'the scratch directory is gone'))
+          if r.get(key) is not True]
+    if no:
+        return 'cleanup not confirmed (%s) for allocation %s.' % (', '.join(no), clean(m['allocation']))
+    return None
+
+
 def verify(manifests, evidence_root, now=time.time, required=REQUIRED):
     """VERIFIED only when the journey ran on at least two fresh allocations at two viewports, every required artifact is
-    there, unexpired and unchanged, every grade passed with no duplicate effect, and the runs agree on the outcome."""
+    there, unexpired and unchanged, every grade passed with no duplicate effect, the runs agree on the outcome, and every run's
+    cleanup is proven by its own receipt (B1). A run that did not finish (status error or interrupted) blocks."""
     reasons, blocked = [], False
-    if len({m['allocation'] for m in manifests}) < 2 or len({canon(m['viewport']) for m in manifests}) < 2:
+    manifests = [m if isinstance(m, dict) else {} for m in manifests]
+    if len({m.get('allocation') for m in manifests}) < 2 or len({canon(m.get('viewport')) for m in manifests}) < 2:
         reasons.append('Needs runs on two fresh allocations at two viewports.')
         blocked = True
-    if len({m['journey_digest'] for m in manifests}) > 1:
+    if len({m.get('journey_digest') for m in manifests}) > 1:
         reasons.append('The runs are of different journey definitions.')
         blocked = True
     for m in manifests:
+        run = m.get('run')
+        arts = m.get('artifacts') if isinstance(m.get('artifacts'), dict) else {}
         need = list(required) + (list(STUCK_EXTRA) if m.get('stuck') else [])
         for k in need:
-            a = m['artifacts'].get(k)
-            path = os.path.join(evidence_root, m['run'], a['file']) if a else None
-            if not a or not os.path.isfile(path):
-                reasons.append('%s: the %s artifact is missing.' % (m['run'], k))
+            a = arts.get(k)
+            path, why = _artifact(evidence_root, run, a)
+            if why:
+                reasons.append('%s: the %s artifact %s.' % (run, k, why))
                 blocked = True
-            elif sha(path) != a['sha256']:
-                reasons.append('%s: the %s artifact changed since it was recorded.' % (m['run'], k))
+            elif sha(path) != a.get('sha256') or ('bytes' in a and os.path.getsize(path) != a['bytes']):
+                reasons.append('%s: the %s artifact changed since it was recorded.' % (run, k))
                 blocked = True
-            elif a['expires'] <= now():
-                reasons.append('%s: the %s artifact expired.' % (m['run'], k))
+            elif not isinstance(a.get('expires'), (int, float)) or a['expires'] <= now():
+                reasons.append('%s: the %s artifact expired.' % (run, k))
                 blocked = True
-        if m['status'] == 'blocked':
-            reasons.append('%s: no grade could be made.' % m['run'])
+        why = teardown_problem(m, evidence_root, now)
+        if why:
+            reasons.append('%s: %s' % (run, why))
+            blocked = True
+        if m.get('status') in ('blocked', 'error', 'interrupted', None):
+            reasons.append('%s: no grade could be made.' % run)
             blocked = True
         elif m['status'] != 'passed':
-            reasons.append('%s: the persisted state failed its grader.' % m['run'])
-        if m['duplicate_effects']:
-            reasons.append('%s: request ids took effect twice: %s.' % (m['run'], ', '.join(m['duplicate_effects'][:3])))
+            reasons.append('%s: the persisted state failed its grader.' % run)
+        if m.get('duplicate_effects'):
+            reasons.append('%s: request ids took effect twice: %s.' % (run, ', '.join(m['duplicate_effects'][:3])))
         if m.get('stuck') and not m.get('recovered'):
-            reasons.append('%s: the page did not recover.' % m['run'])
-    if len({m['outcome_digest'] for m in manifests}) > 1 and not blocked:
+            reasons.append('%s: the page did not recover.' % run)
+    if len({m.get('outcome_digest') for m in manifests}) > 1 and not blocked:
         reasons.append('The runs disagree on the outcome.')
     verdict = 'BLOCKED' if blocked else 'NEEDS_CHANGES' if reasons else 'VERIFIED'
     return {'verdict': verdict, 'reasons': reasons}
