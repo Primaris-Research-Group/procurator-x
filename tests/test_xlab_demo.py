@@ -263,6 +263,34 @@ class Retry(unittest.TestCase):
                     demo.judge(out, 'retry', 17)
 
 
+    def test_lab_written_fields_that_contradict_the_case_seed_or_run_give_no_verdict(self):
+        _, _, out = self.run_case('fixed', 'twice', 17)
+        good = self.events(out)
+        kinds = [e['kind'] for e in good]
+        retry = kinds.index('retry')
+        first = good[kinds.index('request')]['rid']
+
+        def changed(at, **values):
+            return [dict(e, **values) if i == at else e for i, e in enumerate(good)]
+
+        for name, events, reason in (
+                ('header of a catalog scenario', changed(0, scenario='cart.retry.v1'), 'header'),
+                ('not a variant', changed(0, variant=False), 'header'),
+                ('seed as a float', changed(0, seed=17.0), 'header'),
+                ('another clock origin', changed(0, t=1), 'header'),
+                ('an extra header field', changed(0, note='x'), 'header'),
+                ('a late view', changed(len(good) - 1, t=good[-1]['t'] + 700), 'clock'),
+                ('no time', [{k: v for k, v in e.items() if i != retry or k != 't'} for i, e in enumerate(good)], 'clock'),
+                ('a third attempt', changed(retry, attempt=3), 'retry'),
+                ('another request id', [dict(e, rid='req-other') if e.get('rid') == first else e for e in good], 'driver')):
+            with self.subTest(name):
+                self.write_events(out, events)
+                with self.assertRaisesRegex(demo.Blocked, reason):
+                    demo.judge(out, 'twice', 17)
+        self.write_events(out, good)
+        self.assertEqual(demo.judge(out, 'twice', 17)['status'], 'PASS')
+
+
 class Recheck(unittest.TestCase):
     setUp, cli, run_case, events, write_events = Retry.setUp, Retry.cli, Retry.run_case, Retry.events, Retry.write_events
     NAMES = ('receipt.json', 'store.sqlite3', 'trace.jsonl')

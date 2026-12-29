@@ -65,6 +65,7 @@ EVIDENCE = ('trace.jsonl', 'store.sqlite3')
 LIMITS = {'receipt.json': 64 * 1024, 'trace.jsonl': G.MAX_TRACE, 'store.sqlite3': G.MAX_STORE}
 FORMAT = 'procurator-x/xlab-demo-receipt@1'
 DRIVER = 'cart-client.v1'
+TICK_MS = 700                                             # lab_cart/server.py: its clock moves this much per request
 GUEST = ('replay.py', 'scenarios.py', 'server.py')         # the driver's files, digested as lab_cart/make_catalog.py does
 
 
@@ -129,9 +130,28 @@ def transcript(case, rids):
     return out + sent('GET', '/cart', None) + [('ui', None, None, None)]
 
 
-def requested_sku(seed):
-    """The SKU every add of this seed asks for, one unit at a time: the first draw of the pinned driver (lab_cart/replay.py)."""
-    return 'W-%03d' % random.Random(seed).randrange(1000)
+def driver_draws(seed, run_id, adds):
+    """What the pinned driver (lab_cart/replay.py) takes from the seed: the SKU every add asks for, one unit at a time, and
+    the request id of each of its `adds` intended adds in this run."""
+    rng = random.Random(seed)
+    sku = 'W-%03d' % rng.randrange(1000)
+    return sku, ['req-%s-%d-%08x' % (run_id, n, rng.getrandbits(32)) for n in range(1, adds + 1)]
+
+
+def check_lab_fields(events, case, pinned, seed, run_id):
+    """Blocked unless what the lab writes without asking the app is what this case and seed give: the header, the synthetic
+    clock and the number of the retry. `events` are already in the order of the case."""
+    header = {'kind': 'case', 'scenario': pinned['scenario']['id'], 'version': pinned['scenario']['version'],
+              'script_digest': pinned['scenario']['digest'], 'variant': CASES[case][0] is None, 'seed': seed, 'run': run_id, 't': 0}
+    if G.canon(events[0]) != G.canon(header):              # as JSON text: 17.0 is not the seed 17, nor 0 the flag false
+        raise Blocked('the trace header is not the one of this case and seed')
+    sent = 0
+    for e in events:
+        sent += e['kind'] == 'request'
+        if type(e.get('t')) is not int or e['t'] != sent * TICK_MS:
+            raise Blocked('the clock in the trace is not the lab clock of this case')
+    if any(type(e.get('attempt')) is not int or e['attempt'] != 1 for e in events if e['kind'] == 'retry'):
+        raise Blocked('the trace does not show a first retry')
 
 
 def stored(path):
@@ -181,6 +201,10 @@ def judge(directory, case, seed):
     rids = list(dict.fromkeys(e['rid'] for e in posts))
     if [tuple(e.get(k) for k in ('kind', 'method', 'path', 'rid')) for e in events] != transcript(case, rids):
         raise Blocked('the trace does not show the events of this case, in order and under one id per request')
+    check_lab_fields(events, case, pinned, seed, run_id)
+    asked_sku, sent_ids = driver_draws(seed, run_id, distinct)
+    if rids != sent_ids:
+        raise Blocked('a request id in the trace is not the one the driver makes for this run and seed')
     if any(after['kind'] == 'response' and after['status'] != before['status'] for before, after in zip(events, events[1:])):
         raise Blocked('a response in the trace has another status than its commit')
     per_request = {}                                       # request id -> rows it changed, over all its attempts
@@ -203,7 +227,7 @@ def judge(directory, case, seed):
     changes_stored = effects == len(rows) or (len(rows) < effects <= units and units > distinct)
     if not changes_stored or views[-1] != [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]:
         raise Blocked('the trace and the store do not match')
-    as_requested = sorted(rows) == [[requested_sku(seed), 1]] * distinct
+    as_requested = sorted(rows) == [[asked_sku, 1]] * distinct
     predicates = dict(grade['predicates'], one_effect_per_request=as_requested and all(n == 1 for n in per_request.values()))
     passed = grade['status'] == 'passed' and all(predicates.values())
     if passed and dict(owners) != per_request:             # a row without an id could come from any execution

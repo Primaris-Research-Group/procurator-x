@@ -52,7 +52,9 @@ request. In the summary this is part of the `one_effect_per_request` predicate, 
 with the right number of rows. `units` is the total quantity stored.
 
 A verdict also needs the two raw files to agree. The trace must hold exactly the case's events, in order, under one run id and
-one non-empty id per request, with non-negative row counts and each response matching its commit. The page it recorded must
+one non-empty id per request, with non-negative row counts and each response matching its commit. What the lab writes without
+asking the app must be what the case and seed give: the header (scenario, version, script digest, variant flag, seed, run id),
+the synthetic clock, the retry's attempt number and the driver's request ids. The page it recorded must
 show the stored SKUs and quantities. Each row change in the trace must be a stored row; where an add changed a row already
 there, the store must hold more units than were asked for (a `FAIL`). Otherwise the result is `BLOCKED`, also for an app that
 rewrites a row unchanged on a retry or merges two intended adds into one row: this demo cannot grade those.

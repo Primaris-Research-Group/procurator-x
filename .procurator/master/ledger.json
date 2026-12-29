@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 9,
- "kept": "d960df6f1c96b0b7ffb1a29ae261f6e679140538",
+ "cycle": 10,
+ "kept": "3e26f2e193c2a4c5217ef83941eccfcaa18cdc90",
  "discarded": 1,
  "clean_passes": 0,
  "goals": [
@@ -190,7 +190,7 @@
    "id": "r9",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 4 adversarial tests pass: \u2026_case_or_seed_gives_no_verdict; \u2026case_or_seed_gives_no_verdict; \u2026the_case_or_seed_gives_no_verdict; \u2026s_a_unit_and_a_half_and_shows_one_does",
