@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "rigor",
+ "phase": "cycles",
  "cycle": 6,
- "kept": "9170d4d9b2c1e1c5664c6ae447c57f663001ea87",
+ "kept": "6e4d96a479c135513abe041d0610290a7021852b",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -138,6 +138,68 @@
     "\u2026nges_that_cancel_a_duplicate_give_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_negative_row_changes_that_cancel_a_duplicate_give_no_verdict)",
     "test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app (test_xlab_demo_adversarial.Rule.test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app)",
     "test_one_add_of_one_that_persists_two_units_does_not_pass (test_xlab_demo_adversarial.Rule.test_one_add_of_one_that_persists_two_units_does_not_pass)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
+  },
+  {
+   "id": "r7",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Correct or remove 4 adversarial tests judged wrong",
+   "wrong": true,
+   "tests": [
+    "test_check_refuses_a_negative_seed_that_run_would_refuse (test_xlab_demo_adversarial.SecondPass.test_check_refuses_a_negative_seed_that_run_would_refuse)",
+    "test_the_rollback_steps_name_every_test_that_needs_the_tool (test_xlab_demo_adversarial.SecondPass.test_the_rollback_steps_name_every_test_that_needs_the_tool)",
+    "\u2026only_in_memory_does_not_pass_the_restart (test_xlab_demo_adversarial.SecondPass.test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart)",
+    "\u2026s_the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [float seed]"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ],
+   "paths": [
+    "tests/test_xlab_demo_adversarial.py"
+   ],
+   "detail": "A second reader found that these ask for something the goals do not want, or are wrong themselves:\n- test_check_refuses_a_negative_seed_that_run_would_refuse (test_xlab_demo_adversarial.SecondPass.test_check_refuses_a_negative_seed_that_run_would_refuse)\n- test_the_rollback_steps_name_every_test_that_needs_the_tool (test_xlab_demo_adversarial.SecondPass.test_the_rollback_steps_name_every_test_that_needs_the_tool)\n- \u2026only_in_memory_does_not_pass_the_restart (test_xlab_demo_adversarial.SecondPass.test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart)\n- \u2026s_the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [float seed]"
+  },
+  {
+   "id": "r8",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 5 adversarial tests pass: \u2026_the_whole_unit_the_page_showed; \u2026as_the_whole_unit_the_page_showed; \u2026_written_inside_a_previous_result; \u2026inside_a_previous_result; test_a_",
+   "detail": "Failing tests from rigor T5:\n- \u2026_the_whole_unit_the_page_showed (test_xlab_demo_adversarial.SecondPass.test_a_fractional_stored_quantity_is_not_read_as_the_whole_unit_the_page_showed) [1.999]: AssertionError: 'PASS' == 'PASS' : {'run': 'a35fecfb27cb4622953112bc14c3f2f6', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests': 1, 'effects_p\u2026\n- \u2026as_the_whole_unit_the_page_showed (test_xlab_demo_adversarial.SecondPass.test_a_fractional_stored_quantity_is_not_read_as_the_whole_unit_the_page_showed) [1.5]: AssertionError: 'PASS' == 'PASS' : {'run': 'a35fecfb27cb4622953112bc14c3f2f6', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests': 1, 'effects_p\u2026\n- \u2026_written_inside_a_previous_result (test_xlab_demo_adversarial.SecondPass.test_a_new_run_cannot_be_written_inside_a_previous_result) [the second run is refused]: AssertionError: Tuples differ: (0, 'PASS') != (2, 'BLOCKED')\n- \u2026inside_a_previous_result (test_xlab_demo_adversarial.SecondPass.test_a_new_run_cannot_be_written_inside_a_previous_result) [the previous result still rechecks]: AssertionError: Tuples differ: (2, 'BLOCKED') != (0, 'PASS')\n- test_a_store_taken_from_another_execution_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_store_taken_from_another_execution_gives_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': '21a329704f134108a29f468b68d27bf9', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests'\u2026",
+   "tests": [
+    "\u2026_the_whole_unit_the_page_showed (test_xlab_demo_adversarial.SecondPass.test_a_fractional_stored_quantity_is_not_read_as_the_whole_unit_the_page_showed) [1.999]",
+    "\u2026as_the_whole_unit_the_page_showed (test_xlab_demo_adversarial.SecondPass.test_a_fractional_stored_quantity_is_not_read_as_the_whole_unit_the_page_showed) [1.5]",
+    "\u2026_written_inside_a_previous_result (test_xlab_demo_adversarial.SecondPass.test_a_new_run_cannot_be_written_inside_a_previous_result) [the second run is refused]",
+    "\u2026inside_a_previous_result (test_xlab_demo_adversarial.SecondPass.test_a_new_run_cannot_be_written_inside_a_previous_result) [the previous result still rechecks]",
+    "test_a_store_taken_from_another_execution_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_store_taken_from_another_execution_gives_no_verdict)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
+  },
+  {
+   "id": "r9",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 4 adversarial tests pass: \u2026_case_or_seed_gives_no_verdict; \u2026case_or_seed_gives_no_verdict; \u2026the_case_or_seed_gives_no_verdict; \u2026s_a_unit_and_a_half_and_shows_one_does",
+   "detail": "Failing tests from rigor T5:\n- \u2026_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [another version]: AssertionError: invalid evidence was graded PASS: {'run': 'fca43f24a9064d2caa809f0ca62a3040', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests'\u2026\n- \u2026case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [another scenario]: AssertionError: invalid evidence was graded PASS: {'run': 'fca43f24a9064d2caa809f0ca62a3040', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests'\u2026\n- \u2026the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [variant flag]: AssertionError: invalid evidence was graded PASS: {'run': 'fca43f24a9064d2caa809f0ca62a3040', 'status': 'PASS', 'rows': 1, 'units': 1, 'effects': 1, 'requests'\u2026\n- \u2026s_a_unit_and_a_half_and_shows_one_does_not_pass (test_xlab_demo_adversarial.SecondPass.test_an_app_that_persists_a_unit_and_a_half_and_shows_one_does_not_pass): AssertionError: (0, 'PASS') == (0, 'PASS') : {'case': 'retry', 'driver': {'digest': 'sha256:4119dc4d3474f3ae4d6d3836ef44c3a83a0ec26d8e5d88a31e75da648b118846', \u2026",
+   "tests": [
+    "\u2026_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [another version]",
+    "\u2026case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [another scenario]",
+    "\u2026the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [variant flag]",
+    "\u2026s_a_unit_and_a_half_and_shows_one_does_not_pass (test_xlab_demo_adversarial.SecondPass.test_an_app_that_persists_a_unit_and_a_half_and_shows_one_does_not_pass)"
    ],
    "test_files": [
     "tests/test_xlab_demo_adversarial.py"
