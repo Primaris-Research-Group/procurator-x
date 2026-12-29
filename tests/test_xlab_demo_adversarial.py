@@ -760,5 +760,152 @@ class FourthPass(Base):
                              'the command for "this tool only" (%s) leaves these out' % ', '.join(patterns))
 
 
+class FifthPass(Base):
+    """Rigor pass 5: a closed output, what the simulated restart keeps, every receipt field, and new working directories."""
+    reseal = SecondPass.reseal
+    replayed = ThirdPass.replayed
+
+    def rows(self, out):
+        db = sqlite3.connect((out / 'store.sqlite3').as_uri() + '?mode=ro&immutable=1', uri=True)
+        try:
+            return db.execute('SELECT sku, qty, request_id FROM cart_items ORDER BY id').fetchall()
+        finally:
+            db.close()
+
+    def test_at_boundary_seeds_the_faulty_rows_are_one_request_stored_twice_behind_one_line(self):
+        for seed in (0, 2 ** 64 + 1):
+            with self.subTest(seed):
+                bad, faulty = self.made('faulty', 'retry', seed)
+                good, fixed = self.made('fixed', 'retry', seed)
+                two, one = self.rows(bad), self.rows(good)
+                self.assertEqual((len(two), len(one)), (2, 1))
+                self.assertEqual(two[0], two[1])                              # same SKU, unit and request id
+                self.assertEqual(two[0][:2], one[0][:2])                      # identical inputs asked for the same thing
+                for out, summary in ((bad, faulty), (good, fixed)):
+                    lines = [e for e in self.events(out) if e['kind'] == 'ui'][-1]['lines']
+                    self.assertEqual((lines, summary['ui_lines']), ([{'sku': one[0][0], 'qty': 1}], 1))
+
+    def test_a_closed_output_never_exits_as_a_pass_or_a_failed_app(self):
+        # emit(): "A summary that cannot be written gives no verdict". With fd 1 closed, print() silently writes nothing.
+        def closed(*args):
+            command = shlex.join([sys.executable, '-B', str(CLI)] + [str(a) for a in args]) + ' >&-'
+            return subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=60).returncode
+
+        for fixture in ('fixed', 'faulty'):
+            with self.subTest('run', fixture=fixture):
+                args, _ = self.run_args(fixture)
+                self.assertNotIn(closed(*args), (0, 1), 'a verdict exit code with no summary and no receipt digest')
+        out, summary = self.made('fixed')
+        with self.subTest('check'):
+            self.assertNotIn(closed('check', '--dir', out, '--digest', summary['receipt_sha256']), (0, 1))
+
+    def test_a_repair_that_applies_the_add_again_at_startup_never_passes_the_restart(self):
+        # A recovery step that replays stored adds when the app starts. It looks the id up first, so a retry alone is safe.
+        source = variant('request_id TEXT UNIQUE', 'request_id TEXT').decode()
+        add = "            self.store.execute('INSERT OR IGNORE"
+        source = source.replace(add, "            if self.store.execute('SELECT 1 FROM cart_items WHERE request_id=?', "
+                                     "(body['request_id'],)):\n                return 201, {'ok': True}\n" + add)
+        created = "at INTEGER)')\n"
+        self.assertEqual(source.count(created), 1)
+        source = source.replace(created, created + "        store.execute('INSERT INTO cart_items (sku, qty, request_id, at) "
+                                                   "SELECT sku, qty, request_id, at FROM cart_items')\n").encode()
+        code, summary, _ = self.replayed(source, 'retry')                     # one start, an empty store: nothing to copy
+        self.assertEqual((code, summary['status'], summary['rows']), (0, 'PASS', 1), summary)
+        code, summary, out = self.replayed(source, 'restart')
+        self.assertEqual(len(self.rows(out)), 2)                              # the restart did break it
+        self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+
+    def test_the_walkthrough_says_so_if_process_memory_survives_the_simulated_restart(self):
+        # A repair that remembers request ids only in the Python process would lose them in a real restart.
+        source = variant('request_id TEXT UNIQUE', 'request_id TEXT').decode().replace(
+            "            self.store.execute('INSERT OR IGNORE",
+            "            seen = __import__('sys').__dict__.setdefault('_cart_seen', set())\n"
+            "            if body['request_id'] in seen:\n                return 201, {'ok': True}\n"
+            "            seen.add(body['request_id'])\n            self.store.execute('INSERT OR IGNORE").encode()
+        code, summary, _ = self.replayed(source, 'restart')
+        if (code, summary['status']) != (0, 'PASS'):
+            return                                # the restart really loses process memory: nothing to disclose
+        said = [part for part in re.split(r'\n\s*\n|\n(?=- |\| )', DOC.read_text())
+                if re.search(r'(?i)restart', part)
+                and re.search(r'(?i)same (python )?process|reload|process memory|in memory|not a (real |new |full )?process', part)]
+        self.assertTrue(said, 'a memory-only repair PASSES --case restart, and no part of the walkthrough says the restart '
+                              'reloads the app inside the same process with the same database connection')
+
+    def test_every_receipt_field_that_is_changed_or_dropped_is_refused_under_its_own_digest(self):
+        out, _ = self.made('faulty', 'twice')
+        good = json.loads((out / 'receipt.json').read_bytes())
+
+        def other(v):
+            if isinstance(v, bool):
+                return int(v)                              # True and 1 compare equal in Python
+            if isinstance(v, int):
+                return float(v)                            # as do 3 and 3.0
+            if isinstance(v, str):
+                return v + '0'
+            if isinstance(v, list):
+                return v[::-1] + [0]
+            return dict(v, extra=1)
+
+        for key, value in good.items():
+            for label, receipt in (('changed', dict(good, **{key: other(value)})),
+                                   ('dropped', {k: v for k, v in good.items() if k != key})):
+                with self.subTest(key=key, how=label):
+                    data = demo.encode(receipt)
+                    (out / 'receipt.json').write_bytes(data)
+                    code, got = self.main('check', '--dir', out, '--digest', hashlib.sha256(data).hexdigest())
+                    self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
+
+    def test_a_previous_result_is_not_overwritten_under_any_spelling_of_its_path(self):
+        out, summary = self.made('fixed')
+        before = {p.name: p.read_bytes() for p in out.iterdir()}
+        name = out.name
+        for spelling in (name, './' + name, name + '/', name + '/.', name + '/../' + name, str(out) + '//', '.',
+                         name + '/nowhere/../new', name + '/receipt.json', ''):
+            with self.subTest(spelling):
+                args, _ = self.run_args('faulty', out=spelling)
+                code, got = self.cli(*args, cwd=out if spelling == '.' else self.root)
+                self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+        self.assertEqual(self.cli('check', '--dir', out, '--digest', summary['receipt_sha256']), (0, summary))
+
+    def test_a_new_working_directory_with_its_own_relative_tmpdir_gives_equal_results(self):
+        results = []
+        for name in ('first', 'second'):
+            cwd = self.root / name
+            (cwd / 'tmp').mkdir(parents=True)
+            env = {'PATH': '/usr/bin:/bin', 'TMPDIR': 'tmp', 'HOME': str(cwd)}
+            p = subprocess.run([sys.executable, '-B', str(CLI), 'run', '--fixture', 'fixed', '--case', 'twice', '--seed', '0',
+                                '--out', 'result'], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            results.append(json.loads(p.stdout))
+            self.assertEqual(sorted(x.name for x in cwd.iterdir()), ['result', 'tmp'])
+            self.assertEqual(list((cwd / 'tmp').iterdir()), [])
+        a, b = results
+        self.assertNotEqual(a['run'], b['run'])
+        norms = [demo.G.normalize(demo.G.read_trace(str(self.root / n / 'result' / 'trace.jsonl')),
+                                  demo.G.read_store(str(self.root / n / 'result' / 'store.sqlite3'))) for n in ('first', 'second')]
+        self.assertEqual(norms[0], norms[1])
+        self.assertEqual(a['outcome_digest'], b['outcome_digest'])
+
+    def test_the_comparison_command_never_says_same_outcome_for_different_sources_or_missing_receipts(self):
+        line = next(x.strip() for x in DOC.read_text().splitlines() if x.strip().startswith('python3 -c '))
+        code = shlex.split(line)[2]
+        fixed, good = self.made('fixed')
+        overfit, lucky = self.made('overfit')              # seed 17: behaves like the repair
+        self.assertEqual(good['outcome_digest'], lucky['outcome_digest'])
+
+        def compare(a, b):
+            return subprocess.run([sys.executable, '-c', code, str(a), str(b)], cwd=self.root, capture_output=True, text=True,
+                                  timeout=60)
+
+        p = compare(fixed, overfit)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for key in ('fixture', 'source_sha256'):
+            self.assertIn(key, p.stdout)
+        p = compare(fixed, self.root / 'never-sent')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertNotIn('same outcome', p.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
