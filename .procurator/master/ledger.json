@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "setup",
+ "phase": "cycles",
  "cycle": 0,
- "kept": "e48ef9750f232b8b5c5f0495c37f204befb28300",
+ "kept": "9a83db91b0acb792d687a89cc9b268e66faf83b8",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -47,7 +47,7 @@
   {
    "file": "g4-preserve-incidents.sh",
    "goal": "g4",
-   "passing": false
+   "passing": true
   },
   {
    "file": "g4-tests-and-handoff.sh",
