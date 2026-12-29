@@ -469,10 +469,9 @@ class SecondPass(Base):
 
     def test_the_rollback_steps_name_every_test_that_needs_the_tool(self):
         rollback = DOC.read_text().split('## Rollback', 1)[1]
-        # The walkthrough names what the tool ships; this file of review probes is not part of that.
-        needing = sorted(p.name for p in (X / 'tests').glob('test_*.py')
-                         if p.name != Path(__file__).name and 'xlab_demo.py' in p.read_text())
+        needing = sorted(p.name for p in (X / 'tests').glob('test_*.py') if 'xlab_demo.py' in p.read_text())
         self.assertIn('test_xlab_demo.py', needing)
+        self.assertIn(Path(__file__).name, needing)
         self.assertEqual([name for name in needing if 'tests/' + name not in rollback], [],
                          'left behind after the documented rollback, these fail to import the removed tool')
 

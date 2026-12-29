@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 13,
- "kept": "3056aef7b756a6e57509ef0caedab491970f548a",
+ "cycle": 14,
+ "kept": "f89140c5838e8203809257a050eedb27467e55fa",
  "discarded": 2,
  "clean_passes": 0,
  "goals": [
@@ -235,19 +235,12 @@
    "id": "r12",
    "goals": [],
    "depends": [],
-   "status": "parked",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Review: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(_",
    "detail": "tests/test_xlab_demo_adversarial.py: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(__file__).name`, on the ground that these review probes are not part of what the tool ships. The file is in this change and does fail to import after the rollback, so the exemption hides the exact defect the test describes. The run journal lists this test among those 'judged wrong' and then corrected. Remove the exemption together with the document fix.",
-   "scope": {
-    "paths": [
-     "tests/test_xlab_demo_adversarial.py"
-    ],
-    "digest": "d101c7bbe5cfb85f",
-    "reason": "the objective requires removing the `p.name != Path(__file__).name` exemption from a test in this file, and only tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md may be changed."
-   },
-   "question": "It asks to change files outside the plan. To allow exactly these, /masterapprove e107efc7d0941b8d d101c7bbe5cfb85f   Files: tests/test_xlab_demo_adversarial.py. Why: the objective requires removing the `p.name != Path(__file__).name` exemption from a test in this file, and only tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md may be changed."
+   "answer": "The owner allows you to change tests/test_xlab_demo_adversarial.py too."
   }
  ]
 }

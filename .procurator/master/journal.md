@@ -23,3 +23,5 @@
 - 2026-12-29 17:02  Cycle 12 (r11): kept, objective done. Checks 6/6. The Rollback section in `docs/xlab-demo.md` now lists `tests/test_xlab_demo_adversarial.py` with the other three files. It says to remove all four together, because both test files load the tool.
 - 2026-12-29 17:03  r12 asks for a scope change (d101c7bbe5cfb85f): tests/test_xlab_demo_adversarial.py. Why: the objective requires removing the `p.name != Path(__file__).name` exemption from a test in this file, and only tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md may be changed.
 - 2026-12-29 17:03  Cycle 13 (r12): nothing changed. It asks to change tests/test_xlab_demo_adversarial.py too (r12).
+- 2026-12-29 18:18  The owner allowed changes to tests/test_xlab_demo_adversarial.py (d101c7bbe5cfb85f).
+- 2026-12-29 18:22  Cycle 14 (r12): kept, objective done. Checks 6/6. I removed the exemption, so `test_the_rollback_steps_name_every_test_that_needs_the_tool` now checks its own file too.
