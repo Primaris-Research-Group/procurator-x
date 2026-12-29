@@ -74,6 +74,11 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Taken when the tool and the grader are loaded: the receipt names the code that is running, not what the files hold later.
+TOOL_SHA256 = sha256(Path(__file__).read_bytes())
+GRADER_SHA256 = sha256(Path(G.__file__).read_bytes())
+
+
 def shipped(fixture):
     return (WEB / 'lab_fixtures' / 'cart' / (fixture + '.py')).read_bytes()
 
@@ -105,6 +110,18 @@ def replay(source, job, work):
     return raw
 
 
+def transcript(case, rids):
+    """(kind, method, path, request id) of every event a replay of `case` traces, in order. rids: its adds' ids, in order."""
+    def sent(method, path, rid, outcome='response'):
+        return [(kind, method, path, rid) for kind in ('request', 'commit', outcome)]
+    first, boot = ('POST', '/cart/items', rids[0]), ('boot', None, None, None)
+    out = [('case', None, None, None), boot] + sent(*first, outcome='lost') + [boot] * (CASES[case][2] - 1)
+    out += [('retry',) + first] + sent(*first)
+    for rid in rids[1:]:
+        out += sent('POST', '/cart/items', rid)
+    return out + sent('GET', '/cart', None) + [('ui', None, None, None)]
+
+
 def judge(directory, case, seed):
     """Grade the stored files and recount from them. Blocked unless the trace and the store tell the same story."""
     pinned = contract(case)
@@ -122,21 +139,27 @@ def judge(directory, case, seed):
     run_id = next(e for e in events if e['kind'] == 'case').get('run')
     rows = grade['normalized']['rows']
     kinds = [e['kind'] for e in events]
-    at = [i for i, e in enumerate(events) if e['kind'] == 'commit' and e.get('method') == 'POST']
-    posts = [events[i] for i in at]
+    posts = [e for e in events if e['kind'] == 'commit' and e.get('method') == 'POST']
     views = [e.get('lines') for e in events if e['kind'] == 'ui']
     if (kinds.count('lost'), kinds.count('retry')) != (1, 1) or len(posts) != distinct + 1 or posts[0]['rid'] != posts[1]['rid'] \
             or len({e['rid'] for e in posts}) != distinct:
         raise Blocked('the trace does not show one lost acknowledgment, one retry of that request and %d distinct request(s)' % distinct)
-    if kinds.count('boot') != boots or (boots > 1 and 'boot' not in kinds[at[0]:at[1]]):
+    if kinds.count('boot') != boots:
         raise Blocked('the trace does not show the restarts of this case')
-    if not all(200 <= e['status'] < 300 for e in posts) or not views or views[-1] is None:
+    if not all(200 <= e['status'] < 300 for e in events if e['kind'] in ('commit', 'response')) or not views or views[-1] is None:
         raise Blocked('a request in the trace did not succeed')
+    rids = list(dict.fromkeys(e['rid'] for e in posts))
+    if [tuple(e.get(k) for k in ('kind', 'method', 'path', 'rid')) for e in events] != transcript(case, rids):
+        raise Blocked('the trace does not show the events of this case, in order and under one id per request')
     per_request = {}                                       # request id -> rows it changed, over all its attempts
     for e in posts:
         per_request[e['rid']] = per_request.get(e['rid'], 0) + e['changes']
     effects = sum(per_request.values())
-    if effects != len(rows) or sorted(line['sku'] for line in views[-1]) != sorted({sku for sku, _ in rows}):
+    page = {}                                              # what the shipped carts show: one line per SKU, its largest quantity
+    for sku, qty in rows:
+        if qty > 0:
+            page[sku] = max(qty, page.get(sku, qty))
+    if effects != len(rows) or views[-1] != [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]:
         raise Blocked('the trace and the store do not match')
     predicates = dict(grade['predicates'], one_effect_per_request=all(n == 1 for n in per_request.values()))
     return {'run': run_id, 'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
@@ -144,18 +167,18 @@ def judge(directory, case, seed):
             'ui_lines': len(views[-1]), 'predicates': predicates, 'outcome_digest': grade['outcome_digest']}
 
 
-def receipt_for(raw, fixture, case, seed):
+def receipt_for(raw, fixture, source, case, seed):
     """The receipt these raw bytes earn under this repository's files. They are graded from a private copy, so what is hashed
-    is what is graded."""
+    is what is graded. `source` is the fixture's bytes: for a run, the very ones that were replayed."""
     pinned = contract(case)
     with tempfile.TemporaryDirectory() as tmp:
         for name in EVIDENCE:
             (Path(tmp) / name).write_bytes(raw[name])
         result = judge(Path(tmp), case, seed)
     return dict(result, format=FORMAT, synthetic=True, fixture=fixture, case=case, seed=seed,
-                source_sha256=sha256(shipped(fixture)), scenario=pinned['scenario'], driver=pinned['driver'],
-                grader=dict(pinned['grader'], code_sha256=sha256(Path(G.__file__).read_bytes())),
-                tool_sha256=sha256(Path(__file__).read_bytes()),
+                source_sha256=sha256(source), scenario=pinned['scenario'], driver=pinned['driver'],
+                grader=dict(pinned['grader'], code_sha256=GRADER_SHA256),
+                tool_sha256=TOOL_SHA256,
                 files={name: {'bytes': len(raw[name]), 'sha256': sha256(raw[name])} for name in EVIDENCE})
 
 
@@ -184,7 +207,7 @@ def run(args):
     for name in EVIDENCE:
         with open(out / name, 'xb') as f:
             f.write(raw[name])
-    receipt = receipt_for(raw, args.fixture, args.case, args.seed)
+    receipt = receipt_for(raw, args.fixture, source, args.case, args.seed)
     data = encode(receipt)
     with open(out / 'receipt.json', 'xb') as f:             # last: a directory without it is not evidence
         f.write(data)
@@ -228,7 +251,7 @@ def check(args):
     for name in EVIDENCE:
         if receipt['files'][name] != {'bytes': len(raw[name]), 'sha256': sha256(raw[name])}:
             raise Blocked('%s is not the file the receipt lists' % name)
-    expected = receipt_for(raw, receipt['fixture'], receipt['case'], receipt['seed'])
+    expected = receipt_for(raw, receipt['fixture'], shipped(receipt['fixture']), receipt['case'], receipt['seed'])
     if encode(expected) != data:
         differ = sorted(k for k in set(expected) | set(receipt) if expected.get(k) != receipt.get(k))
         raise Blocked('the receipt is not what its files and this repository give (differs in: %s)' % (', '.join(differ) or 'encoding'))

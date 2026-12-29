@@ -146,6 +146,38 @@ class Retry(unittest.TestCase):
         with self.assertRaisesRegex(demo.Blocked, 'do not match'):
             demo.judge(out, 'retry', 17)
 
+    def test_a_trace_out_of_order_or_under_mixed_request_ids_gives_no_verdict(self):
+        _, _, out = self.run_case('fixed', 'restart', 17)
+        good = self.events(out)
+        kinds = [e['kind'] for e in good]
+        retry, lost, last = kinds.index('retry'), kinds.index('lost'), len(good) - 1
+        boot = kinds.index('boot', lost)
+        answer = kinds.index('response')
+
+        def swapped(a, b):
+            events = list(good)
+            events[a], events[b] = events[b], events[a]
+            return events
+
+        for name, events in (('restart after the retry', swapped(boot, retry)),
+                             ('view before the adds', good[:2] + good[-4:] + good[2:-4]),
+                             ('response of another request', good[:answer] + [dict(good[answer], rid='other')] + good[answer + 1:]),
+                             ('extra event', good[:last] + [good[lost]] + good[last:])):
+            with self.subTest(name):
+                self.write_events(out, events)
+                with self.assertRaises(demo.Blocked):
+                    demo.judge(out, 'restart', 17)
+        self.write_events(out, good)
+        self.assertEqual(demo.judge(out, 'restart', 17)['status'], 'PASS')
+
+    def test_a_page_that_omits_the_stored_line_gives_no_verdict(self):
+        _, _, out = self.run_retry('fixed', 17)
+        events = self.events(out)
+        events[-1]['lines'] = []
+        self.write_events(out, events)
+        with self.assertRaisesRegex(demo.Blocked, 'do not match'):
+            demo.judge(out, 'retry', 17)
+
 
 class Recheck(unittest.TestCase):
     setUp, cli, run_case, events, write_events = Retry.setUp, Retry.cli, Retry.run_case, Retry.events, Retry.write_events

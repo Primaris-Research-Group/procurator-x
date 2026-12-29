@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 4,
- "kept": "3e69e10b92b5d5af7e4eb2c9a53562e7d40c2935",
+ "cycle": 5,
+ "kept": "6883453a92db3fe1cb251f202f36552fbed786f3",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -108,7 +108,7 @@
    "id": "r5",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 5 adversarial tests pass: test_the_receipt_names_the_source_bytes_that_were_replayed; \u2026retry_already_finished_gives_no_verdict; \u2026_and_retry_naming_another_request_giv",

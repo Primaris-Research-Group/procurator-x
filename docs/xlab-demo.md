@@ -46,6 +46,9 @@ Expected outcomes, with the number of stored rows:
 | `store.sqlite3` | The cart's database after the run. |
 | `receipt.json` | Written last: verdict, counts, `outcome_digest`, the fixture, case and seed, digests of the source, scenario, driver, grader and tool, and the size and SHA-256 of the two files above. |
 
+A verdict also needs the two raw files to agree. The trace must hold exactly the case's events, in order and under one id per
+request, and the page it recorded must show the stored SKUs and quantities. Otherwise the result is `BLOCKED`.
+
 ## Failed app or unavailable proof
 
 A result counts only when the exit code **and** the `status` in the JSON summary agree.
