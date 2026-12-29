@@ -2,15 +2,19 @@
 
     python3 -m unittest discover -s tests
 """
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 X = Path(__file__).resolve().parents[1]
 CLI = X / 'tools' / 'xlab_demo.py'
@@ -282,6 +286,94 @@ class Recheck(unittest.TestCase):
                 self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
         self.assertFalse((self.root / 'nowhere').exists())
         self.assertFalse(inside.exists())
+
+
+class Review(unittest.TestCase):
+    """What docs/xlab-demo.md tells two reviewers and an operator to rely on."""
+    setUp = Retry.setUp
+    PER_EXECUTION = {'run', 'files', 'receipt_sha256'}                  # what two replays of the same inputs may differ in
+
+    def cli_from(self, cwd, *args, tool=CLI):
+        p = subprocess.run([sys.executable, '-B', str(tool)] + [str(a) for a in args], cwd=cwd, capture_output=True, text=True, timeout=60)
+        return p.returncode, json.loads(p.stdout)
+
+    def fresh(self, name):
+        path = self.root / name
+        path.mkdir()
+        return path
+
+    def replayed(self, who, fixture, case, seed):
+        """One replay from its own new working directory, with a relative --out: (exit code, summary, result directory)."""
+        cwd = self.fresh('%s-%s-%s-%d' % (who, fixture, case, seed))
+        code, summary = self.cli_from(cwd, 'run', '--fixture', fixture, '--case', case, '--seed', seed, '--out', 'result')
+        return code, summary, cwd / 'result'
+
+    def same(self, a, b):
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({k: v for k, v in a.items() if k not in self.PER_EXECUTION},
+                         {k: v for k, v in b.items() if k not in self.PER_EXECUTION})
+
+    def main(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = demo.main([str(a) for a in args])
+        return code, json.loads(out.getvalue())
+
+    def test_fresh_replays_of_every_control_have_distinct_run_ids_and_equal_outcomes(self):
+        # the walkthrough's table: (fixture, seed) -> exit code, then stored rows for retry, restart and twice
+        table = {('fixed', 17): (0, 1, 1, 2), ('faulty', 17): (1, 2, 2, 3), ('overfit', 17): (0, 1, 1, 2),
+                 ('fixed', 4242): (0, 1, 1, 2), ('faulty', 4242): (1, 2, 2, 3), ('overfit', 4242): (1, 2, 2, 3)}
+        for (fixture, seed), (code, *rows) in table.items():
+            for case, stored in zip(('retry', 'restart', 'twice'), rows):
+                with self.subTest(fixture=fixture, case=case, seed=seed):
+                    runs = [self.replayed(who, fixture, case, seed) for who in ('a', 'b')]
+                    self.assertEqual([(c, s['rows']) for c, s, _ in runs], [(code, stored)] * 2, runs)
+                    a, b = runs[0][1], runs[1][1]
+                    self.assertNotEqual(a['run'], b['run'])
+                    self.same(a, b)
+                    for _, summary, out in runs:                        # the digest is what the stored files normalize to
+                        norm = demo.G.normalize(demo.G.read_trace(str(out / 'trace.jsonl')), demo.G.read_store(str(out / 'store.sqlite3')))
+                        self.assertEqual(demo.G.outcome_digest(norm), summary['outcome_digest'])
+
+    def test_a_second_reviewer_rechecks_a_copy_and_replays_the_same_inputs(self):
+        for fixture, code in (('fixed', 0), ('faulty', 1)):
+            with self.subTest(fixture):
+                _, first, out = self.replayed('first', fixture, 'retry', 17)
+                cwd = self.fresh('second-' + fixture)
+                shutil.copytree(out, cwd / 'received')
+                got, checked = self.cli_from(cwd, 'check', '--dir', 'received', '--digest', first['receipt_sha256'])
+                self.assertEqual(got, code, checked)
+                self.assertEqual(checked, first)
+                got, own = self.cli_from(cwd, 'run', '--fixture', fixture, '--case', 'retry', '--seed', 17, '--out', 'own')
+                self.assertEqual(got, code, own)
+                self.same(first, own)
+                self.assertNotEqual(own['receipt_sha256'], first['receipt_sha256'])
+
+    def test_a_replay_that_crashes_or_hangs_is_blocked_and_leaves_nothing(self):
+        for name, behaviour in (('crash', {'return_value': subprocess.CompletedProcess([], 1)}),
+                                ('hang', {'side_effect': subprocess.TimeoutExpired('replay', 30)})):
+            with self.subTest(name), mock.patch.object(demo.subprocess, 'run', **behaviour):
+                out = self.root / name
+                code, summary = self.main('run', '--fixture', 'fixed', '--case', 'retry', '--seed', 17, '--out', out)
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+                self.assertNotIn('receipt_sha256', summary)
+                self.assertFalse(out.exists())
+
+    def test_a_run_blocked_while_grading_leaves_no_receipt_and_does_not_check(self):
+        out = self.root / 'partial'
+        with mock.patch.object(demo, 'judge', side_effect=demo.Blocked('not gradable')):
+            code, summary = self.main('run', '--fixture', 'faulty', '--case', 'retry', '--seed', 17, '--out', out)
+        self.assertEqual((code, summary), (2, {'status': 'BLOCKED', 'reason': 'not gradable'}))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ['store.sqlite3', 'trace.jsonl'])
+        code, summary = self.main('check', '--dir', out, '--digest', '0' * 64)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+
+    def test_a_missing_grader_is_blocked_and_not_a_failed_app(self):
+        alone = self.fresh('tools') / CLI.name                          # the tool without the repository around it
+        shutil.copyfile(CLI, alone)
+        code, summary = self.cli_from(self.root, 'run', '--fixture', 'fixed', '--case', 'retry', '--seed', 17, '--out', 'no', tool=alone)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertIn('grader cannot be loaded', summary['reason'])
+        self.assertFalse((self.root / 'no').exists())
 
 
 if __name__ == '__main__':

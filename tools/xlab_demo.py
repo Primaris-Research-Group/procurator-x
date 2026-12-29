@@ -20,6 +20,7 @@ fixture and writes nothing into the directory. The receipt is not signed: the se
 
 Exit 0 is PASS, 1 an observed FAIL, 2 blocked, invalid or incompatible evidence (no verdict).
 This is a local demonstration on public, synthetic inputs: it certifies no deployment and is not a blind trial.
+Walkthrough for reviewers and operators: docs/xlab-demo.md.
 """
 import argparse
 import hashlib
@@ -37,7 +38,13 @@ sys.dont_write_bytecode = True
 WEB = Path(__file__).resolve().parents[1] / 'integrations' / 'web'
 sys.path.insert(0, str(WEB))
 
-import lab_grade as G  # noqa: E402
+try:
+    import lab_grade as G  # noqa: E402
+except Exception as e:                                     # no grader, no verdict: a traceback would exit 1, as a FAIL does
+    if __name__ != '__main__':
+        raise
+    print(json.dumps({'status': 'BLOCKED', 'reason': 'the grader cannot be loaded (%s: %s)' % (type(e).__name__, e)}, sort_keys=True))
+    sys.exit(2)
 
 FIXTURES = ('fixed', 'faulty', 'overfit')                 # the only sources this tool ever runs
 GRADER = 'persisted-once.v1'
