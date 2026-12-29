@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "rigor",
+ "phase": "cycles",
  "cycle": 15,
- "kept": "1e4f1abe18414b74297ea39edda54fc889696aa6",
+ "kept": "0fd9b5c1a6b7223b723b7b9683e15d4e04359f70",
  "discarded": 2,
  "clean_passes": 0,
  "goals": [
@@ -257,6 +257,44 @@
     "\u2026he_trace_says_changed_rows_is_not_graded_as_a_pass (test_xlab_demo_adversarial.FourthPass.test_a_view_that_the_trace_says_changed_rows_is_not_graded_as_a_pass)",
     "\u2026_this_tool_runs_every_test_file_of_the_tool (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_for_this_tool_runs_every_test_file_of_the_tool)",
     "\u2026thing_reaches_the_lab_incident_tests (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_said_to_run_everything_reaches_the_lab_incident_tests)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
+  },
+  {
+   "id": "r14",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Correct or remove 3 adversarial tests judged wrong",
+   "wrong": true,
+   "tests": [
+    "\u2026a_closed_output_never_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [check]",
+    "\u2026ever_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [run] (fixture='faulty')",
+    "\u2026never_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [run] (fixture='fixed')"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ],
+   "paths": [
+    "tests/test_xlab_demo_adversarial.py"
+   ],
+   "detail": "A second reader found that these ask for something the goals do not want, or are wrong themselves:\n- \u2026a_closed_output_never_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [check]\n- \u2026ever_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [run] (fixture='faulty')\n- \u2026never_exits_as_a_pass_or_a_failed_app (test_xlab_demo_adversarial.FifthPass.test_a_closed_output_never_exits_as_a_pass_or_a_failed_app) [run] (fixture='fixed')"
+  },
+  {
+   "id": "r15",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 1 adversarial test pass: \u2026cess_memory_survives_the_simulated_restart",
+   "detail": "Failing tests from rigor T5:\n- \u2026cess_memory_survives_the_simulated_restart (test_xlab_demo_adversarial.FifthPass.test_the_walkthrough_says_so_if_process_memory_survives_the_simulated_restart): AssertionError: [] is not true : a memory-only repair PASSES --case restart, and no part of the walkthrough says the restart reloads the app inside the same pr\u2026",
+   "tests": [
+    "\u2026cess_memory_survives_the_simulated_restart (test_xlab_demo_adversarial.FifthPass.test_the_walkthrough_says_so_if_process_memory_survives_the_simulated_restart)"
    ],
    "test_files": [
     "tests/test_xlab_demo_adversarial.py"
