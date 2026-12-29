@@ -6,12 +6,15 @@ Tests that swap the replayed source do it by patching demo.shipped in process, w
 grading rule itself. No fixture file is changed.
 """
 import contextlib
+import fnmatch
 import hashlib
 import importlib.util
 import io
 import json
 import os
+import random
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -619,6 +622,142 @@ class ThirdPass(Base):
                 code, got = self.tool(checkout, 'check', '--dir', out, '--digest', first['receipt_sha256'])
                 self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
                 self.assertIn(reason, got['reason'])
+
+
+class FourthPass(Base):
+    """Rigor pass 4: an incomplete grader, claims in the trace nobody reads, and what the walkthrough says its tests cover."""
+    reseal = SecondPass.reseal
+    replayed = ThirdPass.replayed
+    PER_EXECUTION = ('run', 'files', 'receipt_sha256')
+
+    def test_faulty_and_fixed_on_identical_inputs_differ_only_in_what_the_retry_changed(self):
+        seen = {}
+        for fixture in ('faulty', 'fixed'):
+            out, summary = self.made(fixture)
+            rows = demo.G.read_store(str(out / 'store.sqlite3'))
+            seen[fixture] = demo.G.normalize(demo.G.read_trace(str(out / 'trace.jsonl')), rows), summary
+        (faulty, bad), (fixed, good) = seen['faulty'], seen['fixed']
+        self.assertEqual(faulty['ui'], fixed['ui'])                               # the page cannot tell them apart
+        self.assertEqual((bad['ui_lines'], good['ui_lines']), (1, 1))
+        self.assertEqual(faulty['rows'], fixed['rows'] * 2)                       # the store can
+        self.assertEqual(len(faulty['transitions']), len(fixed['transitions']))
+        differ = [(a, b) for a, b in zip(faulty['transitions'], fixed['transitions']) if a != b]
+        self.assertEqual(len(differ), 1, differ)
+        a, b = differ[0]
+        self.assertEqual((a['kind'], a['method'], a['changes'], b['changes']), ('commit', 'POST', 1, 0))
+        self.assertEqual(dict(a, changes=0), b)
+
+    def test_a_truncated_or_older_grader_is_blocked_and_never_exits_as_a_failed_app(self):
+        grader = (WEB / 'lab_grade.py').read_text()
+        older = re.sub(r'(?m)^MAX_(STORE|TRACE) = .*\n', '', grader)              # a version from before the size limits
+        self.assertNotEqual(older, grader)
+        for i, (label, text) in enumerate((('empty file', ''), ('without the size limits', older))):
+            with self.subTest(label):
+                checkout = ThirdPass.clone(self, 'grader%d' % i)
+                (checkout / 'integrations' / 'web' / 'lab_grade.py').write_text(text)
+                out = self.root / ('graded%d' % i)
+                p = subprocess.run([sys.executable, '-B', str(checkout / 'tools' / 'xlab_demo.py'), 'run', '--fixture', 'fixed',
+                                    '--case', 'retry', '--seed', '17', '--out', str(out)], cwd=self.root, capture_output=True,
+                                   text=True, timeout=60)
+                self.assertEqual(p.returncode, 2, 'exit 1 is the code of an observed app FAIL\n' + p.stdout + p.stderr)
+                self.assertEqual(json.loads(p.stdout)['status'], 'BLOCKED')
+
+    def test_a_time_window_repair_that_swallows_the_second_intended_add_fails_only_twice(self):
+        add = "            self.store.execute('INSERT OR IGNORE"
+        source = variant(add, "            if self.store.execute('SELECT 1 FROM cart_items WHERE sku=? AND at > ?', "
+                              "(body['sku'], self.clock() - 5000)):\n                return 201, {'ok': True}\n" + add)
+        for case, want in (('retry', (0, 'PASS', 1)), ('restart', (0, 'PASS', 1)), ('twice', (1, 'FAIL', 1))):
+            with self.subTest(case):
+                code, summary, _ = self.replayed(source, case)
+                self.assertEqual((code, summary['status'], summary.get('rows')), want, summary)
+        self.assertEqual(summary['effects_per_request'], [1, 0])
+
+    def test_the_overfit_repair_passes_only_on_the_skus_it_names_in_the_restart_and_twice_cases(self):
+        def seed_for(number):
+            return next(s for s in range(10 ** 6) if random.Random(s).randrange(1000) == number)
+
+        for number, code in ((534, 0), (947, 0), (12, 0), (535, 1), (13, 1)):
+            for case in ('restart', 'twice'):
+                with self.subTest(sku=number, case=case):
+                    args, _ = self.run_args('overfit', case, seed_for(number))
+                    got, summary = self.main(*args)
+                    self.assertEqual((got, summary['status']), (code, 'FAIL' if code else 'PASS'), summary)
+
+    def test_a_view_that_the_trace_says_changed_rows_is_not_graded_as_a_pass(self):
+        # docs/xlab-demo.md: "Each row change in the trace must be a stored row". Here the view claims five; the store has one.
+        out, _ = self.made('fixed')
+        events = self.events(out)
+        view = next(e for e in events if e['kind'] == 'commit' and e['method'] == 'GET')
+        self.assertEqual(view['changes'], 0)
+        view['changes'] = 5
+        self.write_events(out, events)
+        norm = demo.G.normalize(demo.G.read_trace(str(out / 'trace.jsonl')), demo.G.read_store(str(out / 'store.sqlite3')))
+        digest = self.reseal(out, outcome_digest=demo.G.outcome_digest(norm))     # the receipt agrees with the edited trace
+        code, summary = self.cli('check', '--dir', out, '--digest', digest)
+        self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+
+    def test_one_flipped_bit_anywhere_in_a_result_is_refused(self):
+        out, summary = self.made('faulty', 'twice')
+        for name in demo.LIMITS:
+            data = (out / name).read_bytes()
+            for at in (0, len(data) // 2, len(data) - 1):
+                with self.subTest(name=name, at=at):
+                    (out / name).write_bytes(data[:at] + bytes([data[at] ^ 1]) + data[at + 1:])
+                    code, got = self.main('check', '--dir', out, '--digest', summary['receipt_sha256'])
+                    self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
+            (out / name).write_bytes(data)
+        self.assertEqual(self.main('check', '--dir', out, '--digest', summary['receipt_sha256'])[0], 1)
+
+    def test_the_raw_files_of_a_blocked_run_are_not_overwritten_by_the_next_one(self):
+        args, out = self.run_args('faulty')
+        with mock.patch.object(demo, 'judge', side_effect=demo.Blocked('not gradable')):
+            self.assertEqual(self.main(*args)[0], 2)
+        before = {p.name: p.read_bytes() for p in out.iterdir()}
+        self.assertEqual(sorted(before), sorted(demo.EVIDENCE))
+        args, _ = self.run_args('fixed', out=out)
+        code, summary = self.cli(*args)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+
+    def test_replays_running_at_the_same_time_in_separate_directories_are_equal(self):
+        procs = []
+        for i in range(4):
+            cwd = self.root / ('parallel%d' % i)
+            cwd.mkdir()
+            procs.append(subprocess.Popen([sys.executable, '-B', str(CLI), 'run', '--fixture', 'faulty', '--case', 'restart',
+                                           '--seed', '4242', '--out', 'result'], cwd=cwd, stdout=subprocess.PIPE, text=True))
+        results = [json.loads(p.communicate(timeout=120)[0]) for p in procs]
+        self.assertEqual([p.returncode for p in procs], [1] * 4, results)
+        self.assertEqual(len({r['run'] for r in results}), 4)
+        kept = [{k: v for k, v in r.items() if k not in self.PER_EXECUTION} for r in results]
+        self.assertEqual(kept, [kept[0]] * 4)
+
+    def walkthrough_test_commands(self):
+        """[(words of the command, its comment)] of the discovery commands under '## Tests'."""
+        section = DOC.read_text().split('## Tests', 1)[1].split('\n## ', 1)[0]
+        found = [(shlex.split(line, comments=True), line.partition('#')[2].strip())
+                 for line in section.splitlines() if line.startswith('python3 -m unittest discover')]
+        self.assertTrue(found, section)
+        return found
+
+    def test_the_walkthrough_command_said_to_run_everything_reaches_the_lab_incident_tests(self):
+        tests = sorted((X / 'integrations').rglob('test_*.py'))
+        self.assertIn(WEB / 'test_lab_incidents.py', tests)
+        for words, comment in self.walkthrough_test_commands():
+            if 'everything in the repository' not in comment:
+                continue
+            start = (X / words[words.index('-s') + 1]).resolve()
+            missed = [p.relative_to(X).as_posix() for p in tests if not p.is_relative_to(start)]
+            self.assertEqual(missed, [], '"%s" is not what %s runs' % (comment, ' '.join(words)))
+
+    def test_the_walkthrough_command_for_this_tool_runs_every_test_file_of_the_tool(self):
+        patterns = [words[words.index('-p') + 1] for words, comment in self.walkthrough_test_commands()
+                    if 'this tool' in comment and '-p' in words]
+        mine = sorted(p.name for p in (X / 'tests').glob('test_*.py') if 'xlab_demo.py' in p.read_text())
+        self.assertIn(Path(__file__).name, mine)
+        if patterns:
+            self.assertEqual([n for n in mine if not any(fnmatch.fnmatch(n, p) for p in patterns)], [],
+                             'the command for "this tool only" (%s) leaves these out' % ', '.join(patterns))
 
 
 if __name__ == '__main__':
