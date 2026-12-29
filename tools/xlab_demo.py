@@ -45,13 +45,23 @@ sys.dont_write_bytecode = True
 WEB = Path(__file__).resolve().parents[1] / 'integrations' / 'web'
 sys.path.insert(0, str(WEB))
 
+
+def emit(summary):
+    """Print the one JSON summary; the exit code it earns. A summary that cannot be written gives no verdict."""
+    try:
+        print(json.dumps(summary, sort_keys=True), flush=True)
+    except OSError:
+        return 2
+    return {'PASS': 0, 'FAIL': 1}.get(summary['status'], 2)
+
+
 try:
     import lab_grade as G  # noqa: E402
+    MAX_TRACE, MAX_STORE = G.MAX_TRACE, G.MAX_STORE        # an empty or older file imports, and lacks these
 except Exception as e:                                     # no grader, no verdict: a traceback would exit 1, as a FAIL does
     if __name__ != '__main__':
         raise
-    print(json.dumps({'status': 'BLOCKED', 'reason': 'the grader cannot be loaded (%s: %s)' % (type(e).__name__, e)}, sort_keys=True))
-    sys.exit(2)
+    sys.exit(emit({'status': 'BLOCKED', 'reason': 'the grader cannot be loaded (%s: %s)' % (type(e).__name__, e)}))
 
 FIXTURES = ('fixed', 'faulty', 'overfit')                 # the only sources this tool ever runs
 GRADER = 'persisted-once.v1'
@@ -62,11 +72,15 @@ TWICE = {'version': '1.0.0', 'steps': [                    # a public job varian
 # case: (catalog scenario, or None for TWICE; distinct requests the script makes; times the app boots)
 CASES = {'retry': ('cart.retry.v1', 1, 1), 'restart': ('cart.restart.v1', 1, 2), 'twice': (None, 2, 1)}
 EVIDENCE = ('trace.jsonl', 'store.sqlite3')
-LIMITS = {'receipt.json': 64 * 1024, 'trace.jsonl': G.MAX_TRACE, 'store.sqlite3': G.MAX_STORE}
+LIMITS = {'receipt.json': 64 * 1024, 'trace.jsonl': MAX_TRACE, 'store.sqlite3': MAX_STORE}
 FORMAT = 'procurator-x/xlab-demo-receipt@1'
 DRIVER = 'cart-client.v1'
 TICK_MS = 700                                             # lab_cart/server.py: its clock moves this much per request
 GUEST = ('replay.py', 'scenarios.py', 'server.py')         # the driver's files, digested as lab_cart/make_catalog.py does
+REQUEST = ('method', 'path', 'rid')
+# What the lab writes in each event beside kind, t and run (lab_cart/replay.py, server.py). The header is compared whole.
+FIELDS = {'boot': (), 'request': REQUEST, 'commit': REQUEST + ('changes', 'status'), 'lost': REQUEST,
+          'response': REQUEST + ('status',), 'retry': REQUEST + ('attempt',), 'ui': ('lines',)}
 
 
 class Blocked(Exception):
@@ -196,17 +210,22 @@ def judge(directory, case, seed):
         raise Blocked('the trace does not show one lost acknowledgment, one retry of that request and %d distinct request(s)' % distinct)
     if kinds.count('boot') != boots:
         raise Blocked('the trace does not show the restarts of this case')
-    if not all(200 <= e['status'] < 300 for e in events if e['kind'] in ('commit', 'response')) or not views or views[-1] is None:
+    if not all(type(e.get('status')) is int and 200 <= e['status'] < 300 for e in events if e['kind'] in ('commit', 'response')) \
+            or not views or views[-1] is None:
         raise Blocked('a request in the trace did not succeed')
     rids = list(dict.fromkeys(e['rid'] for e in posts))
     if [tuple(e.get(k) for k in ('kind', 'method', 'path', 'rid')) for e in events] != transcript(case, rids):
         raise Blocked('the trace does not show the events of this case, in order and under one id per request')
     check_lab_fields(events, case, pinned, seed, run_id)
+    if any(e.keys() != {'kind', 't', 'run', *FIELDS[e['kind']]} for e in events if e['kind'] != 'case'):
+        raise Blocked('an event in the trace does not have the fields the lab writes')
     asked_sku, sent_ids = driver_draws(seed, run_id, distinct)
     if rids != sent_ids:
         raise Blocked('a request id in the trace is not the one the driver makes for this run and seed')
     if any(after['kind'] == 'response' and after['status'] != before['status'] for before, after in zip(events, events[1:])):
         raise Blocked('a response in the trace has another status than its commit')
+    if any(e['changes'] for e in events if e['kind'] == 'commit' and e['method'] != 'POST'):
+        raise Blocked('a view in the trace changed rows')    # only an add is asked to change the store
     per_request = {}                                       # request id -> rows it changed, over all its attempts
     for e in posts:
         per_request[e['rid']] = per_request.get(e['rid'], 0) + e['changes']
@@ -225,7 +244,8 @@ def judge(directory, case, seed):
     # Each row change is a stored row. A change without a new row (an add applied to a row already there) is believed only
     # when the store shows it, as more units than were asked for.
     changes_stored = effects == len(rows) or (len(rows) < effects <= units and units > distinct)
-    if not changes_stored or views[-1] != [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]:
+    lines = [{'sku': sku, 'qty': qty} for sku, qty in sorted(page.items())]
+    if not changes_stored or G.canon(views[-1]) != G.canon(lines):     # as JSON text: true is not the quantity 1
         raise Blocked('the trace and the store do not match')
     as_requested = sorted(rows) == [[asked_sku, 1]] * distinct
     predicates = dict(grade['predicates'], one_effect_per_request=as_requested and all(n == 1 for n in per_request.values()))
@@ -367,8 +387,7 @@ def main(argv=None):
         summary = {'status': 'BLOCKED', 'reason': str(e) if isinstance(e, Blocked) else '%s: %s' % (type(e).__name__, e)}
         if getattr(args, 'receipt_sha256', None):
             summary['receipt_sha256'] = args.receipt_sha256
-    print(json.dumps(summary, sort_keys=True))
-    return {'PASS': 0, 'FAIL': 1}.get(summary['status'], 2)
+    return emit(summary)
 
 
 if __name__ == '__main__':

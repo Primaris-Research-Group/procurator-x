@@ -290,6 +290,32 @@ class Retry(unittest.TestCase):
         self.write_events(out, good)
         self.assertEqual(demo.judge(out, 'twice', 17)['status'], 'PASS')
 
+    def test_a_claim_in_the_trace_that_the_lab_does_not_write_gives_no_verdict(self):
+        _, _, out = self.run_retry('fixed', 17)
+        good = self.events(out)
+
+        def changed(kind, **values):
+            return [dict(e, **values) if e['kind'] == kind else e for e in good]
+
+        sku = good[-1]['lines'][0]['sku']
+        for name, events, reason in (
+                ('a row change on the lost answer', changed('lost', changes=1), 'fields'),
+                ('a status on a request', changed('request', status=500), 'fields'),
+                ('lines at a restart', changed('boot', lines=[]), 'fields'),
+                ('status as a float', [dict(e, status=201.0) if 'status' in e and e.get('method') == 'POST' else e
+                                       for e in good], 'did not succeed'),
+                ('a quantity of true on the page', changed('ui', lines=[{'sku': sku, 'qty': True}]), 'do not match')):
+            with self.subTest(name):
+                self.write_events(out, events)
+                with self.assertRaisesRegex(demo.Blocked, reason):
+                    demo.judge(out, 'retry', 17)
+
+    def test_a_view_that_rewrites_a_row_gives_no_verdict(self):
+        view = "            rows = self.store.execute('SELECT sku, MAX(qty)"
+        code, summary = self.replay_variant(view, "            self.store.execute('UPDATE cart_items SET at = at')\n" + view)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertIn('view in the trace changed rows', summary['reason'])
+
 
 class Recheck(unittest.TestCase):
     setUp, cli, run_case, events, write_events = Retry.setUp, Retry.cli, Retry.run_case, Retry.events, Retry.write_events
@@ -547,6 +573,12 @@ class Review(unittest.TestCase):
         self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
         self.assertIn('grader cannot be loaded', summary['reason'])
         self.assertFalse((self.root / 'no').exists())
+
+    def test_a_summary_that_cannot_be_written_never_exits_as_a_pass_or_a_failed_app(self):
+        with mock.patch.object(demo, 'print', side_effect=BrokenPipeError(32, 'Broken pipe'), create=True):
+            for status in ('PASS', 'FAIL', 'BLOCKED'):
+                with self.subTest(status):
+                    self.assertEqual(demo.emit({'status': status}), 2)
 
 
 if __name__ == '__main__':

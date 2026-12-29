@@ -52,7 +52,8 @@ request. In the summary this is part of the `one_effect_per_request` predicate, 
 with the right number of rows. `units` is the total quantity stored.
 
 A verdict also needs the two raw files to agree. The trace must hold exactly the case's events, in order, under one run id and
-one non-empty id per request, with non-negative row counts and each response matching its commit. What the lab writes without
+one non-empty id per request, each event with only the fields the lab writes, with non-negative row counts, no row changed by
+the view and each response matching its commit. What the lab writes without
 asking the app must be what the case and seed give: the header (scenario, version, script digest, variant flag, seed, run id),
 the synthetic clock, the retry's attempt number and the driver's request ids. The page it recorded must
 show the stored SKUs and quantities. Each row change in the trace must be a stored row; where an add changed a row already
@@ -87,7 +88,7 @@ file under any of the three names; only a run killed outright can leave a `.part
 | `--out is inside a previous result` | An added entry would stop that result from rechecking. Choose a directory outside it. |
 | `the store holds`, `the store does not hold` | The store is another run's, was edited, or the app stores what this demo cannot grade. |
 | `the replay did not finish`, `TimeoutExpired` | The app or driver crashed or hung. |
-| `a request in the trace did not succeed`, `the trace and the store do not match`, `the trace does not show` | The run cannot be graded. An app that errors lands here, not in `FAIL`. |
+| `a request in the trace did not succeed`, `the trace and the store do not match`, `the trace does not show`, `a view in the trace changed rows`, `an event in the trace does not have` | The run cannot be graded. An app that errors lands here, not in `FAIL`. |
 | `the driver is not the one the catalog pins`, `the grader is not the approved one`, `the grader cannot be loaded` | The checkout is changed or incomplete. |
 | `the directory must hold exactly` | A file is missing, or something was added (also by an archive tool or an editor). |
 | `receipt.json does not have the supplied digest` | Wrong digest, or the receipt changed. |
@@ -125,9 +126,13 @@ as the fixed app on a seed where both behave alike, so `fixture` and `source_sha
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests                              # everything in the repository
-python3 -m unittest discover -s tests -p test_xlab_demo.py         # this tool only
+python3 -m unittest discover -s tests                              # every test file in tests/
+python3 -m unittest discover -s tests -p 'test_xlab_demo*.py'      # this tool only
+(cd integrations/web && PROCURATOR_NO_KEYS=1 python3 -B -m unittest test_lab_grading test_lab_incidents)   # lab incidents
 ```
+
+The first command does not reach `integrations/`. The third runs the lab's grading and incident tests there; the other
+suites under `integrations/` are not part of this demo ([README.md](../README.md), Tests).
 
 The tool's tests use only the standard library and temporary directories. They cover positive controls (`fixed`), negative
 controls (`faulty`, `overfit` on 4242) and refused evidence. Some tests elsewhere in `tests/` skip when their environment is
