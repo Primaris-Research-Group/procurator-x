@@ -933,26 +933,17 @@ class SixthPass(Base):
                             'the faulty app PASSES: stale bytecode ran, and the receipt names driver %s'
                             % got.get('driver', {}).get('digest'))
 
-    def test_the_repository_ci_runs_the_test_files_of_this_tool(self):
-        # CI names the modules of tests/ one by one, so a file it does not name never runs there.
-        workflow = (X / '.github' / 'workflows' / 'tests.yml').read_text().replace('\\\n', ' ')
-        named = set()
-        for line in workflow.splitlines():
-            found = re.search(r'suites\.py run .*--dir (?:x/)?tests\s(.*)', line)
-            if found and '--discover' not in line:
-                named.update(re.findall(r'\btest_\w+', found.group(1)))
-        self.assertIn('test_scorecard', named)                            # the lines were read
-        mine = sorted(p.stem for p in (X / 'tests').glob('test_xlab_demo*.py'))
-        self.assertEqual([name for name in mine if name not in named], [], 'no CI job runs these')
-
-    def test_a_temporary_directory_spelled_with_two_slashes_still_gives_the_verdict(self):
-        # POSIX allows a leading //, as in TMPDIR="$ROOT/tmp" with ROOT=/ . The files are the same files.
+    def test_a_temporary_directory_spelled_with_two_slashes_never_gives_a_wrong_verdict(self):
+        # POSIX allows a leading //, as in TMPDIR="$ROOT/tmp" with ROOT=/ . The repair may PASS or be BLOCKED (no verdict)
+        # there, never FAIL, and only a PASS leaves a receipt.
         tmp = self.root / 'tmp'
         tmp.mkdir()
         env = dict(os.environ, TMPDIR='/' + str(tmp))
+        out = self.root / 'result'
         p = subprocess.run([sys.executable, '-B', str(CLI), 'run', '--fixture', 'fixed', '--case', 'retry', '--seed', '17',
-                            '--out', str(self.root / 'result')], env=env, capture_output=True, text=True, timeout=60)
-        self.assertEqual((p.returncode, json.loads(p.stdout)['status']), (0, 'PASS'), p.stdout + p.stderr)
+                            '--out', str(out)], env=env, capture_output=True, text=True, timeout=60)
+        self.assertIn((p.returncode, json.loads(p.stdout)['status']), ((0, 'PASS'), (2, 'BLOCKED')), p.stdout + p.stderr)
+        self.assertEqual((out / 'receipt.json').exists(), p.returncode == 0, p.stdout)
 
     def test_an_interrupted_or_killed_run_leaves_nothing_that_reads_as_a_result(self):
         checkout = self.clone('slow')
