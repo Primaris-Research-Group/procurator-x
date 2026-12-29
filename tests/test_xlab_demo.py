@@ -31,10 +31,19 @@ class Retry(unittest.TestCase):
         p = subprocess.run([sys.executable, '-B', str(CLI)] + [str(a) for a in args], capture_output=True, text=True, timeout=60)
         return p.returncode, json.loads(p.stdout)
 
-    def run_retry(self, fixture, seed, name=None):
-        out = self.root / (name or '%s-%d' % (fixture, seed))
-        code, summary = self.cli('run', '--fixture', fixture, '--case', 'retry', '--seed', seed, '--out', out)
+    def run_case(self, fixture, case, seed, name=None):
+        out = self.root / (name or '%s-%s-%d' % (fixture, case, seed))
+        code, summary = self.cli('run', '--fixture', fixture, '--case', case, '--seed', seed, '--out', out)
         return code, summary, out
+
+    def run_retry(self, fixture, seed, name=None):
+        return self.run_case(fixture, 'retry', seed, name)
+
+    def events(self, out):
+        return [json.loads(line) for line in (out / 'trace.jsonl').read_text().splitlines()]
+
+    def write_events(self, out, events):
+        (out / 'trace.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in events))
 
     def stored_rows(self, out):
         db = sqlite3.connect((out / 'store.sqlite3').as_uri() + '?mode=ro', uri=True)
@@ -62,6 +71,51 @@ class Retry(unittest.TestCase):
             with self.subTest(seed):
                 got, summary, _ = self.run_retry('overfit', seed)
                 self.assertEqual((got, summary['rows']), (code, rows), summary)
+
+    def test_a_restart_between_commit_and_retry_keeps_the_repair(self):
+        for fixture, code, rows in (('fixed', 0, 1), ('faulty', 1, 2)):
+            with self.subTest(fixture):
+                got, summary, out = self.run_case(fixture, 'restart', 4242)
+                self.assertEqual((got, summary['rows'], summary['effects'], summary['requests'], summary['ui_lines']),
+                                 (code, rows, rows, 1, 1), summary)
+                self.assertEqual(self.stored_rows(out), rows)
+                events = self.events(out)
+                first, again = [i for i, e in enumerate(events) if e['kind'] == 'commit' and e['method'] == 'POST']
+                self.assertIn('boot', [e['kind'] for e in events[first:again]])
+
+    def test_two_intended_adds_of_one_sku_persist_once_each_though_the_page_shows_one_line(self):
+        for fixture, code, per_request in (('fixed', 0, [1, 1]), ('faulty', 1, [2, 1])):
+            with self.subTest(fixture):
+                got, summary, out = self.run_case(fixture, 'twice', 17)
+                rows = sum(per_request)
+                self.assertEqual((got, summary['rows'], summary['effects'], summary['requests'], summary['ui_lines']),
+                                 (code, rows, rows, 2, 1), summary)
+                self.assertEqual(summary['effects_per_request'], per_request)
+                self.assertEqual(summary['predicates']['one_effect_per_request'], code == 0)
+                self.assertEqual(self.stored_rows(out), rows)
+                posts = [e for e in self.events(out) if e['kind'] == 'commit' and e['method'] == 'POST']
+                self.assertEqual(len(posts), 3)
+                self.assertEqual(posts[0]['rid'], posts[1]['rid'])
+                self.assertNotEqual(posts[0]['rid'], posts[2]['rid'])
+
+    def test_the_right_totals_with_one_request_applied_twice_and_one_dropped_fail(self):
+        _, _, out = self.run_case('fixed', 'twice', 17)
+        events = self.events(out)
+        first, _, other = [e for e in events if e['kind'] == 'commit' and e['method'] == 'POST']
+        first['changes'], other['changes'] = 2, 0
+        self.write_events(out, events)
+        got = demo.judge(out, 'twice', 17)
+        self.assertEqual((got['status'], got['rows'], got['effects'], got['effects_per_request']), ('FAIL', 2, 2, [2, 0]))
+        self.assertEqual(got['predicates'], {'one_item': True, 'one_mutation': True, 'one_effect_per_request': False})
+
+    def test_a_restart_case_without_the_restart_gives_no_verdict(self):
+        _, _, out = self.run_case('fixed', 'restart', 17)
+        events = self.events(out)
+        second = [i for i, e in enumerate(events) if e['kind'] == 'boot'][1]
+        del events[second]
+        self.write_events(out, events)
+        with self.assertRaisesRegex(demo.Blocked, 'restarts'):
+            demo.judge(out, 'restart', 17)
 
     def test_an_existing_output_is_never_overwritten(self):
         _, first, out = self.run_retry('fixed', 17, 'once')

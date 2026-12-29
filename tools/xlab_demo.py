@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Reviewer demo: what the invented cart really persisted when an add's acknowledgment is lost and the client retries.
 
-    python3 -B tools/xlab_demo.py run --fixture fixed|faulty|overfit --case retry --seed N --out NEW_DIRECTORY
+    python3 -B tools/xlab_demo.py run --fixture fixed|faulty|overfit --case retry|restart|twice --seed N --out NEW_DIRECTORY
+
+retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app restarts between the commit and the retry); twice is
+a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
+needs exactly one persisted effect per distinct request id: a repeat of a request that changes nothing is expected, and rows
+are counted in the store even when the page collapses them into one line.
 
 One shipped synthetic fixture is copied as cart/app.py into a fresh temporary source and replayed by lab_cart/replay.py in an
 isolated Python process. After that process exits, lab_grade.py grades the stored trace and SQLite store. NEW_DIRECTORY gets
@@ -25,7 +30,13 @@ sys.path.insert(0, str(WEB))
 import lab_grade as G  # noqa: E402
 
 FIXTURES = ('fixed', 'faulty', 'overfit')                 # the only sources this tool ever runs
-CASES = {'retry': ('cart.retry.v1', 'persisted-once.v1')}
+GRADER = 'persisted-once.v1'
+TWICE = {'version': '1.0.0', 'steps': [                    # a public job variant: the second add is a new intent, not a retry
+    {'op': 'add', 'sku': '$sku', 'qty': 1, 'lose_response': 1},
+    {'op': 'add', 'sku': '$sku', 'qty': 1},
+    {'op': 'view'}]}
+# case: (catalog scenario, or None for TWICE; distinct requests the script makes; times the app boots)
+CASES = {'retry': ('cart.retry.v1', 1, 1), 'restart': ('cart.restart.v1', 1, 2), 'twice': (None, 2, 1)}
 EVIDENCE = ('trace.jsonl', 'store.sqlite3')
 
 
@@ -39,10 +50,13 @@ class Parser(argparse.ArgumentParser):
 
 
 def contract(case):
-    """The case as the lab's catalog pins it: the grader refuses a script or grader spec that no longer matches."""
-    scenario, grader = CASES[case]
+    """The case the grader holds the run to: it refuses a script or grader spec that no longer matches. Scenarios and the
+    grader are pinned by the lab's catalog; the twice variant is pinned by its own digest."""
+    scenario = CASES[case][0]
     catalog = json.loads((WEB / 'lab_cart' / 'catalog.json').read_text())
-    return {'scenario': dict(catalog['scenarios'][scenario], id=scenario), 'grader': {'id': grader, 'digest': catalog['graders'][grader]['digest']}}
+    pinned = dict(catalog['scenarios'][scenario], id=scenario) if scenario else \
+        {'id': 'xlab-demo.twice', 'version': TWICE['version'], 'digest': G.spec_digest(TWICE)}
+    return {'scenario': pinned, 'grader': {'id': GRADER, 'digest': catalog['graders'][GRADER]['digest']}}
 
 
 def replay(source, job, work):
@@ -61,24 +75,39 @@ def replay(source, job, work):
 def judge(directory, case, seed):
     """Grade the stored files and recount from them. Blocked unless the trace and the store tell the same story."""
     pinned = contract(case)
-    spec = G.load_graders()[pinned['grader']['id']]
+    scenario, distinct, boots = CASES[case]
+    spec = G.load_graders()[GRADER]
     files = {'trace': str(directory / 'trace.jsonl'), 'store': str(directory / 'store.sqlite3')}
-    grade = G.grade({'seed': seed, 'scenario': pinned['scenario'], 'grader': pinned['grader']}, spec, files)
+    graded = {'seed': seed, 'scenario': pinned['scenario'], 'grader': pinned['grader']}
+    expect = None
+    if scenario is None:                                   # two intended adds: the grader must expect two, not one
+        expect, graded['thresholds'] = {'rows': distinct}, {'max_mutations': distinct}
+    grade = G.grade(graded, spec, files, expect=expect)
     if grade['status'] == 'blocked':
         raise Blocked('; '.join(grade['reasons']))
     events = G.read_trace(files['trace'])
     rows = grade['normalized']['rows']
-    posts = [e for e in events if e['kind'] == 'commit' and e.get('method') == 'POST']
+    kinds = [e['kind'] for e in events]
+    at = [i for i, e in enumerate(events) if e['kind'] == 'commit' and e.get('method') == 'POST']
+    posts = [events[i] for i in at]
     views = [e.get('lines') for e in events if e['kind'] == 'ui']
-    if [sum(e['kind'] == k for e in events) for k in ('lost', 'retry')] != [1, 1] or len(posts) != 2 or posts[0]['rid'] != posts[1]['rid']:
-        raise Blocked('the trace does not show one lost acknowledgment and one retry of the same request')
+    if (kinds.count('lost'), kinds.count('retry')) != (1, 1) or len(posts) != distinct + 1 or posts[0]['rid'] != posts[1]['rid'] \
+            or len({e['rid'] for e in posts}) != distinct:
+        raise Blocked('the trace does not show one lost acknowledgment, one retry of that request and %d distinct request(s)' % distinct)
+    if kinds.count('boot') != boots or (boots > 1 and 'boot' not in kinds[at[0]:at[1]]):
+        raise Blocked('the trace does not show the restarts of this case')
     if not all(200 <= e['status'] < 300 for e in posts) or not views or views[-1] is None:
         raise Blocked('a request in the trace did not succeed')
-    effects = sum(e['changes'] for e in posts)
+    per_request = {}                                       # request id -> rows it changed, over all its attempts
+    for e in posts:
+        per_request[e['rid']] = per_request.get(e['rid'], 0) + e['changes']
+    effects = sum(per_request.values())
     if effects != len(rows) or sorted(line['sku'] for line in views[-1]) != sorted({sku for sku, _ in rows}):
         raise Blocked('the trace and the store do not match')
-    return {'status': 'PASS' if grade['status'] == 'passed' else 'FAIL', 'rows': len(rows), 'effects': effects,
-            'ui_lines': len(views[-1]), 'predicates': grade['predicates'], 'outcome_digest': grade['outcome_digest']}
+    predicates = dict(grade['predicates'], one_effect_per_request=all(n == 1 for n in per_request.values()))
+    return {'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
+            'effects': effects, 'requests': len(per_request), 'effects_per_request': list(per_request.values()),
+            'ui_lines': len(views[-1]), 'predicates': predicates, 'outcome_digest': grade['outcome_digest']}
 
 
 def run(args):
@@ -92,6 +121,8 @@ def run(args):
     run_id = uuid.uuid4().hex
     job = {'scenario': {'id': pinned['scenario']['id'], 'version': pinned['scenario']['version']}, 'seed': args.seed,
            'run': {'id': run_id, 'clock_origin': 0}}
+    if CASES[args.case][0] is None:
+        job['variant'] = TWICE
     with tempfile.TemporaryDirectory() as tmp:
         raw = replay(source, job, Path(tmp))
         out.mkdir()

@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 1,
- "kept": "b9ff07114a62b850f41b76f974c59b48dff94d3a",
+ "cycle": 2,
+ "kept": "be970aa7154f0f5efc4c10e5c72f57c29f016538",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -32,7 +32,7 @@
   {
    "file": "g2-restart-and-intent.sh",
    "goal": "g2",
-   "passing": false
+   "passing": true
   },
   {
    "file": "g3-evidence-binding.sh",
@@ -42,7 +42,7 @@
   {
    "file": "g4-fresh-replay.sh",
    "goal": "g4",
-   "passing": false
+   "passing": true
   },
   {
    "file": "g4-preserve-incidents.sh",
@@ -76,7 +76,7 @@
     "g2"
    ],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "plan"
   },
