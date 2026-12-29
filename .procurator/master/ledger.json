@@ -1,0 +1,108 @@
+{
+ "run": "e107efc7d0941b8d",
+ "phase": "setup",
+ "cycle": 0,
+ "kept": "e48ef9750f232b8b5c5f0495c37f204befb28300",
+ "discarded": 0,
+ "clean_passes": 0,
+ "goals": [
+  {
+   "id": "g1",
+   "text": "Build a reviewer CLI at tools/xlab_demo.py using the existing cart replay and read-only grader. Show that the faulty app displays one line but persists two rows on retry. Compare the corrected fixture on identical inputs. Output trace, SQLite state and a receipt. Synthetic evidence only."
+  },
+  {
+   "id": "g2",
+   "text": "Show that restarting between commit and retry does not break the repair. Demonstrate two intentional adds of the same SKU with distinct IDs, losing the first acknowledgment. Enforce one persisted effect per distinct request. Detect an overfit repair on another public input."
+  },
+  {
+   "id": "g3",
+   "text": "Bind a receipt to the measured source, case, seed, driver, grader, trace and store. Recheck against a separately supplied receipt digest, regrade raw artifacts, reject missing or mismatched evidence and refuse to overwrite previous results."
+  },
+  {
+   "id": "g4",
+   "text": "Replay identical public inputs in a new working directory. Distinct execution IDs must yield equal normalized results. Ship discoverable tests and a reviewer walkthrough with the actual commands and explicit limitations. Preserve current lab incident tests."
+  }
+ ],
+ "checks": [
+  {
+   "file": "g1-retry-truth.sh",
+   "goal": "g1",
+   "passing": false
+  },
+  {
+   "file": "g2-restart-and-intent.sh",
+   "goal": "g2",
+   "passing": false
+  },
+  {
+   "file": "g3-evidence-binding.sh",
+   "goal": "g3",
+   "passing": false
+  },
+  {
+   "file": "g4-fresh-replay.sh",
+   "goal": "g4",
+   "passing": false
+  },
+  {
+   "file": "g4-preserve-incidents.sh",
+   "goal": "g4",
+   "passing": false
+  },
+  {
+   "file": "g4-tests-and-handoff.sh",
+   "goal": "g4",
+   "passing": false
+  }
+ ],
+ "objectives": [
+  {
+   "id": "o1",
+   "title": "Produce real local retry evidence",
+   "detail": "Use only fixed.py, faulty.py and overfit.py under integrations/web/lab_fixtures/cart. Copy the selected file as cart/app.py in a fresh temporary source. Run integrations/web/lab_cart/replay.py with isolated Python. Grade after the process exits using lab_grade.py. Require matching trace and store. Do not import test classes.",
+   "goals": [
+    "g1"
+   ],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "plan"
+  },
+  {
+   "id": "o2",
+   "title": "Distinguish retries from independent intent",
+   "detail": "Use cart.restart.v1 and a public job variant with add qty 1 lose_response 1, add qty 1, view, same SKU. Match successful commit changes per request ID. A request repeated without changes is expected. Count real mutations, distinct request IDs and persisted rows even if the UI collapses them.",
+   "goals": [
+    "g2"
+   ],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "plan"
+  },
+  {
+   "id": "o3",
+   "title": "Recheck immutable outputs",
+   "detail": "Manifest the raw files with sizes and hashes. Write the receipt last. Use exact raw receipt bytes for the separately retained digest. Refuse incomplete data, wrong source, extra path indirection and prior output collisions. Keep every supplied source unchanged.",
+   "goals": [
+    "g3"
+   ],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "plan"
+  },
+  {
+   "id": "o4",
+   "title": "Deliver a repeatable review",
+   "detail": "Self-contained standard library tests must exercise positive and negative controls. Document how two reviewers compare outcomes and how an operator distinguishes a failed app from unavailable proof.",
+   "goals": [
+    "g4"
+   ],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "plan"
+  }
+ ]
+}
