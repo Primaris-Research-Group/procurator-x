@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 2,
- "kept": "be970aa7154f0f5efc4c10e5c72f57c29f016538",
+ "cycle": 3,
+ "kept": "6030d8d878f74d56b966e7a6c40f91e82f9785c8",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -37,7 +37,7 @@
   {
    "file": "g3-evidence-binding.sh",
    "goal": "g3",
-   "passing": false
+   "passing": true
   },
   {
    "file": "g4-fresh-replay.sh",
@@ -88,7 +88,7 @@
     "g3"
    ],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "plan"
   },

@@ -4,3 +4,4 @@
 - 2026-12-29 15:35  Goal checks came with the approved plan (6, digest 33f20cf9e62a10ca).
 - 2026-12-29 15:39  Cycle 1 (o1): kept, objective done. Checks 2/6. o1 is built: `tools/xlab_demo.py run --case retry` now produces local retry evidence, with 5 tests in `tests/test_xlab_demo.py`.
 - 2026-12-29 15:42  Cycle 2 (o2): kept, objective done. Checks 4/6. `tools/xlab_demo.py` now runs `--case restart` and `--case twice`, and passes only if each distinct request ID has exactly one persisted effect.
+- 2026-12-29 15:46  Cycle 3 (o3): kept, objective done. Checks 5/6. `tools/xlab_demo.py` now has `check --dir --digest`, and the receipt, written last, lists the raw files' sizes and hashes plus the source, case, seed, driver, grader and tool.

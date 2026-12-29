@@ -2,6 +2,7 @@
 """Reviewer demo: what the invented cart really persisted when an add's acknowledgment is lost and the client retries.
 
     python3 -B tools/xlab_demo.py run --fixture fixed|faulty|overfit --case retry|restart|twice --seed N --out NEW_DIRECTORY
+    python3 -B tools/xlab_demo.py check --dir DIRECTORY --digest HEX_SHA256_OF_RECEIPT
 
 retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app restarts between the commit and the retry); twice is
 a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
@@ -10,13 +11,22 @@ are counted in the store even when the page collapses them into one line.
 
 One shipped synthetic fixture is copied as cart/app.py into a fresh temporary source and replayed by lab_cart/replay.py in an
 isolated Python process. After that process exits, lab_grade.py grades the stored trace and SQLite store. NEW_DIRECTORY gets
-trace.jsonl, store.sqlite3 and, last, receipt.json. Exit 0 is PASS, 1 an observed FAIL, 2 blocked or invalid (no verdict).
+trace.jsonl, store.sqlite3 and, last, receipt.json, which lists the other two by size and SHA-256 and names the source, case,
+seed, driver, grader and tool that were measured.
+
+Keep the printed receipt_sha256 somewhere else: check accepts a directory only if receipt.json has exactly those bytes, holds
+nothing but the three regular files, and regrading them with this repository's current files gives the same receipt. It runs no
+fixture and writes nothing into the directory. The receipt is not signed: the separately kept digest is what makes it evidence.
+
+Exit 0 is PASS, 1 an observed FAIL, 2 blocked, invalid or incompatible evidence (no verdict).
 This is a local demonstration on public, synthetic inputs: it certifies no deployment and is not a blind trial.
 """
 import argparse
 import hashlib
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +48,10 @@ TWICE = {'version': '1.0.0', 'steps': [                    # a public job varian
 # case: (catalog scenario, or None for TWICE; distinct requests the script makes; times the app boots)
 CASES = {'retry': ('cart.retry.v1', 1, 1), 'restart': ('cart.restart.v1', 1, 2), 'twice': (None, 2, 1)}
 EVIDENCE = ('trace.jsonl', 'store.sqlite3')
+LIMITS = {'receipt.json': 64 * 1024, 'trace.jsonl': G.MAX_TRACE, 'store.sqlite3': G.MAX_STORE}
+FORMAT = 'procurator-x/xlab-demo-receipt@1'
+DRIVER = 'cart-client.v1'
+GUEST = ('replay.py', 'scenarios.py', 'server.py')         # the driver's files, digested as lab_cart/make_catalog.py does
 
 
 class Blocked(Exception):
@@ -49,14 +63,26 @@ class Parser(argparse.ArgumentParser):
         raise Blocked(message)
 
 
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def shipped(fixture):
+    return (WEB / 'lab_fixtures' / 'cart' / (fixture + '.py')).read_bytes()
+
+
 def contract(case):
-    """The case the grader holds the run to: it refuses a script or grader spec that no longer matches. Scenarios and the
-    grader are pinned by the lab's catalog; the twice variant is pinned by its own digest."""
+    """What the run is held to: it refuses a script, grader spec or driver that no longer matches. Scenarios, grader and driver
+    are pinned by the lab's catalog; the twice variant is pinned by its own digest."""
     scenario = CASES[case][0]
     catalog = json.loads((WEB / 'lab_cart' / 'catalog.json').read_text())
-    pinned = dict(catalog['scenarios'][scenario], id=scenario) if scenario else \
-        {'id': 'xlab-demo.twice', 'version': TWICE['version'], 'digest': G.spec_digest(TWICE)}
-    return {'scenario': pinned, 'grader': {'id': GRADER, 'digest': catalog['graders'][GRADER]['digest']}}
+    pinned = {'id': scenario, 'version': catalog['scenarios'][scenario]['version'], 'digest': catalog['scenarios'][scenario]['digest']} \
+        if scenario else {'id': 'xlab-demo.twice', 'version': TWICE['version'], 'digest': G.spec_digest(TWICE)}
+    driver = 'sha256:' + sha256(b''.join(name.encode() + b'\0' + (WEB / 'lab_cart' / name).read_bytes() + b'\0' for name in GUEST))
+    if driver != catalog['executables'][DRIVER]['digest']:
+        raise Blocked('the driver is not the one the catalog pins')
+    return {'scenario': pinned, 'grader': {'id': GRADER, 'digest': catalog['graders'][GRADER]['digest']},
+            'driver': {'id': DRIVER, 'digest': driver}}
 
 
 def replay(source, job, work):
@@ -86,6 +112,7 @@ def judge(directory, case, seed):
     if grade['status'] == 'blocked':
         raise Blocked('; '.join(grade['reasons']))
     events = G.read_trace(files['trace'])
+    run_id = next(e for e in events if e['kind'] == 'case').get('run')
     rows = grade['normalized']['rows']
     kinds = [e['kind'] for e in events]
     at = [i for i, e in enumerate(events) if e['kind'] == 'commit' and e.get('method') == 'POST']
@@ -105,9 +132,28 @@ def judge(directory, case, seed):
     if effects != len(rows) or sorted(line['sku'] for line in views[-1]) != sorted({sku for sku, _ in rows}):
         raise Blocked('the trace and the store do not match')
     predicates = dict(grade['predicates'], one_effect_per_request=all(n == 1 for n in per_request.values()))
-    return {'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
+    return {'run': run_id, 'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
             'effects': effects, 'requests': len(per_request), 'effects_per_request': list(per_request.values()),
             'ui_lines': len(views[-1]), 'predicates': predicates, 'outcome_digest': grade['outcome_digest']}
+
+
+def receipt_for(raw, fixture, case, seed):
+    """The receipt these raw bytes earn under this repository's files. They are graded from a private copy, so what is hashed
+    is what is graded."""
+    pinned = contract(case)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in EVIDENCE:
+            (Path(tmp) / name).write_bytes(raw[name])
+        result = judge(Path(tmp), case, seed)
+    return dict(result, format=FORMAT, synthetic=True, fixture=fixture, case=case, seed=seed,
+                source_sha256=sha256(shipped(fixture)), scenario=pinned['scenario'], driver=pinned['driver'],
+                grader=dict(pinned['grader'], code_sha256=sha256(Path(G.__file__).read_bytes())),
+                tool_sha256=sha256(Path(__file__).read_bytes()),
+                files={name: {'bytes': len(raw[name]), 'sha256': sha256(raw[name])} for name in EVIDENCE})
+
+
+def encode(receipt):
+    return (json.dumps(receipt, indent=1, sort_keys=True) + '\n').encode()
 
 
 def run(args):
@@ -116,24 +162,70 @@ def run(args):
     out = Path(args.out)
     if os.path.lexists(out):
         raise Blocked('--out already exists: previous results are never overwritten')
-    source = (WEB / 'lab_fixtures' / 'cart' / (args.fixture + '.py')).read_bytes()
+    if out.resolve().is_relative_to(WEB):
+        raise Blocked('--out is inside the supplied sources')
+    source = shipped(args.fixture)
     pinned = contract(args.case)
-    run_id = uuid.uuid4().hex
     job = {'scenario': {'id': pinned['scenario']['id'], 'version': pinned['scenario']['version']}, 'seed': args.seed,
-           'run': {'id': run_id, 'clock_origin': 0}}
+           'run': {'id': uuid.uuid4().hex, 'clock_origin': 0}}
     if CASES[args.case][0] is None:
         job['variant'] = TWICE
     with tempfile.TemporaryDirectory() as tmp:
-        raw = replay(source, job, Path(tmp))
-        out.mkdir()
-        for name in EVIDENCE:
-            (out / name).write_bytes((raw / name).read_bytes())
-    receipt = dict(judge(out, args.case, args.seed), synthetic=True, fixture=args.fixture, case=args.case, seed=args.seed,
-                   run=run_id, source_sha256=hashlib.sha256(source).hexdigest())
-    data = (json.dumps(receipt, indent=1, sort_keys=True) + '\n').encode()
-    with open(out / 'receipt.json', 'xb') as f:
+        done = replay(source, job, Path(tmp))
+        raw = {name: (done / name).read_bytes() for name in EVIDENCE}
+    out.mkdir()
+    for name in EVIDENCE:
+        with open(out / name, 'xb') as f:
+            f.write(raw[name])
+    receipt = receipt_for(raw, args.fixture, args.case, args.seed)
+    data = encode(receipt)
+    with open(out / 'receipt.json', 'xb') as f:             # last: a directory without it is not evidence
         f.write(data)
-    return dict(receipt, receipt_sha256=hashlib.sha256(data).hexdigest())
+    return dict(receipt, receipt_sha256=sha256(data))
+
+
+def read_plain(directory_fd, name):
+    """The bytes of one regular file directly in the open directory: no link is followed, nothing oversized is read."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Blocked('%s is not a regular file' % name)
+        with open(fd, 'rb', closefd=False) as f:
+            data = f.read(LIMITS[name] + 1)
+    finally:
+        os.close(fd)
+    if len(data) > LIMITS[name]:
+        raise Blocked('%s is too large' % name)
+    return data
+
+
+def check(args):
+    """Recheck a result directory against a receipt digest kept apart from it. Reads only; runs no fixture."""
+    want = args.digest.lower()
+    if not re.fullmatch('[0-9a-f]{64}', want):
+        raise Blocked('--digest is the 64 hex digits of a SHA-256')
+    directory = os.open(Path(args.dir), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if sorted(os.listdir(directory)) != sorted(LIMITS):
+            raise Blocked('the directory must hold exactly %s' % ', '.join(sorted(LIMITS)))
+        data = read_plain(directory, 'receipt.json')
+        args.receipt_sha256 = sha256(data)                  # reported even when the evidence is refused
+        if args.receipt_sha256 != want:
+            raise Blocked('receipt.json does not have the supplied digest')
+        raw = {name: read_plain(directory, name) for name in EVIDENCE}
+    finally:
+        os.close(directory)
+    receipt = json.loads(data)
+    if receipt['format'] != FORMAT or receipt['fixture'] not in FIXTURES or receipt['case'] not in CASES or type(receipt['seed']) is not int:
+        raise Blocked('receipt.json is not a receipt of this tool')
+    for name in EVIDENCE:
+        if receipt['files'][name] != {'bytes': len(raw[name]), 'sha256': sha256(raw[name])}:
+            raise Blocked('%s is not the file the receipt lists' % name)
+    expected = receipt_for(raw, receipt['fixture'], receipt['case'], receipt['seed'])
+    if encode(expected) != data:
+        differ = sorted(k for k in set(expected) | set(receipt) if expected.get(k) != receipt.get(k))
+        raise Blocked('the receipt is not what its files and this repository give (differs in: %s)' % (', '.join(differ) or 'encoding'))
+    return dict(expected, receipt_sha256=want)
 
 
 def main(argv=None):
@@ -144,12 +236,19 @@ def main(argv=None):
     p.add_argument('--case', required=True, choices=sorted(CASES))
     p.add_argument('--seed', required=True, type=int)
     p.add_argument('--out', required=True, help='a directory that does not exist yet')
+    p = commands.add_parser('check', help='recheck a result directory against its separately kept receipt digest')
+    p.add_argument('--dir', required=True)
+    p.add_argument('--digest', required=True, help='SHA-256 of receipt.json, as run printed it')
+    args = None
     try:
         if sys.version_info < (3, 12):
             raise Blocked('Python 3.12 or newer is required')
-        summary = run(parser.parse_args(argv))
+        args = parser.parse_args(argv)
+        summary = {'run': run, 'check': check}[args.command](args)
     except Exception as e:                                 # anything unexpected is no verdict, never a pass or a fail
         summary = {'status': 'BLOCKED', 'reason': str(e) if isinstance(e, Blocked) else '%s: %s' % (type(e).__name__, e)}
+        if getattr(args, 'receipt_sha256', None):
+            summary['receipt_sha256'] = args.receipt_sha256
     print(json.dumps(summary, sort_keys=True))
     return {'PASS': 0, 'FAIL': 1}.get(summary['status'], 2)
 

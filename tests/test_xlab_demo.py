@@ -143,5 +143,146 @@ class Retry(unittest.TestCase):
             demo.judge(out, 'retry', 17)
 
 
+class Recheck(unittest.TestCase):
+    setUp, cli, run_case, events, write_events = Retry.setUp, Retry.cli, Retry.run_case, Retry.events, Retry.write_events
+    NAMES = ('receipt.json', 'store.sqlite3', 'trace.jsonl')
+
+    def made(self, fixture='fixed', case='retry', name=None):
+        _, summary, out = self.run_case(fixture, case, 17, name)
+        return out, summary['receipt_sha256']
+
+    def check(self, out, digest):
+        return self.cli('check', '--dir', out, '--digest', digest)
+
+    def refused(self, out, digest, reason):
+        code, summary = self.check(out, digest)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertRegex(summary['reason'], reason)
+
+    def resealed(self, out, **changes):
+        """Rewrite the receipt as someone who also controls the kept digest would, to reach the checks behind it."""
+        receipt = dict(json.loads((out / 'receipt.json').read_bytes()), **changes)
+        data = demo.encode(receipt)
+        (out / 'receipt.json').write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def relisted(self, out, name):
+        data = (out / name).read_bytes()
+        files = json.loads((out / 'receipt.json').read_bytes())['files']
+        files[name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        return self.resealed(out, files=files)
+
+    def snapshot(self, root):
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+    def test_every_case_rechecks_to_the_same_verdict_and_leaves_the_files_and_sources_unchanged(self):
+        sources = self.snapshot(X / 'integrations' / 'web')
+        for fixture, code in (('fixed', 0), ('faulty', 1)):
+            for case in ('retry', 'restart', 'twice'):
+                with self.subTest(fixture=fixture, case=case):
+                    out, digest = self.made(fixture, case)
+                    before = self.snapshot(out)
+                    got, summary = self.check(out, digest)
+                    self.assertEqual((got, summary['receipt_sha256']), (code, digest), summary)
+                    self.assertEqual(self.snapshot(out), before)
+        self.assertEqual(self.snapshot(X / 'integrations' / 'web'), sources)
+
+    def test_the_receipt_lists_the_raw_files_and_what_measured_them(self):
+        out, _ = self.made()
+        receipt = json.loads((out / 'receipt.json').read_bytes())
+        for name in ('trace.jsonl', 'store.sqlite3'):
+            data = (out / name).read_bytes()
+            self.assertEqual(receipt['files'][name], {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+        catalog = json.loads((X / 'integrations' / 'web' / 'lab_cart' / 'catalog.json').read_text())
+        self.assertEqual(receipt['driver']['digest'], catalog['executables']['cart-client.v1']['digest'])
+        self.assertEqual(receipt['scenario']['digest'], catalog['scenarios']['cart.retry.v1']['digest'])
+        self.assertEqual(receipt['grader']['code_sha256'], hashlib.sha256((X / 'integrations' / 'web' / 'lab_grade.py').read_bytes()).hexdigest())
+        self.assertEqual(receipt['tool_sha256'], hashlib.sha256(CLI.read_bytes()).hexdigest())
+
+    def test_incomplete_extra_or_indirect_data_is_refused(self):
+        out, digest = self.made()
+        for name in self.NAMES:
+            path, aside = out / name, self.root / ('aside-' + name)
+            original = path.read_bytes()
+            with self.subTest('missing', name=name):
+                path.rename(aside)
+                self.refused(out, digest, 'exactly')
+            with self.subTest('symlink', name=name):
+                path.symlink_to(aside)
+                self.refused(out, digest, 'symbolic link')
+                path.unlink()
+            with self.subTest('not a file', name=name):
+                path.mkdir()
+                self.refused(out, digest, 'regular file')
+                path.rmdir()
+            aside.rename(path)
+            self.assertEqual(path.read_bytes(), original)
+        extra = out / 'store.sqlite3-journal'
+        extra.write_bytes(b'')
+        self.refused(out, digest, 'exactly')
+        extra.unlink()
+        link = self.root / 'link'
+        link.symlink_to(out, target_is_directory=True)
+        for path in (str(link), str(link) + '/'):
+            self.refused(path, digest, 'NotADirectoryError|symbolic link')
+        self.assertEqual(self.check(out, digest)[0], 0)
+
+    def test_only_the_exact_receipt_bytes_match_the_kept_digest(self):
+        out, digest = self.made()
+        data = (out / 'receipt.json').read_bytes()
+        self.assertEqual(self.check(out, digest.upper())[0], 0)
+        self.refused(out, '0' * 64, 'supplied digest')
+        self.refused(out, digest[:-1], '64 hex')
+        (out / 'receipt.json').write_bytes(json.dumps(json.loads(data)).encode())      # same content, other bytes
+        self.refused(out, digest, 'supplied digest')
+        self.refused(out, hashlib.sha256((out / 'receipt.json').read_bytes()).hexdigest(), 'encoding')
+
+    def test_wrong_source_measurements_or_counts_are_refused_even_with_a_matching_digest(self):
+        out, _ = self.made('faulty')
+        data = (out / 'receipt.json').read_bytes()
+        receipt = json.loads(data)
+        other = hashlib.sha256((CART / 'fixed.py').read_bytes()).hexdigest()
+        for key, value in (('source_sha256', other), ('fixture', 'fixed'), ('status', 'PASS'), ('rows', 1), ('run', 'another'),
+                           ('tool_sha256', other), ('driver', dict(receipt['driver'], digest='sha256:' + other)),
+                           ('grader', dict(receipt['grader'], code_sha256=other))):
+            with self.subTest(key):
+                self.refused(out, self.resealed(out, **{key: value}), 'differs in')
+                (out / 'receipt.json').write_bytes(data)
+        for key, value in (('seed', 18), ('case', 'restart')):
+            with self.subTest(key):
+                self.refused(out, self.resealed(out, **{key: value}), 'seed|case definition')
+                (out / 'receipt.json').write_bytes(data)
+
+    def test_changed_raw_files_are_refused_and_relisted_ones_are_regraded(self):
+        out, digest = self.made('faulty')
+        kept = self.snapshot(out)
+
+        def delete_a_row():
+            db = sqlite3.connect(out / 'store.sqlite3')
+            with db:
+                db.execute('DELETE FROM cart_items WHERE id = 2')
+            db.close()
+
+        for name, change in (('store.sqlite3', delete_a_row), ('trace.jsonl', lambda: self.write_events(out, self.events(out)[:-1]))):
+            with self.subTest(name):
+                change()
+                self.refused(out, digest, name + ' is not the file')
+                self.refused(out, self.relisted(out, name), 'do not match|did not succeed')
+                for restore, data in kept.items():
+                    (out / restore).write_bytes(data)
+                self.assertEqual(self.check(out, digest)[0], 1)
+
+    def test_output_cannot_collide_or_land_in_the_supplied_sources(self):
+        dangling = self.root / 'dangling'
+        dangling.symlink_to(self.root / 'nowhere')
+        inside = CART / 'xlab-demo-out'
+        for out in (dangling, inside):
+            with self.subTest(out.name):
+                code, summary = self.cli('run', '--fixture', 'fixed', '--case', 'retry', '--seed', 17, '--out', out)
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertFalse((self.root / 'nowhere').exists())
+        self.assertFalse(inside.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
