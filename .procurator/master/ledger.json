@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 0,
- "kept": "9a83db91b0acb792d687a89cc9b268e66faf83b8",
+ "cycle": 1,
+ "kept": "b9ff07114a62b850f41b76f974c59b48dff94d3a",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -27,7 +27,7 @@
   {
    "file": "g1-retry-truth.sh",
    "goal": "g1",
-   "passing": false
+   "passing": true
   },
   {
    "file": "g2-restart-and-intent.sh",
@@ -64,7 +64,7 @@
     "g1"
    ],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "plan"
   },
