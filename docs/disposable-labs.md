@@ -115,6 +115,41 @@ A destroy counts only when the pool then reports the lab gone and no longer list
 
 A later sweep that confirms the lab gone resolves the alert and lifts the block.
 
+## Replays
+
+A replay is a durable request to run one case on one base and one candidate, in two fresh labs, graded. It lives in the same ledger (`lab_service.Replays`). Nothing starts by itself: a caller asks (`enqueue`) and a worker works (`work`).
+
+**Asked once.** The id is a digest of everything that decides the outcome: project, run, plan, case, both commits, the bytes of both source archives and of the fixtures, seed, time limit, the pinned image, network, driver, scenario and grader, and the repetition. The same request at the same moment, or again after a lost answer, is the same replay. A fresh repetition on purpose is asked for by number (`repetition=2`); it has its own id and names the first as its parent. The inputs are kept beside the ledger, by digest, before the request is on record.
+
+**One worker at a time.** A worker owns a replay by a lease that every step renews. When it ends without a word, the next `work()` after the lease takes over. It first settles what is left:
+
+| The lost worker had | The next one |
+|---|---|
+| labs open | looks them up at the pool by their keys and sees them destroyed, before anything new is ordered |
+| both results collected | uses them, if their bytes are still those: grades and finishes, no new lab |
+| anything less | makes a new try, in new labs |
+
+A slow worker that was replaced cannot write any more; labs it still opens are destroyed.
+
+**What stops a new lab.** The pool cannot say what became of a lab, a lab cannot be confirmed destroyed, or the pool names another lab for our key: the replay is `blocked` until somebody has looked. An order whose answer was lost is looked up by its key and used, not ordered again.
+
+| State | Meaning |
+|---|---|
+| `queued`, `running` | waiting for a worker; a worker has it |
+| `done` | the result is on record: both records, grades and evidence envelopes |
+| `blocked` | somebody has to act. `reason` and `next_action` say what; then `resume` |
+| `cancelled`, `expired` | ended by the owner, or its time was up. Its labs are destroyed |
+| `superseded` | the run moved to other commits (`supersede`) |
+
+- **Tries are bounded** (three unless asked otherwise). A try counts when a lab was asked for. No room under the plan's `concurrent_labs` costs neither a try nor a lab.
+- **Other commits.** `supersede(project, run, base, candidate)` ends work for any other commits. What it found is kept and marked `stale`; should the run come back to those commits, it counts again.
+- **Costs.** `usage(id)` counts every lab and its seconds, also of tries that gave nothing.
+- **Never here instead.** A missing or changed archive, another provider than the one the replay was asked of, a pool that is not there: blocked, with the reason, and earlier repetitions keep their results. A ledger that cannot be read is never started anew: the service refuses, and says why in `<ledger>.blocked.json`.
+
+`lab_service.py LEDGER replays` lists each replay with its tries, labs, reason and next step.
+
+Not wired yet: master runs still use `run_case` directly. Held-out variants are not asked for as replays, so that their scripts are not kept with the inputs.
+
 ## The smoke protocol
 
 `lab_service.py LEDGER smoke IMAGE`, one per provider. It uses two labs, one after the other, from the same image, and checks:

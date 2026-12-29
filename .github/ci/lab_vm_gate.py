@@ -170,6 +170,24 @@ def main():
         say(got == {'base': 'failed', 'candidate': 'passed'}, 'the faulty cart fails and the fixed one passes', json.dumps(got) + ' '.join(sum((e['reasons'] for e in envs.values()), [])))
         say(all(e['cleanup'] == 'done' for e in envs.values()) and not cloud.alive(), 'both labs are gone')
 
+        # L02A: the same case as a replay whose worker is lost in the middle, with two labs open
+        rep = S.Replays(svc, G.replay_grader(svc))
+        ask = lambda r: r.enqueue('cart', 'gate', lab['resolved'], lab['digest'], 'lost-ack', base, cand, arch, reservation='gate')
+        rid = ask(rep)['id']
+        try:
+            rep.work(rid, 'worker-1', _crash='run-base')
+        except S._Crash:
+            pass
+        say(len(cloud.alive()) == 2 and not ask(rep)['new'], 'a replay is asked for once; its worker is lost with two labs open')
+        svc2 = S.LabService(str(vms / 'labs.sqlite3'), S.PoolProvider(sock, paid=True, pool_name='gate'), now=lambda: time.time() + 3600, allow_paid=True)
+        rep2 = S.Replays(svc2, G.replay_grader(svc2))      # another process, once the lost worker's lease is over
+        r = rep2.work(rid, 'worker-2')
+        g = ((r['result'] or {}).get('graded') or {}).get('grades') or {}
+        say(r['state'] == 'done' and {t: x['status'] for t, x in g.items()} == got and
+            {t: x['outcome_digest'] for t, x in g.items()} == {t: x['outcome_digest'] for t, x in grades.items()},
+            'the next worker settles its labs and finishes: the same outcome', '%s %s, tries %s' % (r['state'], r['reason'] or '', [t['outcome'] for t in r['history']]))
+        say(rep2.usage(rid)['labs'] == 4 and not rep2.usage(rid)['open'] and not cloud.alive(), 'all four labs are accounted for and gone')
+
         # code that means harm
         req = {'image': img['digest'], 'limits': {'cpu': 1, 'memory_mb': 512, 'disk_mb': 192, 'minutes': 10}, 'network': 'none', 'labels': {}}
         lab_id = pool.provision('pxlab-hostile', req)['lab_id']
