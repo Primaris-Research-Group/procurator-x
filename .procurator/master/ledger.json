@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "rigor",
+ "phase": "cycles",
  "cycle": 10,
- "kept": "06a38b18e994cc36181c05a38b9676f8eb06c3f2",
+ "kept": "16965aca2d78f6f6ec8838cdaac4c5eb53575ebc",
  "discarded": 1,
  "clean_passes": 0,
  "goals": [
@@ -204,6 +204,42 @@
    "test_files": [
     "tests/test_xlab_demo_adversarial.py"
    ]
+  },
+  {
+   "id": "r10",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 1 adversarial test pass: \u2026ceipt_is_written_leaves_no_partial_receipt",
+   "detail": "Failing tests from rigor T5:\n- \u2026ceipt_is_written_leaves_no_partial_receipt (test_xlab_demo_adversarial.ThirdPass.test_a_disk_that_fills_while_the_receipt_is_written_leaves_no_partial_receipt): AssertionError: True is not false : BLOCKED (OSError: [Errno 28] No space left on device), yet a truncated receipt.json of 703 bytes is left, which the walkthr\u2026",
+   "tests": [
+    "\u2026ceipt_is_written_leaves_no_partial_receipt (test_xlab_demo_adversarial.ThirdPass.test_a_disk_that_fills_while_the_receipt_is_written_leaves_no_partial_receipt)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
+  },
+  {
+   "id": "r11",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Review: The Rollback section says to remove tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md, and that 'Nothing",
+   "detail": "docs/xlab-demo.md: The Rollback section says to remove tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md, and that 'Nothing else depends on them'. This is false: tests/test_xlab_demo_adversarial.py, shipped in the same change, loads tools/xlab_demo.py at import (lines 30-32) and also reads docs/xlab-demo.md. After the documented rollback, `python3 -m unittest discover -s tests` would hit a FileNotFoundError importing that module and fail. Add tests/test_xlab_demo_adversarial.py to the removal list."
+  },
+  {
+   "id": "r12",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Review: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(_",
+   "detail": "tests/test_xlab_demo_adversarial.py: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(__file__).name`, on the ground that these review probes are not part of what the tool ships. The file is in this change and does fail to import after the rollback, so the exemption hides the exact defect the test describes. The run journal lists this test among those 'judged wrong' and then corrected. Remove the exemption together with the document fix."
   }
  ]
 }
