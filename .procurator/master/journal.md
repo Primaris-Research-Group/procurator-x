@@ -6,3 +6,4 @@
 - 2026-12-29 15:42  Cycle 2 (o2): kept, objective done. Checks 4/6. `tools/xlab_demo.py` now runs `--case restart` and `--case twice`, and passes only if each distinct request ID has exactly one persisted effect.
 - 2026-12-29 15:46  Cycle 3 (o3): kept, objective done. Checks 5/6. `tools/xlab_demo.py` now has `check --dir --digest`, and the receipt, written last, lists the raw files' sizes and hashes plus the source, case, seed, driver, grader and tool.
 - 2026-12-29 15:49  Cycle 4 (o4): kept, objective done. Checks 6/6. The review is now repeatable and documented. All 6 goal checks pass, and the full suite ran 84 tests: all passed except 7 skips, none of them in this tool's tests.
+- 2026-12-29 15:49  Every goal check passes and no objective is open: rigor pass 1 starts.
