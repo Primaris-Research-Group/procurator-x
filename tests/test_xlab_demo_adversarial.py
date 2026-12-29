@@ -380,5 +380,99 @@ class Handoff(Base):
         self.assertNotIn('skipped', p.stderr)
 
 
+class SecondPass(Base):
+    """Rigor pass 2: what the grader's reading of the store loses, what the trace header claims, what a restart keeps."""
+
+    def reseal(self, out, **changes):
+        """Relist the raw files and rewrite the receipt; returns the new digest, so check reaches its regrade."""
+        receipt = dict(json.loads((out / 'receipt.json').read_bytes()), **changes)
+        for name in demo.EVIDENCE:
+            data = (out / name).read_bytes()
+            receipt['files'][name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        data = demo.encode(receipt)
+        (out / 'receipt.json').write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def assert_not_pass(self, out, case, seed=17):
+        try:
+            got = demo.judge(out, case, seed)
+        except demo.Blocked:
+            return
+        self.assertNotEqual(got['status'], 'PASS', got)
+
+    def test_a_fractional_stored_quantity_is_not_read_as_the_whole_unit_the_page_showed(self):
+        out, _ = self.made('fixed')
+        for qty in ('1.5', '1.999'):                              # the trace's page says 1; the store says more
+            with self.subTest(qty):
+                self.sql(out, 'UPDATE cart_items SET qty = ' + qty)
+                self.assert_not_pass(out, 'retry')
+
+    def test_an_app_that_persists_a_unit_and_a_half_and_shows_one_does_not_pass(self):
+        source = variant("(body['sku'], body['qty'],", "(body['sku'], body['qty'] * 1.5,").decode()
+        self.assertEqual(source.count('SELECT sku, MAX(qty)'), 1)
+        source = source.replace('SELECT sku, MAX(qty)', 'SELECT sku, CAST(MAX(qty) AS INTEGER)').encode()
+        args, _ = self.run_args('fixed')
+        with mock.patch.object(demo, 'shipped', return_value=source):
+            code, summary = self.main(*args)
+        self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+
+    def test_a_store_taken_from_another_execution_gives_no_verdict(self):
+        out, _ = self.made('fixed')
+        other, _ = self.made('fixed')                             # same inputs, other run id and request ids
+        shutil.copyfile(other / 'store.sqlite3', out / 'store.sqlite3')
+        self.assert_no_verdict(out, 'retry')
+
+    def test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict(self):
+        out, _ = self.made('fixed')
+        good = self.events(out)
+        self.assertEqual(good[0]['kind'], 'case')
+        for label, change in (('another scenario', {'scenario': 'cart.restart.v1'}), ('another version', {'version': '9.9.9'}),
+                              ('variant flag', {'variant': True}), ('float seed', {'seed': 17.0})):
+            with self.subTest(label):
+                self.write_events(out, [dict(good[0], **change)] + good[1:])
+                self.assert_no_verdict(out, 'retry')
+
+    def test_check_refuses_a_negative_seed_that_run_would_refuse(self):
+        out, _ = self.made('fixed')
+        events = self.events(out)
+        events[0]['seed'] = -17                                   # random.Random(-17) draws what Random(17) draws
+        self.write_events(out, events)
+        digest = self.reseal(out, seed=-17)
+        code, summary = self.cli('check', '--dir', out, '--digest', digest)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+
+    def test_a_new_run_cannot_be_written_inside_a_previous_result(self):
+        out, summary = self.made('fixed')
+        args, _ = self.run_args(out=out / 'again')
+        code, got = self.cli(*args)
+        with self.subTest('the second run is refused'):
+            self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
+        with self.subTest('the previous result still rechecks'):
+            code, got = self.cli('check', '--dir', out, '--digest', summary['receipt_sha256'])
+            self.assertEqual((code, got['status']), (0, 'PASS'), got)
+
+    def test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart(self):
+        source = variant('request_id TEXT UNIQUE', 'request_id TEXT').decode()
+        source = source.replace("        store.execute('CREATE TABLE",
+                                "        if not hasattr(store, 'seen'):\n            store.seen = set()\n"
+                                "        store.execute('CREATE TABLE")
+        source = source.replace("            self.store.execute('INSERT OR IGNORE",
+                                "            if body['request_id'] in self.store.seen:\n                return 201, {'ok': True}\n"
+                                "            self.store.seen.add(body['request_id'])\n"
+                                "            self.store.execute('INSERT OR IGNORE").encode()
+        args, _ = self.run_args('fixed', 'restart')
+        with mock.patch.object(demo, 'shipped', return_value=source):
+            code, summary = self.main(*args)
+        # A restarted app has lost this set, so the retry would insert again; the simulated restart keeps the handle it hangs on.
+        self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+
+    def test_the_rollback_steps_name_every_test_that_needs_the_tool(self):
+        rollback = DOC.read_text().split('## Rollback', 1)[1]
+        needing = sorted(p.name for p in (X / 'tests').glob('test_*.py') if 'xlab_demo.py' in p.read_text())
+        self.assertIn('test_xlab_demo.py', needing)
+        self.assertEqual([name for name in needing if 'tests/' + name not in rollback], [],
+                         'left behind after the documented rollback, these fail to import the removed tool')
+
+
 if __name__ == '__main__':
     unittest.main()
