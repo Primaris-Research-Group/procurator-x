@@ -267,6 +267,8 @@ class ProjectViews:
             ['%s: %s' % (p['pr'], n) for p in prs for n in p['notes']]
         if st['spend']['quarantined']:
             risks.append('%d spend receipt(s) were quarantined (a key reused with different values).' % len(st['spend']['quarantined']))
+        for key, u in sorted(PS.unreconciled(st).items()):   # S06: why no new work starts
+            risks.append('Charge %s is %s: no new work starts until it is reconciled.' % (key, u['why']))
         v = {'id': pid, 'title': st['title'], 'status': st['status'], 'revision': st['revision'], 'paused': st['paused'],
              'elapsed': now - iso_s(st.get('created_at')), 'decisions': decisions, 'goals': goals,
              'budget': {'ceiling': money['ceiling'], 'reserved': money['reserved'], 'spent': money['spent'], 'available': money['available'],
@@ -594,6 +596,8 @@ class ProjectViews:
             return dict(prev, message='This replay is already reserved (%s); nothing new was reserved.' % wid, work_id=wid, already=True)
         if st['paused']:
             return {'ok': False, 'error': 'The project is paused: no replay is reserved until you resume it.'}
+        if PS.unreconciled(st):
+            return {'ok': False, 'error': 'A charge waits to be reconciled: no replay is reserved until then.'}
         goal = run.get('goal') if run.get('goal') in st['goals'] else next(iter(sorted(st['goals'])), None)
 
         def go():

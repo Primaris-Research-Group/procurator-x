@@ -40,6 +40,8 @@ The spec is fixed when the experiment is declared. Its digest is what the owner 
 
 Every trial is recorded in the experiment's ledger and as a spend receipt in the project store, under one runner reservation for the spending limit. That covers base and candidate trials, discarded hypotheses, and missing measurements (charged at the trial's longest time). A trial that could take the spend past the limit is not started.
 
+What is not spent yet stays held against the project's ceiling, trial after trial, so no other work can take it. The rest is given back once, when the experiment is over: at its result, after the retest when it was confirmed, or when the owner cancels it.
+
 ## Results
 
 Each result has its own meaning:

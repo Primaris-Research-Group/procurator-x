@@ -1,6 +1,7 @@
 """X-LAB packet 04: budgets, approvals and worker leases on the project store, with a fake clock. Synthetic data only."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -170,6 +171,209 @@ class Money(Base):
         self.s.run(P, 'usage.subscription', {'key': 'plan:cycle-1', 'minutes': 42}, 'controller', 'controller')
         st = self.s.state(P)
         self.assertEqual((st['subscription_minutes'], st['spend']['total_usd']), (42.0, 0.0), 'plan time is never dollars')
+
+
+class Account(Base):
+    """Packet S06: one account. A reservation holds its unspent part until it is settled; what is late, unknown or contradicted stops
+    new work until somebody has looked."""
+
+    ALL = dict(PRICES, storage={'unit': 'call', 'usd': 1.0})
+
+    def setUp(self):
+        super().setUp()
+        self.s.run(P, 'budget.set', {'ceiling_usd': 25, 'prices': self.ALL, 'max_units': {'api': 9, 'runner': 90, 'storage': 90}}, 'owner@example.com', 'owner')
+        self.approve()
+
+    def hold(self, rid, usd, wid='w1', store=None):
+        return (store or self.s).reserve(P, wid, rid, 'storage', 'controller', 'controller', units=usd)
+
+    def m(self):
+        m = PS.money(self.s.state(P))
+        self.assertAlmostEqual(m['spent'] + m['reserved'] + m['available'], m['ceiling'], 6)
+        return (m['spent'], m['reserved'], m['available'])
+
+    def res(self, rid):
+        return self.s.state(P)['reservations'][rid]
+
+    # 1. the hold is what is not spent yet
+    def test_a_competing_reservation_sees_the_unspent_hold(self):
+        self.hold('exp', 20)
+        self.s.usage(P, 'trial-1', 4.8, 'runner', reservation_id='exp', final=False)
+        self.assertEqual(self.m(), (4.8, 15.2, 5.0))
+        for usd in (23, 20.2, 5.01):
+            with self.assertRaisesRegex(PS.StoreError, r'\$5.00 is available'):
+                self.hold('other', usd, 'w2')
+        self.hold('other', 5, 'w2')
+        self.assertEqual(self.m(), (4.8, 20.2, 0.0), 'spent and held together are the cap, never more')
+
+    def test_partial_charges_come_off_the_same_hold_and_the_last_word_frees_the_rest_once(self):
+        self.hold('exp', 10)
+        for i, usd in enumerate((1, 2.5, 0.5)):
+            self.s.usage(P, 'trial-%d' % i, usd, 'runner', reservation_id='exp', final=False)
+            self.s.usage(P, 'trial-%d' % i, usd, 'runner', reservation_id='exp', final=False)      # the callback, again
+        self.assertEqual(self.m(), (4.0, 6.0, 15.0)); self.assertEqual(self.res('exp')['status'], 'open')
+        with self.assertRaisesRegex(PS.Conflict, 'was used'):
+            self.s.release(P, 'exp')                                                               # used: not "never happened"
+        self.s.settle(P, 'exp', 'done')
+        self.assertEqual(self.m(), (4.0, 0.0, 21.0)); self.assertEqual((self.res('exp')['status'], self.res('exp')['unused_usd']), ('settled', 6.0))
+        rev = self.s.state(P)['revision']
+        self.assertTrue(self.s.settle(P, 'exp', 'done')['duplicate'])
+        self.assertEqual((self.m(), self.s.state(P)['revision']), ((4.0, 0.0, 21.0), rev), 'nothing is given back twice')
+        self.hold('one', 5)                                                                        # a receipt that says it is the last does the same
+        self.s.usage(P, 'a', 2, 'x', reservation_id='one', final=False); self.s.usage(P, 'b', 1, 'x', reservation_id='one')
+        self.assertEqual((self.m(), self.res('one')['status']), ((7.0, 0.0, 18.0), 'settled'))
+
+    def test_more_than_was_held_is_counted_in_full(self):
+        self.hold('exp', 3)
+        self.s.usage(P, 'big', 4, 'x', reservation_id='exp', final=False)
+        self.assertEqual((self.m(), self.res('exp')['overrun']), ((4.0, 0.0, 21.0), True))
+
+    # 2. a cancelled or lost worker
+    def test_a_cut_off_worker_keeps_its_hold_until_somebody_closes_it(self):
+        l = self.claim()
+        self.s.reserve(P, 'w1', 'r1', 'api', 'worker-a', 'builder', units=1, lease=l)              # $3
+        self.s.usage(P, 'm1', 1.0, 'x', reservation_id='r1', final=False)
+        self.s.cancel(P, l['lease_id'], 'owner@example.com')
+        self.assertEqual((self.res('r1')['status'], self.m()), ('unsettled', (1.0, 2.0, 22.0)), 'its last call may still be billed')
+        self.assertEqual([m['payload']['unsettled'] for m in self.s.pending() if m['channel'] == 'cleanup'], [['r1']], 'the cleanup is told which')
+        self.s.usage(P, 'm2', 0.5, 'x', reservation_id='r1')                                       # the bill comes: nothing late about it
+        self.assertEqual((self.res('r1')['status'], self.m(), PS.unreconciled(self.s.state(P))), ('settled', (1.5, 0.0, 23.5), {}))
+        l = self.claim()                                                                           # and the next worker, whose lease runs out
+        self.s.reserve(P, 'w1', 'r2', 'api', 'worker-a', 'builder', units=1, lease=l)
+        self.clock.t += 120
+        l3 = self.claim(who='worker-b')                                                            # replaced before the sweep saw it
+        self.assertEqual((self.res('r2')['status'], self.m()), ('unsettled', (1.5, 3.0, 20.5)))
+        self.s.release(P, 'r2', 'the provider has no call of it')
+        self.assertEqual((self.res('r2')['status'], self.m()), ('released', (1.5, 0.0, 23.5)))
+        self.s.reserve(P, 'w1', 'r3', 'api', 'worker-b', 'builder', units=1, lease=l3)
+        self.s.usage(P, 'm3', 1, 'x', reservation_id='r3', final=False)
+        self.s.complete(P, l3, 'passed', 'worker-b', 'builder')                                    # a worker that finished gives the rest back itself
+        self.assertEqual((self.res('r3')['status'], self.m()), ('settled', (2.5, 0.0, 22.5)))
+
+    # 3. at the boundary, together, and from another process
+    def test_reservations_at_the_same_moment_admit_only_what_fits(self):
+        self.hold('exp', 10)
+        self.s.usage(P, 't', 4, 'x', reservation_id='exp', final=False)                            # $4 spent, $6 held: $15 left
+        ok, refused, go = [], [], threading.Barrier(6)
+
+        def one(i):
+            s = PS.ProjectStore(self.path, now=self.clock)
+            go.wait()
+            try:
+                self.hold('c%d' % i, 5, 'w2', s); ok.append(i)
+            except PS.StoreError as e:
+                refused.append(str(e))
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(6)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual((len(ok), len(refused), self.m()), (3, 3, (4.0, 21.0, 0.0)), refused)
+        r = subprocess.run([sys.executable, '-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import project_store as PS\n'
+                            's = PS.ProjectStore(sys.argv[2]); print(json.dumps([PS.money(s.state(sys.argv[3])), s.verify(sys.argv[3])["ok"]]))',
+                            str(HERE), self.path, P], capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(r.stdout), [PS.money(self.s.state(P)), True], r.stderr)
+
+    # 4. late, unknown, contradicted
+    def waits(self, key, why):
+        self.assertEqual(PS.unreconciled(self.s.state(P))[key]['why'], why)
+        for work in (lambda: self.hold('new', 1, 'w2'), lambda: self.claim('w2', who='worker-b')):
+            with self.assertRaisesRegex(PS.StoreError, r'%s is %s\)\. budget\.reconcile' % (key, why)):
+                work()
+        self.assertEqual(self.s.reserve(P, 'w2', 'clean-' + key, 'cleanup', 'controller', 'controller', usd=0)['reservation']['bound_usd'], 0, 'cleanup goes on')
+        self.s.settle(P, 'clean-' + key)
+        self.assertIn(key, [m['payload']['text'] for m in self.s.pending() if m['channel'] == 'owner'][-1], 'the owner is told')
+
+    def goes_on(self):
+        self.assertEqual(PS.unreconciled(self.s.state(P)), {})
+        before = self.m()
+        self.hold('probe-%d' % self.s.state(P)['revision'], 1, 'w2')
+        self.assertEqual(self.m()[1], before[1] + 1)
+
+    def test_a_late_charge_counts_at_once_and_new_work_waits(self):
+        self.hold('r', 5); self.s.settle(P, 'r')
+        self.s.usage(P, 'late', 2, 'x', reservation_id='r')
+        self.assertEqual(self.m(), (2.0, 0.0, 23.0))
+        self.waits('late', 'late')
+        with self.assertRaisesRegex(PS.StoreError, 'counted as it came'):
+            self.s.reconcile(P, 'late', 'x', usd=0)
+        with self.assertRaises(PS.StoreError):
+            self.s.run(P, 'budget.reconcile', {'key': 'late', 'reason': 'seen'}, 'worker-a', 'builder')     # not the worker's to wave through
+        self.s.reconcile(P, 'late', 'the invoice came a day later')
+        self.assertEqual(self.m(), (2.0, 0.0, 23.0)); self.goes_on()
+        self.s.usage(P, 'late-0', 0, 'x', reservation_id='r')
+        self.assertEqual(PS.unreconciled(self.s.state(P)), {}, 'nothing was spent: nothing to look at')
+
+    def test_an_unknown_amount_keeps_the_whole_rest_held_until_it_is_known(self):
+        with self.assertRaisesRegex(PS.StoreError, 'nothing else bounds it'):
+            self.s.usage(P, 'lost', None, 'x')
+        self.hold('r', 5)
+        self.s.usage(P, 'known', 1, 'x', reservation_id='r', final=False)
+        for _ in range(2):
+            self.s.usage(P, 'lost', None, 'x', reservation_id='r')
+        self.assertEqual((self.m(), self.res('r')['status']), ((1.0, 4.0, 20.0), 'unknown'))
+        self.waits('lost', 'unknown')
+        for f in (self.s.settle, self.s.release):
+            with self.assertRaises(PS.Conflict):
+                f(P, 'r')                                                                          # its money is not given back while that is open
+        self.s.usage(P, 'other', 1, 'x', reservation_id='r')                                       # "the last one", but one is still missing
+        self.assertEqual((self.m(), self.res('r')['status']), ((2.0, 3.0, 20.0), 'unknown'))
+        self.s.reconcile(P, 'lost', 'the provider says so', usd=0.75)
+        self.assertEqual((self.m(), self.res('r')['status']), ((2.75, 0.0, 22.25), 'settled')); self.goes_on()
+        self.assertTrue(self.s.usage(P, 'lost', None, 'x', reservation_id='r')['duplicate'], 'its amount is known now')
+
+    def test_the_amount_may_come_from_the_provider_itself_and_a_closed_reservation_holds_again(self):
+        self.hold('r', 5); self.s.settle(P, 'r')
+        self.s.usage(P, 'lost', None, 'x', reservation_id='r')
+        self.assertEqual((self.m(), self.res('r')['status']), ((0.0, 5.0, 20.0), 'unknown'), 'the liability is back')
+        with self.assertRaisesRegex(PS.StoreError, 'belongs to reservation r'):
+            self.s.usage(P, 'lost', 2, 'x', reservation_id='none')
+        self.s.usage(P, 'lost', 2, 'x', final=False)                                               # it need not say whose it is: that is on record
+        self.assertEqual((self.m(), self.res('r')['status']), ((2.0, 3.0, 20.0), 'unsettled')); self.goes_on()
+        self.s.settle(P, 'r')
+        self.assertEqual(self.res('r')['unused_usd'], 3.0)
+
+    def test_a_contradicted_receipt_holds_the_difference(self):
+        self.hold('r', 5)
+        self.s.usage(P, 'k', 2, 'x', reservation_id='r')
+        for usd in (9, 4):
+            self.s.usage(P, 'k', usd, 'x', reservation_id='r')
+        self.assertEqual(self.m(), (2.0, 7.0, 16.0), 'as much as the higher copy says it could be')
+        self.waits('k', 'disputed')
+        with self.assertRaises(PS.StoreError):
+            self.s.reconcile(P, 'k', 'no amount given')
+        self.s.reconcile(P, 'k', 'the invoice says 4', usd=4)
+        self.assertEqual((self.m(), self.res('r')['actual_usd']), ((4.0, 0.0, 21.0), 4.0)); self.goes_on()
+        self.assertEqual(self.s.state(P)['spend']['receipts']['k']['reconciled_from'], 2)
+        with self.assertRaisesRegex(PS.StoreError, 'No charge k waits'):
+            self.s.reconcile(P, 'k', 'again', usd=0)
+        self.assertTrue(self.s.verify(P)['ok'], self.s.verify(P))
+
+    # 5. projects written before this
+    BEFORE = [
+        ['project.create', 'owner@example.com', 'owner', '2027-01-15T08:00:00Z', {'owner': 'owner@example.com', 'policy': None, 'repos': [], 'spend_ceiling_usd': None, 'title': 'Old'}],
+        ['budget.set', 'owner@example.com', 'owner', '2027-01-15T08:00:00Z', {'ceiling_usd': 50.0, 'cleanup_reserve_usd': 0.0, 'max_units': {'api': 9.0}, 'prices': {'api': {'unit': 'mtok', 'usd': 1.0}}}],
+        ['goal.revise', 'owner@example.com', 'owner', '2027-01-15T08:00:00Z', {'allowed_paths': None, 'baselines': {}, 'goal_id': 'g', 'grader_version': None, 'lab_digest': None, 'plan_digest': None, 'text': 'x'}],
+        ['work.add', 'controller', 'controller', '2027-01-15T08:00:00Z', {'item': {'depends': [], 'goal_id': 'g', 'id': 'w1', 'kind': 'implementation', 'output_contract': '', 'read_paths': [], 'retry_ceiling': 3, 'role': 'builder', 'title': 'w1', 'verification': [], 'write_paths': []}}],
+        ['work.add', 'controller', 'controller', '2027-01-15T08:00:00Z', {'item': {'depends': [], 'goal_id': 'g', 'id': 'w2', 'kind': 'implementation', 'output_contract': '', 'read_paths': [], 'retry_ceiling': 3, 'role': 'builder', 'title': 'w2', 'verification': [], 'write_paths': []}}],
+        ['approval.record', 'owner@example.com', 'owner', '2027-01-15T08:00:00Z', {'approval_id': 'a', 'digest': 'f713bc3bbed39cb3c566abb8bf1e9491', 'subject': 'goal:g'}],
+        ['budget.reserve', 'controller', 'controller', '2027-01-15T08:00:00Z', {'bound_usd': 5.0, 'category': 'api', 'lease_id': None, 'reservation_id': 'r1', 'units': 5, 'work_id': 'w1'}],
+        ['spend.record', 'controller', 'controller', '2027-01-15T08:00:00Z', {'key': 'k1', 'reservation_id': 'r1', 'source': 'x', 'usd': 1.0, 'work_id': None}],
+        ['spend.record', 'controller', 'controller', '2027-01-15T08:00:00Z', {'key': 'k2', 'reservation_id': 'r1', 'source': 'x', 'usd': 2.0, 'work_id': None}],
+        ['lease.claim', 'b', 'builder', '2027-01-15T08:00:00Z', {'deadline': 1800000060, 'generation': 1, 'lease_id': 'w1#1', 'parent': None, 'replaces': None, 'role': 'builder', 'scope': {'categories': ['api', 'runner'], 'deadline': 1800000060, 'max_usd': 5.0, 'write_paths': []}, 'work_id': 'w1', 'worker': 'b'}],
+        ['budget.reserve', 'b', 'builder', '2027-01-15T08:00:00Z', {'bound_usd': 2.0, 'category': 'api', 'lease_id': 'w1#1', 'reservation_id': 'r2', 'units': 2, 'work_id': 'w1'}],
+        ['lease.cancel', 'owner@example.com', 'owner', '2027-01-15T08:00:00Z', {'lease_id': 'w1#1', 'reason': 'Cancelled by the owner.', 'work_id': 'w1'}],
+        ['spend.record', 'controller', 'controller', '2027-01-15T08:00:00Z', {'key': 'k3', 'reservation_id': 'r2', 'source': 'x', 'usd': 0.5, 'work_id': None}],
+        ['spend.record', 'controller', 'controller', '2027-01-15T08:00:00Z', {'key': 'k3', 'reservation_id': 'r2', 'source': 'x', 'usd': 4.0, 'work_id': None}],
+        ['lease.claim', 'b', 'builder', '2027-01-15T08:00:00Z', {'deadline': 1800000060, 'generation': 1, 'lease_id': 'w2#1', 'parent': None, 'replaces': None, 'role': 'builder', 'scope': {'categories': ['api', 'runner'], 'deadline': 1800000060, 'max_usd': 5.0, 'write_paths': []}, 'work_id': 'w2', 'worker': 'b'}],
+        ['budget.reserve', 'b', 'builder', '2027-01-15T08:00:00Z', {'bound_usd': 2.0, 'category': 'api', 'lease_id': 'w2#1', 'reservation_id': 'r3', 'units': 2, 'work_id': 'w2'}],
+        ['lease.expire', 'controller', 'controller', '2027-01-15T08:01:40Z', {'lease_id': 'w2#1', 'work_id': 'w2'}],
+    ]
+
+    def test_a_project_from_before_replays_to_the_state_it_had(self):
+        st = PS.empty('old')
+        for i, (t, actor, role, at, payload) in enumerate(self.BEFORE):
+            st = PS.apply(st, {'revision': i + 1, 'event_id': 'e%07d' % i, 'type': t, 'actor': actor, 'role': role, 'at': at, 'correlation_id': None, 'payload': payload})
+        self.assertEqual(PS.digest(st), 'ccd9e137821e68762a0a45252dba6b8f114aefffed2a9024efcaee0e9ffae68b', 'the digest the store wrote beside it then')
+        m = PS.money(st)
+        self.assertEqual((m['spent'], m['reserved'], m['available'], PS.unreconciled(st)), (3.5, 0.0, 46.5, {}), 'and nothing of it starts to wait now')
 
 
 class Pausing(Base):
