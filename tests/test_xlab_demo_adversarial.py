@@ -477,5 +477,150 @@ class SecondPass(Base):
                          'left behind after the documented rollback, these fail to import the removed tool')
 
 
+class ThirdPass(Base):
+    """Rigor pass 3: interrupted and racing writes, apps that die or lose data, and a checkout that moved or changed."""
+
+    def replayed(self, source, case='retry'):
+        args, out = self.run_args('fixed', case)
+        with mock.patch.object(demo, 'shipped', return_value=source):
+            code, summary = self.main(*args)
+        return code, summary, out
+
+    def clone(self, name):
+        """A second checkout holding only what the tool reads."""
+        root = self.root / name
+        skip = shutil.ignore_patterns('__pycache__')
+        for part in ('tools', 'integrations/web/lab_cart', 'integrations/web/lab_fixtures/cart'):
+            shutil.copytree(X / part, root / part, ignore=skip)
+        shutil.copyfile(WEB / 'lab_grade.py', root / 'integrations' / 'web' / 'lab_grade.py')
+        return root
+
+    def tool(self, checkout, *args, cwd=None):
+        p = subprocess.run([sys.executable, '-B', str(checkout / 'tools' / 'xlab_demo.py')] + [str(a) for a in args],
+                           cwd=cwd or self.root, capture_output=True, text=True, timeout=60)
+        return p.returncode, json.loads(p.stdout)
+
+    def test_a_disk_that_fills_while_the_receipt_is_written_leaves_no_partial_receipt(self):
+        class Full:                                       # writes half of what it is given, then reports a full disk
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def write(self, data):
+                self.f.write(data[:len(data) // 2])
+                raise OSError(28, 'No space left on device')
+
+        def opening(path, *args, **kwargs):
+            f = open(path, *args, **kwargs)
+            return Full(f) if 'receipt' in Path(str(path)).name else f
+
+        args, out = self.run_args()
+        with mock.patch.object(demo, 'open', opening, create=True):
+            code, summary = self.main(*args)
+        receipt = out / 'receipt.json'
+        if code == 2:
+            self.assertFalse(receipt.exists(), 'BLOCKED (%s), yet a truncated receipt.json of %d bytes is left, which the '
+                             'walkthrough says a blocked run does not have' % (summary['reason'], receipt.stat().st_size
+                                                                               if receipt.exists() else 0))
+        else:                                             # written another way that the fault does not reach
+            self.assertEqual(hashlib.sha256(receipt.read_bytes()).hexdigest(), summary['receipt_sha256'])
+
+    def test_racing_runs_into_one_output_leave_one_intact_result(self):
+        for i in range(3):
+            out = self.root / ('raced%d' % i)
+            procs = [subprocess.Popen([sys.executable, '-B', str(CLI), 'run', '--fixture', fixture, '--case', 'retry', '--seed',
+                                       '17', '--out', str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     for fixture in ('fixed', 'faulty')]
+            results = [json.loads(p.communicate(timeout=60)[0]) for p in procs]
+            won = [r for r in results if r['status'] != 'BLOCKED']
+            self.assertEqual(len(won), 1, results)
+            code, checked = self.cli('check', '--dir', out, '--digest', won[0]['receipt_sha256'])
+            self.assertEqual((checked['status'], checked['fixture']), (won[0]['status'], won[0]['fixture']), checked)
+
+    def test_an_app_that_ends_the_process_during_the_add_gets_no_verdict(self):
+        end = "body['request_id'], self.clock()))\n"
+        for label, how in (('sys.exit 0', '__import__("sys").exit(0)'), ('os._exit 0', '__import__("os")._exit(0)'),
+                           ('interrupt', 'exec("raise KeyboardInterrupt")')):
+            with self.subTest(label):
+                code, summary, out = self.replayed(variant(end, end + '            %s\n' % how))
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+                self.assertFalse((out / 'receipt.json').exists())
+
+    def test_a_stored_quantity_that_is_no_number_gets_no_verdict_and_no_traceback(self):
+        for value in ('None', "float('inf')", "'one'", "b'1'"):
+            with self.subTest(value):
+                code, summary, out = self.replayed(variant("(body['sku'], body['qty'],", "(body['sku'], %s," % value))
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+                self.assertFalse((out / 'receipt.json').exists())
+
+    def test_a_retry_that_persists_a_zero_or_negative_row_is_a_failed_app(self):
+        # The page hides such a row, and the total quantity stays right or goes down; it is still a second persisted effect.
+        for extra in (0, -1):
+            source = variant("(body['sku'], body['qty'],",
+                             "(body['sku'], %d if self.store.execute('SELECT 1 FROM cart_items WHERE request_id=?', "
+                             "(body['request_id'],)) else body['qty']," % extra).decode()
+            source = source.replace('request_id TEXT UNIQUE', 'request_id TEXT').encode()
+            for case, rows in (('retry', 2), ('restart', 2), ('twice', 3)):
+                with self.subTest(extra=extra, case=case):
+                    code, summary, _ = self.replayed(source, case)
+                    self.assertEqual((code, summary['status'], summary.get('rows'), summary.get('ui_lines')),
+                                     (1, 'FAIL', rows, 1), summary)
+
+    def test_a_repair_that_cannot_reopen_or_wipes_its_store_does_not_pass_the_restart(self):
+        create = "        store.execute('CREATE TABLE"
+        for label, source in (('cannot reopen', variant('CREATE TABLE IF NOT EXISTS', 'CREATE TABLE')),
+                              ('wipes on start', variant(create, "        store.execute('DROP TABLE IF EXISTS cart_items')\n"
+                                                         + create))):
+            with self.subTest(label):
+                code, summary, _ = self.replayed(source, 'retry')
+                self.assertEqual((code, summary['status']), (0, 'PASS'), summary)   # one start: nothing to notice
+                code, summary, _ = self.replayed(source, 'restart')
+                self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+
+    def test_a_checkout_in_another_place_replays_equally_and_rechecks_the_original(self):
+        moved = self.clone('other checkout #1 ?mode=rw 100% é')
+        for fixture, code in (('fixed', 0), ('faulty', 1)):
+            for case in ('retry', 'restart', 'twice'):
+                with self.subTest(fixture=fixture, case=case):
+                    out, first = self.made(fixture, case)
+                    got, checked = self.tool(moved, 'check', '--dir', out, '--digest', first['receipt_sha256'])
+                    self.assertEqual((got, checked), (code, first))
+                    work = self.root / ('work-%s-%s' % (fixture, case))
+                    work.mkdir()
+                    got, again = self.tool(moved, 'run', '--fixture', fixture, '--case', case, '--seed', 17, '--out', 'result',
+                                           cwd=work)
+                    self.assertEqual(got, code, again)
+                    self.assertNotEqual(again['run'], first['run'])
+                    skip = ('run', 'files', 'receipt_sha256')
+                    self.assertEqual({k: v for k, v in again.items() if k not in skip},
+                                     {k: v for k, v in first.items() if k not in skip})
+
+    def test_a_changed_tool_grader_driver_or_fixture_refuses_the_earlier_evidence(self):
+        out, first = self.made('fixed')
+        comment = lambda text: text + '\n# changed\n'
+        looser = lambda text: re.sub(r'("max_mutations":\s*\[\s*1,\s*3,\s*)1', r'\g<1>3', text)
+        for i, (name, change, reason) in enumerate((
+                ('tools/xlab_demo.py', comment, 'tool_sha256'),
+                ('integrations/web/lab_grade.py', comment, 'grader'),
+                ('integrations/web/lab_cart/graders.json', looser, 'not the approved one'),
+                ('integrations/web/lab_cart/replay.py', comment, 'driver'),
+                ('integrations/web/lab_cart/server.py', comment, 'driver'),
+                ('integrations/web/lab_cart/scenarios.py', comment, 'driver'),
+                ('integrations/web/lab_fixtures/cart/fixed.py', comment, 'source_sha256'))):
+            with self.subTest(name):
+                checkout = self.clone('changed%d' % i)
+                text = (checkout / name).read_text()
+                self.assertNotEqual(change(text), text)
+                (checkout / name).write_text(change(text))
+                code, got = self.tool(checkout, 'check', '--dir', out, '--digest', first['receipt_sha256'])
+                self.assertEqual((code, got['status']), (2, 'BLOCKED'), got)
+                self.assertIn(reason, got['reason'])
+
+
 if __name__ == '__main__':
     unittest.main()
