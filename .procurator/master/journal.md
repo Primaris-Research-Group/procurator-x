@@ -26,3 +26,4 @@
 - 2026-12-29 18:18  The owner allowed changes to tests/test_xlab_demo_adversarial.py (d101c7bbe5cfb85f).
 - 2026-12-29 18:22  Cycle 14 (r12): kept, objective done. Checks 6/6. I removed the exemption, so `test_the_rollback_steps_name_every_test_that_needs_the_tool` now checks its own file too.
 - 2026-12-29 18:22  Every goal check passes and no objective is open: rigor pass 1 starts.
+- 2026-12-29 18:39  Rigor pass 4: 1 finding(s), back to cycles: Make 5 adversarial tests pass: …nd_never_exits_as_a_failed_app; …s_as_a_failed_app; …he_trace_says_changed_rows_is_not_graded_as_a_pass; …_this_tool_runs_every_test_file_o

@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "rigor",
+ "phase": "cycles",
  "cycle": 14,
- "kept": "7f870671cbcba36fc4aa6a9b161f90b249d90eab",
+ "kept": "2bd34baf10f9d81dfd63287b34bc35bc7d98cdc5",
  "discarded": 2,
  "clean_passes": 0,
  "goals": [
@@ -241,6 +241,26 @@
    "title": "Review: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(_",
    "detail": "tests/test_xlab_demo_adversarial.py: test_the_rollback_steps_name_every_test_that_needs_the_tool (lines 470-477) excludes its own file with `p.name != Path(__file__).name`, on the ground that these review probes are not part of what the tool ships. The file is in this change and does fail to import after the rollback, so the exemption hides the exact defect the test describes. The run journal lists this test among those 'judged wrong' and then corrected. Remove the exemption together with the document fix.",
    "answer": "The owner allows you to change tests/test_xlab_demo_adversarial.py too."
+  },
+  {
+   "id": "r13",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 5 adversarial tests pass: \u2026nd_never_exits_as_a_failed_app; \u2026s_as_a_failed_app; \u2026he_trace_says_changed_rows_is_not_graded_as_a_pass; \u2026_this_tool_runs_every_test_file_o",
+   "detail": "Failing tests from rigor T5:\n- \u2026nd_never_exits_as_a_failed_app (test_xlab_demo_adversarial.FourthPass.test_a_truncated_or_older_grader_is_blocked_and_never_exits_as_a_failed_app) [empty file]: AssertionError: 1 != 2 : exit 1 is the code of an observed app FAIL\n- \u2026s_as_a_failed_app (test_xlab_demo_adversarial.FourthPass.test_a_truncated_or_older_grader_is_blocked_and_never_exits_as_a_failed_app) [without the size limits]: AssertionError: 1 != 2 : exit 1 is the code of an observed app FAIL\n- \u2026he_trace_says_changed_rows_is_not_graded_as_a_pass (test_xlab_demo_adversarial.FourthPass.test_a_view_that_the_trace_says_changed_rows_is_not_graded_as_a_pass): AssertionError: (0, 'PASS') == (0, 'PASS') : {'case': 'retry', 'driver': {'digest': 'sha256:4119dc4d3474f3ae4d6d3836ef44c3a83a0ec26d8e5d88a31e75da648b118846', \u2026\n- \u2026_this_tool_runs_every_test_file_of_the_tool (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_for_this_tool_runs_every_test_file_of_the_tool): AssertionError: Lists differ: ['test_xlab_demo_adversarial.py'] != []\n- \u2026thing_reaches_the_lab_incident_tests (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_said_to_run_everything_reaches_the_lab_incident_tests): AssertionError: Lists differ: ['integrations/builder/test_builder.py', '[867 chars].py'] != []",
+   "tests": [
+    "\u2026nd_never_exits_as_a_failed_app (test_xlab_demo_adversarial.FourthPass.test_a_truncated_or_older_grader_is_blocked_and_never_exits_as_a_failed_app) [empty file]",
+    "\u2026s_as_a_failed_app (test_xlab_demo_adversarial.FourthPass.test_a_truncated_or_older_grader_is_blocked_and_never_exits_as_a_failed_app) [without the size limits]",
+    "\u2026he_trace_says_changed_rows_is_not_graded_as_a_pass (test_xlab_demo_adversarial.FourthPass.test_a_view_that_the_trace_says_changed_rows_is_not_graded_as_a_pass)",
+    "\u2026_this_tool_runs_every_test_file_of_the_tool (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_for_this_tool_runs_every_test_file_of_the_tool)",
+    "\u2026thing_reaches_the_lab_incident_tests (test_xlab_demo_adversarial.FourthPass.test_the_walkthrough_command_said_to_run_everything_reaches_the_lab_incident_tests)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
   }
  ]
 }
