@@ -78,6 +78,9 @@ jobs:
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-system-x86 qemu-utils mmdebstrap dosfstools mtools
           ls -l /dev/kvm || echo "no KVM here: every machine will be slow"
+          # The machines are reached at 127.0.1.x:22, and GitHub's machine has an ssh server of its own on port 22 of every address.
+          sudo systemctl stop ssh.socket ssh.service || true
+          if sudo ss -ltnH 'sport = :22' | grep .; then echo "port 22 is still taken"; exit 1; fi
       - name: the lab, and code that means harm in it
         run: sudo python3 .github/ci/lab_vm_gate.py --dir /var/tmp/lab-gate
       - name: install-lab-pool.sh, its smoke test, status, removal

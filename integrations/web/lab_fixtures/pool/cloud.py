@@ -9,6 +9,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -26,6 +27,13 @@ class Cloud:
                       {'slug': 's-1vcpu-1gb', 'memory': 1024, 'vcpus': 1, 'disk': 25, 'price_hourly': 0.00893, 'available': True, 'regions': ['nyc3', 'fra1']},
                       {'slug': 's-2vcpu-4gb', 'memory': 4096, 'vcpus': 2, 'disk': 80, 'price_hourly': 0.03571, 'available': True, 'regions': ['nyc3']}]
         self.fault = None                                      # fault(method, path, body) -> None, a status code, or 'lost' (done, but the answer never comes)
+        if vms:                                               # machines are reached at 127.0.1.x:22: an ssh server of this host on every address would answer in their place
+            with socket.socket() as c:
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    c.bind(('127.0.1.2', 22))
+                except OSError as e:
+                    raise SystemExit("Port 22 is taken on this machine (%s). Stop its own ssh server for the time of the gate." % e)
 
     def id(self):
         self.n += 1

@@ -261,6 +261,8 @@ class Pool:
             d = (self.cloud.call('GET', '/v2/droplets/' + lab_id, missing_ok=True) or {}).get('droplet')
             if d is None:
                 raise PoolError('the machine is gone')
+            if d.get('status') == 'off':                       # it started and stopped: whatever answered before is not what is wrong now
+                last = 'the machine is switched off'
             ip = public_ip(d)
             if d.get('status') == 'active' and ip:
                 try:
