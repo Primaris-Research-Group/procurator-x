@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+SHA40 = __import__('re').compile(r'^[0-9a-f]{40}$')
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -64,12 +65,12 @@ class World:
         self.calls.append(('verify', head))
         limit, mode = show(git, head, 'a/limit'), show(git, head, 'b/mode')
         if self.combined and limit == '2\n' and mode == 'strict\n':
-            return {'passed': False, 'reasons': ['limit 2 with strict mode rejects every cart']}
-        return {'passed': True, 'reasons': []}
+            return {'head': head, 'passed': False, 'reasons': ['limit 2 with strict mode rejects every cart']}
+        return {'head': head, 'passed': True, 'reasons': []}                 # S03: a result names the commit it is for
 
     def lab(self, head):
         self.calls.append(('lab', head))
-        return {'verdict': 'NEEDS_CHANGES' if show(self.git, head, 'lab-breaks') else 'VERIFIED'}
+        return {'candidate': head, 'head': head, 'verdict': 'NEEDS_CHANGES' if show(self.git, head, 'lab-breaks') else 'VERIFIED', 'receipt': 'c' * 16, 'final': 'd' * 16}
 
     def build(self, attempt, fail=()):
         """A deterministic builder: writes its item's files in its own worktree and commits them."""
@@ -171,7 +172,8 @@ class Integration(Base):
             w.co.submit(s['lease']['lease_id'], s['worker'], w.build(s))
         r = w.co.integrate_next('main')
         self.assertEqual(r['status'], 'rejected')
-        self.assertEqual(w.co.queue('main', ('rejected',))[0]['evidence']['checks']['lab'], {'verdict': 'NEEDS_CHANGES'})
+        ev = w.co.queue('main', ('rejected',))[0]['evidence']
+        self.assertEqual((ev['checks']['lab']['verdict'], ev['checks']['lab']['candidate']), ('NEEDS_CHANGES', ev['candidate']))
         self.assertIn('lab', [c[0] for c in w.calls])
 
     def test_target_movement_forces_fresh_integration_and_renewed_approval_when_required(self):
@@ -253,8 +255,8 @@ class Restart(Base):
         s = {x['item']: x for x in w.co.schedule('main')}
         w.co.submit(s['a1']['lease']['lease_id'], s['a1']['worker'], w.build(s['a1']))
         with self.assertRaises(SystemExit):
-            w.co.integrate_next('main', _crash='after-advance')       # main moved; the queue still says integrating
-        self.assertEqual([q['status'] for q in w.co.queue('main')], ['integrating'])
+            w.co.integrate_next('main', _crash='after-advance')       # main moved; the queue still says the move was under way
+        self.assertEqual([q['status'] for q in w.co.queue('main')], ['promoting'])
         again = w.coordinator()                                       # a new process
         self.assertEqual([r['status'] for r in again.recover()], ['applied'])
         self.assertEqual(again.integrate_next('main'), {'status': 'idle'})
@@ -277,6 +279,320 @@ class Restart(Base):
         self.assertEqual([r['status'] for r in again.recover()], ['requeued'])
         self.assertEqual(again.integrate_next('main')['status'], 'applied')
         self.assertEqual(w.git.run('log', '--format=%s', 'main').splitlines().count('item a1'), 1)
+
+
+class Validators(Base):
+    """Packet S03: the target advances only on validators that passed on the exact combined commit, under the policy frozen at the
+    start. Every case records the target's ref before and after."""
+
+    def one(self, **kw):
+        """A world where a1 waits to be integrated and the target has moved since a1 started (b1 went in first): the combined commit
+        is a new one, neither the target's head nor the worker's own commit. w.base: the target's head now."""
+        w = self.world(**kw)
+        s = {a['item']: a for a in w.co.schedule('main')}
+        w.co.submit(s['b1']['lease']['lease_id'], s['b1']['worker'], w.build(s['b1']))
+        if w.co.verify or w.co.lab:
+            self.assertEqual(w.co.integrate_next('main')['status'], 'applied')
+            w.base = w.git.head('refs/heads/main')
+        else:
+            w.co.cancel('b1')
+        w.co.submit(s['a1']['lease']['lease_id'], s['a1']['worker'], w.build(s['a1']))
+        w.worker_head = w.git.head('refs/heads/' + s['a1']['branch'])
+        w.calls.clear()
+        return w
+
+    def stopped(self, w, status='held', reason=''):
+        """integrate once; the target did not move, the item is not done, and the decision says why. The stored evidence."""
+        before = w.git.head('refs/heads/main')
+        r = w.co.integrate_next('main')
+        after = w.git.head('refs/heads/main')
+        self.assertEqual((r['status'], before, after), (status, w.base, w.base), r)
+        self.assertNotEqual(w.status()['a1'], 'done')
+        ev = w.co.queue('main', (status,))[0]['evidence']
+        self.assertIn(reason, r['why'] if status == 'held' else json.dumps(ev))
+        self.assertEqual((ev['checks']['ref_before'], ev['checks']['ref_after'], ev['checks']['decision']), (w.base, w.base, status))
+        self.assertTrue(SHA40.match(ev['checks']['candidate']))
+        if w.co.verify or w.co.lab:
+            self.assertNotIn(ev['checks']['candidate'], (w.base, w.worker_head), 'the commit that was checked is the temporary merge')
+        return ev
+
+    # 1. no validators; a check for something else
+    def test_without_validators_nothing_is_integrated(self):
+        w = self.one()
+        w.co.verify = w.co.lab = None                         # taken away after the policy was frozen: still required
+        ev = self.stopped(w, reason='the tests validator is required and not there')
+        self.assertEqual([(r['validator'], r['accepted']) for r in ev['checks']['receipts']], [('tests', False)])
+        w = self.one(name='none', verify=False)
+        w.co = C.Coordinator(w.store, 'p', w.git, os.path.join(w.root, 'work'), os.path.join(w.root, 'coord.sqlite3'), now=lambda: 1800000000)
+        self.assertEqual(w.co.policy['validators'], [])
+        self.stopped(w, reason='no validator is required: nothing would have checked the combined commit')
+
+    def test_a_check_for_the_parent_or_the_workers_own_commit_is_refused(self):
+        for name, other in (('parent', lambda w: w.base), ('worker', lambda w: w.worker_head)):
+            w = self.one(name=name)
+            real = w.verify
+            w.co.verify = lambda git, head, item: dict(real(git, head, item), head=other(w))
+            ev = self.stopped(w, reason='the test result is for %s, not for the combined commit' % other(w)[:12])
+            self.assertEqual(ev['checks']['receipts'][0]['observed'], other(w), 'the commit the receipt names is stored')
+        w = self.one(name='unnamed')
+        w.co.verify = lambda git, head, item: {'passed': True}
+        self.stopped(w, reason='the test result is for None')
+        w = self.one(name='truthy')
+        real = w.verify
+        w.co.verify = lambda git, head, item: dict(real(git, head, item), passed='yes')
+        self.stopped(w, reason='does not say whether it passed')
+
+    # 2. the lab's receipt
+    def lab_case(self, name, change, reason, status='held', policy=None):
+        w = self.one(name=name)
+        if policy:
+            w.co.policy = dict(w.co.policy, **policy)
+        real = w.lab
+        w.co.lab = lambda head: change(dict(real(head)), w)
+        return self.stopped(w, status=status, reason=reason)
+
+    def test_lab_evidence_for_another_head_plan_or_base_does_not_count(self):
+        self.lab_case('head', lambda r, w: dict(r, candidate=w.base, head=w.base), 'the lab receipt is for %s' % '')
+        self.lab_case('head2', lambda r, w: dict(r, head=w.worker_head), 'not for the combined commit')
+        self.lab_case('plan', lambda r, w: dict(r, plan='b' * 32), 'the lab receipt is for plan bbbbbbbbbbbbbbbb, not the pinned plan aaaaaaaaaaaaaaaa', policy={'lab_plan': 'a' * 32})
+        self.lab_case('noplan', lambda r, w: r, 'not the pinned plan', policy={'lab_plan': 'a' * 32})
+        self.lab_case('base', lambda r, w: dict(r, base='e' * 40), 'the lab compared with base eeeeeeeeeeee, not with the target head')
+
+    def test_a_missing_blocked_partial_or_failed_lab_result_keeps_the_target(self):
+        self.lab_case('missing', lambda r, w: None, 'the lab gave no result')
+        self.lab_case('blocked', lambda r, w: dict(r, verdict='BLOCKED', why='no lab was free'), 'the lab could not decide (BLOCKED): no lab was free')
+        self.lab_case('stale', lambda r, w: dict(r, verdict='STALE'), 'the lab could not decide (STALE)')
+        self.lab_case('partial', lambda r, w: {k: v for k, v in r.items() if k != 'final'}, 'without a final receipt')
+        self.lab_case('noverdict', lambda r, w: {k: v for k, v in r.items() if k != 'verdict'}, 'no verdict')
+        ev = self.lab_case('failed', lambda r, w: dict(r, verdict='NEEDS_CHANGES'), 'the lab says NEEDS_CHANGES', status='rejected')
+        self.assertEqual(ev['why'], 'the combined result fails its checks', 'measured on this commit: the patch goes back to its owner')
+        w = self.one(name='broke')
+        def broke(head):
+            raise RuntimeError('socket closed')
+        w.co.lab = broke
+        self.stopped(w, reason='the lab validator broke: socket closed')
+
+    def test_a_held_patch_is_taken_up_again_and_checked_afresh(self):
+        w = self.one()
+        real, w.co.lab = w.co.lab, lambda head: {'candidate': head, 'verdict': 'BLOCKED'}
+        self.stopped(w)
+        q = w.co.queue('main', ('held',))[0]
+        self.assertEqual(w.git.head(q['evidence']['ref']), q['evidence']['candidate'], 'the candidate is kept')
+        self.assertEqual(w.co.integrate_next('main'), {'status': 'idle'}, 'a held patch is not retried by itself')
+        w.co.lab = real
+        w.co.requeue(q['seq'])
+        self.assertEqual(w.co.integrate_next('main')['status'], 'applied')
+        self.assertEqual(w.status()['a1'], 'done')
+
+    # 3. all of them, on the same commit and policy: one move
+    def test_all_validators_on_the_exact_commit_move_the_target_once(self):
+        w = self.one()
+        before = w.git.head('refs/heads/main')
+        r = w.co.integrate_next('main')
+        after = w.git.head('refs/heads/main')
+        self.assertEqual((r['status'], before, after), ('applied', w.base, r['head']))
+        ev = w.co.queue('main', ('applied',))[-1]['evidence']['checks']
+        self.assertEqual((ev['decision'], ev['ref_before'], ev['ref_after'], ev['candidate']), ('promoted', w.base, after, after))
+        self.assertEqual([(x['validator'], x['accepted'], x['observed']) for x in ev['receipts']], [('tests', True, after), ('lab', True, after)])
+        self.assertEqual([c for c in w.calls if c[1] == after], [('verify', after), ('lab', after)], 'both ran on the commit that became the head')
+        self.assertEqual(w.co.integrate_next('main'), {'status': 'idle'})
+
+    def test_a_plan_or_policy_changed_during_the_check_prevents_the_move(self):
+        w = self.one()
+        real = w.co.lab
+        def lab(head):
+            w.store.run('p', 'policy.revise', {'policy': {'rules': {'approve_moved_target': True}}}, *OWN)
+            return real(head)
+        w.co.lab = lab
+        r = w.co.integrate_next('main')
+        self.assertEqual((r['status'], w.git.head('refs/heads/main')), ('dropped', w.base), r)
+        self.assertIn('the plan or the policy changed while it was checked', r['why'])
+        self.assertEqual(w.co.queue('main', ('dropped',))[0]['evidence']['checks']['decision'], 'dropped')
+        w = self.one(name='validators')
+        real2 = w.co.lab
+        def lab2(head):
+            w.co.policy = dict(w.co.policy, validators=['tests'])   # someone makes the lab optional while it runs
+            return real2(head)
+        w.co.lab = lab2
+        self.assertEqual((w.co.integrate_next('main')['status'], w.git.head('refs/heads/main')), ('dropped', w.base))
+
+    def test_an_unknown_validator_in_a_policy_is_refused(self):
+        w = self.world()
+        with self.assertRaises(C.CoordinatorError):
+            C.Coordinator(w.store, 'p', w.git, os.path.join(w.root, 'w2'), os.path.join(w.root, 'c2.sqlite3'), verify=w.verify, policy={'validators': ['tests', 'vibes']})
+
+
+class CancelOrPromote(Base):
+    """Packet S04: a cancellation and a promotion exclude each other, and a process lost around the move is reconciled once."""
+
+    def one(self, **kw):
+        w = self.world(**kw)
+        s = next(a for a in w.co.schedule('main') if a['item'] == 'a1')
+        w.co.submit(s['lease']['lease_id'], s['worker'], w.build(s))
+        w.lease = s['lease']['lease_id']
+        return w
+
+    def completions(self, w):
+        return [e for e in w.store.events('p') if e['type'] == 'lease.complete'] if hasattr(w.store, 'events') else None
+
+    # 1. cancelled while validation waits
+    def test_cancelled_at_the_barrier_nothing_moves_and_the_lease_is_never_used_again(self):
+        w = self.one()
+        said = []
+        r = w.co.integrate_next('main', _barrier=lambda: said.append(w.co.cancel('a1')))   # the validators have passed; the owner cancels
+        self.assertEqual(said, [{'cancelled': True, 'dropped': 1}])
+        self.assertEqual((r['status'], w.git.head('refs/heads/main')), ('dropped', w.base), r)
+        self.assertEqual(r['why'], 'it was cancelled while it was checked')
+        self.assertNotEqual(w.status()['a1'], 'done')
+        self.assertEqual(w.store.state('p')['leases'][w.lease]['status'], 'cancelled')
+        self.assertEqual(w.co.integrate_next('main'), {'status': 'idle'}, 'nothing of the cancelled attempt is left to retry')
+        self.assertEqual(w.co.recover(), [])
+        self.assertEqual((w.git.head('refs/heads/main'), [q['status'] for q in w.co.queue('main')]), (w.base, ['dropped']))
+        with self.assertRaises(C.CoordinatorError):
+            w.co.submit(w.lease, 'builder-1', w.git.head('refs/heads/main'))
+
+    def test_cancelled_during_a_validator_the_same(self):
+        w = self.one()
+        real = w.co.lab
+        def lab(head):
+            w.co.cancel('a1')
+            return real(head)
+        w.co.lab = lab
+        r = w.co.integrate_next('main')
+        self.assertEqual((r['status'], w.git.head('refs/heads/main'), w.status()['a1'] != 'done'), ('dropped', w.base, True))
+
+    # 2. promoted first
+    def test_a_cancellation_after_the_move_says_so_and_rewrites_nothing(self):
+        w = self.one()
+        r = w.co.integrate_next('main')
+        head = w.git.head('refs/heads/main')
+        self.assertEqual((r['status'], head), ('applied', r['head']))
+        said = w.co.cancel('a1')
+        self.assertEqual((said['cancelled'], said['integrated']), (False, head))
+        self.assertIn('already integrated', said['why'])
+        self.assertEqual((w.git.head('refs/heads/main'), w.status()['a1'], [q['status'] for q in w.co.queue('main')]), (head, 'done', ['applied']))
+
+    def test_two_callers_one_winner(self):
+        w = self.one()
+        other = w.coordinator()                               # a second process on the same files
+        got = []
+        r = w.co.integrate_next('main', _barrier=lambda: got.append(other.integrate_next('main')))
+        self.assertEqual(got[0]['status'], 'busy')
+        self.assertEqual(r['status'], 'applied')
+        self.assertEqual(w.git.run('log', '--format=%s', 'main').splitlines().count('item a1'), 1)
+        self.assertEqual(other.integrate_next('main'), {'status': 'idle'})
+        w = self.one(name='threads')                          # and at the same moment
+        import threading
+        cos, out = [w.co, w.coordinator(), w.coordinator()], []
+        go = threading.Barrier(len(cos))
+        def run(co):
+            go.wait()
+            out.append(co.integrate_next('main')['status'])
+        ts = [threading.Thread(target=run, args=(co,)) for co in cos]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(sorted(out).count('applied'), 1, out)
+        self.assertTrue(set(out) <= {'applied', 'busy', 'idle'}, out)
+        self.assertEqual(w.git.run('log', '--format=%s', 'main').splitlines().count('item a1'), 1)
+
+    # 3. a crash on either side of the move
+    def test_a_crash_before_the_move_is_integrated_fresh_once(self):
+        w = self.one()
+        with self.assertRaises(SystemExit):
+            w.co.integrate_next('main', _crash='before-advance')
+        q = w.co.queue('main')[0]
+        self.assertEqual((q['status'], w.git.head('refs/heads/main')), ('promoting', w.base))
+        self.assertEqual((q['evidence']['intent']['old'], q['evidence']['intent']['ref']), (w.base, 'refs/heads/main'))
+        again = w.coordinator()
+        self.assertEqual(again.integrate_next('main')['status'], 'busy', 'nothing new starts over an unfinished promotion')
+        self.assertEqual([r['status'] for r in again.recover()], ['requeued'])
+        self.assertEqual(again.recover(), [], 'reconciled once')
+        self.assertEqual(again.integrate_next('main')['status'], 'applied')
+        self.assertEqual(w.git.run('log', '--format=%s', 'main').splitlines().count('item a1'), 1)
+
+    def test_a_crash_after_the_move_is_recorded_once(self):
+        w = self.one()
+        with self.assertRaises(SystemExit):
+            w.co.integrate_next('main', _crash='after-advance')
+        new = w.git.head('refs/heads/main')
+        self.assertEqual(w.co.queue('main')[0]['evidence']['intent'], {'ref': 'refs/heads/main', 'old': w.base, 'new': new})
+        self.assertNotEqual(w.status()['a1'], 'done')
+        again = w.coordinator()
+        out = again.recover()
+        self.assertEqual([(r['status'], r['head']) for r in out], [('applied', new)])
+        q = again.queue('main')[0]
+        self.assertEqual((q['status'], q['base_head'], q['result_head'], w.status()['a1']), ('applied', w.base, new, 'done'))
+        self.assertEqual(again.recover(), [])
+        self.assertEqual(w.store.state('p')['work']['a1']['attempts'], 1)
+        self.assertEqual(w.git.run('log', '--format=%s', 'main').splitlines().count('item a1'), 1)
+
+    def test_the_move_is_found_under_later_commits_too(self):
+        w = self.one()
+        with self.assertRaises(SystemExit):
+            w.co.integrate_next('main', _crash='after-advance')
+        new = w.git.head('refs/heads/main')
+        ext = os.path.join(w.root, 'ext')
+        w.git.worktree(ext, 'external', 'main')
+        Path(ext, 'NOTICE').write_text('on top\n')
+        w.git.run('add', '-A', cwd=ext); w.git.run('commit', '-qm', 'on top', cwd=ext)
+        w.git.run('update-ref', 'refs/heads/main', w.git.run('rev-parse', 'HEAD', cwd=ext))
+        self.assertEqual([(r['status'], r['head']) for r in w.coordinator().recover()], [('applied', new)], 'someone built on it: it was applied')
+
+    def test_a_target_at_a_third_commit_blocks_and_waits_for_the_owner(self):
+        w = self.one()
+        with self.assertRaises(SystemExit):
+            w.co.integrate_next('main', _crash='before-advance')
+        ext = os.path.join(w.root, 'ext')
+        w.git.worktree(ext, 'external', 'main')
+        Path(ext, 'NOTICE').write_text('unrelated\n')
+        w.git.run('add', '-A', cwd=ext); w.git.run('commit', '-qm', 'unrelated', cwd=ext)
+        third = w.git.run('rev-parse', 'HEAD', cwd=ext)
+        w.git.run('update-ref', 'refs/heads/main', third)
+        again = w.coordinator()
+        out = again.recover()
+        self.assertEqual([r['status'] for r in out], ['blocked'])
+        self.assertIn('neither the head before', out[0]['why'])
+        self.assertEqual((w.git.head('refs/heads/main'), again.queue('main')[0]['status']), (third, 'held'))
+        self.assertEqual(again.integrate_next('main')['status'], 'paused')
+        self.assertEqual(again.schedule('main'), [], 'no new work starts on a blocked target')
+        again.approve_head('main', third)
+        self.assertEqual(again.integrate_next('main'), {'status': 'idle'})
+        again.requeue(again.queue('main', ('held',))[0]['seq'])
+        self.assertEqual(again.integrate_next('main')['status'], 'applied')
+        self.assertEqual((show(w.git, 'main', 'NOTICE'), show(w.git, 'main', 'a/limit')), ('unrelated\n', '2\n'))
+
+    # 4. ownership that ended
+    def test_an_expired_lease_a_new_lease_or_a_new_generation_cannot_publish(self):
+        w = self.one()
+        clock = [1800000000]
+        w.store.now = w.co.now = lambda: clock[0]
+        r = w.co.integrate_next('main', _barrier=lambda: clock.__setitem__(0, clock[0] + 10 ** 6))   # the lease runs out while it is checked
+        self.assertEqual((r['status'], w.git.head('refs/heads/main')), ('dropped', w.base), r)
+        self.assertIn('expired', r['why'])
+        w = self.one(name='again')
+        def handed_out_again():
+            w.store.cancel('p', w.lease, 'controller', 'controller', reason='taken away')
+            w.store.claim('p', 'a1', 'controller', 'controller', ttl_s=1800, worker='builder-9')
+        r = w.co.integrate_next('main', _barrier=handed_out_again)
+        self.assertEqual((r['status'], w.git.head('refs/heads/main')), ('dropped', w.base), r)
+        st = w.store.state('p')
+        self.assertEqual((st['work']['a1']['status'], st['leases'][st['work']['a1']['lease']]['worker']), ('in_progress', 'builder-9'), 'the new owner is untouched')
+
+    def test_no_lock_is_left_and_nothing_is_settled_twice(self):
+        w = self.one()
+        for crash in ('before-advance',):
+            with self.assertRaises(SystemExit):
+                w.co.integrate_next('main', _crash=crash)
+        with w.coordinator()._gate():                        # the gate of a process that died is free
+            pass
+        w.co.cancel('a1')                                     # and a cancellation gets through at once
+        again = w.coordinator()
+        again.recover(); again.recover()
+        self.assertEqual(w.git.head('refs/heads/main'), w.base)
+        w2 = self.one(name='settled')
+        w2.co.integrate_next('main')
+        w2.co.recover(); w2.co.cancel('a1'); w2.co.recover()
+        done = [l for l in w2.store.state('p')['leases'].values() if l.get('status') == 'completed']
+        self.assertEqual((len(done), w2.store.state('p')['work']['a1']['attempts'], w2.status()['a1']), (1, 1, 'done'))
 
 
 class Equivalence(Base):
