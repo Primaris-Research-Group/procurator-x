@@ -1,9 +1,9 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 6,
- "kept": "6e4d96a479c135513abe041d0610290a7021852b",
- "discarded": 0,
+ "cycle": 7,
+ "kept": "ed57af0ced2b7619df0ae24897ba406297971efc",
+ "discarded": 1,
  "clean_passes": 0,
  "goals": [
   {
@@ -148,7 +148,7 @@
    "goals": [],
    "depends": [],
    "status": "open",
-   "attempts": 0,
+   "attempts": 1,
    "source": "rigor",
    "title": "Correct or remove 4 adversarial tests judged wrong",
    "wrong": true,
@@ -164,7 +164,8 @@
    "paths": [
     "tests/test_xlab_demo_adversarial.py"
    ],
-   "detail": "A second reader found that these ask for something the goals do not want, or are wrong themselves:\n- test_check_refuses_a_negative_seed_that_run_would_refuse (test_xlab_demo_adversarial.SecondPass.test_check_refuses_a_negative_seed_that_run_would_refuse)\n- test_the_rollback_steps_name_every_test_that_needs_the_tool (test_xlab_demo_adversarial.SecondPass.test_the_rollback_steps_name_every_test_that_needs_the_tool)\n- \u2026only_in_memory_does_not_pass_the_restart (test_xlab_demo_adversarial.SecondPass.test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart)\n- \u2026s_the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [float seed]"
+   "detail": "A second reader found that these ask for something the goals do not want, or are wrong themselves:\n- test_check_refuses_a_negative_seed_that_run_would_refuse (test_xlab_demo_adversarial.SecondPass.test_check_refuses_a_negative_seed_that_run_would_refuse)\n- test_the_rollback_steps_name_every_test_that_needs_the_tool (test_xlab_demo_adversarial.SecondPass.test_the_rollback_steps_name_every_test_that_needs_the_tool)\n- \u2026only_in_memory_does_not_pass_the_restart (test_xlab_demo_adversarial.SecondPass.test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart)\n- \u2026s_the_case_or_seed_gives_no_verdict (test_xlab_demo_adversarial.SecondPass.test_a_trace_header_that_contradicts_the_case_or_seed_gives_no_verdict) [float seed]",
+   "last_reason": "it also changed tests that were not judged wrong: def test_the_existing_lab_incident_and_grading_tests_still_pass_unchanged(self):"
   },
   {
    "id": "r8",
