@@ -34,17 +34,24 @@ if a[:1] == ['api'] and os.environ.get('FAKE_CI') and ('/check-runs?' in a[1] or
         if ci == 'no-rerun': sys.stderr.write('gh: Resource not accessible (HTTP 403)'); sys.exit(1)
         open(rerun, 'w').write('1'); sys.exit(0)
     if a[1].endswith('/logs'):
+        if a[1].endswith('/jobs/4/logs'):               # the base commit's failure in 'base-other': another test than the candidate's
+            print('2026-12-26T10:00:00.0000000Z FAIL: test_old (test_ci.Ci)\n2026-12-26T10:00:00.0000000Z ' + '-' * 70 + '\n2026-12-26T10:00:00.0000000Z AssertionError: old\n2026-12-26T10:00:00.0000000Z Ran 3 tests in 0.1s\n2026-12-26T10:00:00.0000000Z FAILED (failures=1)'); sys.exit(0)
         print('2026-12-26T10:00:00.0000000Z ' + '=' * 70 + '\n2026-12-26T10:00:00.0000000Z FAIL: test_bye (test_ci.Ci)\n2026-12-26T10:00:00.0000000Z ' + '-' * 70 +
               '\n2026-12-26T10:00:00.0000000Z Traceback (most recent call last):\n2026-12-26T10:00:00.0000000Z AssertionError: src/bye.txt is missing\n'
               '2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z ' + '-' * 70 + '\n2026-12-26T10:00:00.0000000Z Ran 3 tests in 0.1s\n2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z FAILED (failures=1)'); sys.exit(0)
     sha = a[1].split('/commits/')[1].split('/')[0] if '/commits/' in a[1] else ''
     git = lambda *x: subprocess.run(['git', '--git-dir', os.environ['FAKE_REMOTE']] + list(x), capture_output=True, text=True)
     start, good = git('rev-parse', 'main').stdout.strip() == sha, git('cat-file', '-e', sha + ':src/bye.txt').returncode == 0
-    row = lambda i, name, end, status='completed': {'id': i, 'name': name, 'status': status, 'conclusion': end, 'app': {'slug': 'github-actions'}}
+    row = lambda i, name, end, status='completed', app='github-actions', suite=1: {'id': i, 'name': name, 'status': status, 'conclusion': end, 'app': {'slug': app},
+                                                                                   'check_suite': {'id': suite}, 'head_sha': sha}
     rows = [row(1, 'lint', 'success')]
+    if ci in ('other-app', 'other-app-never'):         # 1.8.11 (T8): another app reports a check of the same name, and it is green
+        rows += [row(2, 'full suite', 'success' if start or (good and ci == 'other-app') else 'failure'), row(9, 'full suite', 'success', app='ci-b', suite=2)]
+    if ci == 'base-other':                             # a check that fails on the base too, but there for another test (see /logs below)
+        rows.append(row(4 if start else 5, 'old check', 'failure'))
     if ci in ('real', 'no-rerun'): rows.append(row(2, 'full suite', 'success' if start or good else 'failure'))
     if ci == 'never': rows.append(row(2, 'full suite', 'success' if start else 'failure'))
-    if ci == 'flaky': rows.append(row(3, 'windows', 'success') if start or os.path.exists(rerun) else row(2, 'windows', 'failure'))
+    if ci == 'flaky': rows += [row(3, 'windows', 'success')] if start else [row(2, 'windows', 'failure')] + ([row(3, 'windows', 'success')] if os.path.exists(rerun) else [])
     if ci == 'slow': rows.append(row(2, 'full suite', None, 'in_progress'))
     if ci == 'base': rows.append(row(2, 'old check', 'failure'))      # it failed before the run touched anything
     print(json.dumps({'total_count': len(rows), 'check_runs': rows})); sys.exit(0)
@@ -60,6 +67,8 @@ if a[:1] == ['api'] and len(a) > 3 and a[1:3] == ['-X', 'GET'] and a[3].endswith
     seen = json.load(open(prs)) if os.path.exists(prs) else {}
     head = [x for x in a if x.startswith('head=')][0].split(':', 1)[1]
     print(seen.get(head, '')); sys.exit(0)
+if a[:1] == ['api'] and ('/check-runs?' in a[1] or '/actions/' in a[1]):   # FAKE_CI is not set: this sign-in may not read checks
+    sys.stderr.write('gh: Not Found (HTTP 404)'); sys.exit(1)
 sys.exit(3)
 '''
 
@@ -2458,6 +2467,45 @@ class SettlesItsOwnTestsTests(MasterRunTests):
         self.assertTrue(r['verification']['passed'], r['summary'])
         self.assertEqual(len(self.cycles_()), 1)
 
+    def test_another_apps_green_check_of_the_same_name_does_not_hide_the_failing_one(self):
+        i, r, st = self.go(FAKE_CI='other-app')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertIn('Make GitHub\'s check "full suite" pass', [c[1] for c in self.cycles_()], 'before 1.8.11 the other app\'s pass cleared it: verified with nothing repaired')
+
+    def stays_red(self, ci):
+        """A run whose GitHub check never passes: it works on it for three rounds, then asks the owner. Never verified. (report, state)"""
+        i = self.queue_master(master=DIVIDES)
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE='ok', FAKE_CI=ci), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline, r = time.time() + 240, {}
+            while time.time() < deadline:
+                try:
+                    r = self.report(i)
+                    if r.get('status') in ('waiting_owner', 'done', 'failed'):
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.3)
+        finally:
+            p.kill(); p.wait()
+        with open(self.t('builds', i, 'master', 'state.json')) as f:
+            return r, json.load(f)
+
+    def test_a_failure_that_stays_is_never_verified_whatever_another_app_says(self):
+        r, st = self.stays_red('other-app-never')
+        self.assertEqual(r.get('status'), 'waiting_owner', r)
+        self.assertIn('still fails after three rounds of work', r['question'])
+        self.assertFalse((r.get('verification') or {}).get('passed'))
+        seen = [c for c in st['ci_seen'] if c['decision'] == 'failed']
+        self.assertEqual([(c['name'], c['app'], c['id']) for c in seen], [('full suite', 'github-actions', 2)], 'which check, by which app, is kept for the reviewer')
+        self.assertIn('test_bye', seen[0]['why'])
+
+    def test_a_check_that_fails_on_the_base_for_another_test_is_this_runs(self):
+        r, st = self.stays_red('base-other')
+        self.assertEqual(r.get('status'), 'waiting_owner', 'the base failed test_old; the candidate fails test_bye: not the same failure. %r' % (r,))
+        self.assertIn('Make GitHub\'s check "old check" pass', [c[1] for c in self.cycles_()])
+        self.assertIn('not shown to be the same failure', ' '.join(c['why'] for c in st['ci_seen']))
+
     def test_github_checks_still_running_never_count_as_passed(self):
         i, r, st = self.go(FAKE_CI='slow')
         self.assertFalse(r['verification']['passed'])
@@ -2530,15 +2578,186 @@ class GithubChecksReaderTests(unittest.TestCase):
         self.assertIsNone(self.reader({}).ci_runs('a' * 40))
         self.assertEqual(self.reader({'/check-runs': '{"check_runs": []}'}).ci_runs('a' * 40), [])
 
-    def test_a_check_that_passed_for_the_branch_or_the_pull_request_is_not_failing(self):
-        row = lambda i, end: {'id': i, 'name': 'unit', 'status': 'completed', 'conclusion': end, 'app': 'github-actions'}
-        self.assertEqual(self.reader({}).ci_failing([row(1, 'failure'), row(2, 'success')]), {})
+    def test_only_a_later_attempt_of_the_same_job_clears_a_failure(self):
+        row = lambda i, end, suite=1, attempt=None: {'id': i, 'name': 'unit', 'status': 'completed', 'conclusion': end, 'app': 'github-actions', 'suite': suite, 'attempt': attempt}
+        failing = lambda rows: sorted(r['id'] for r in self.reader({}).ci_failing(rows).values())
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success')]), [], 'the same check suite: the job was run again and passed')
+        self.assertEqual(failing([row(2, 'success'), row(1, 'failure')]), [], 'in whatever order GitHub sends them')
+        self.assertEqual(failing([row(2, 'success'), row(1, 'failure'), row(1, 'failure'), row(2, 'success')]), [], 'and however often')
+        self.assertEqual(failing([row(1, 'success'), row(2, 'failure')]), [2], 'a later failure is the result')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success', suite=2)]), [1], 'the branch and its pull request are two runs: one passing does not clear the other')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success', suite=None)]), [1], 'nothing says a row without a suite is the same job')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'skipped')]), [1], 'an attempt that was skipped is no result')
+        self.assertEqual(failing([row(9, 'failure', attempt=1), row(3, 'success', attempt=2)]), [], 'the attempt number, where GitHub gives one, decides')
+        both = self.reader({}).ci_failing([row(1, 'failure'), dict(row(2, 'failure', suite=2), app='ci-b')])
+        self.assertEqual(sorted(both), ['unit [ci-b]', 'unit [github-actions]'], 'two failing checks of one name are two findings')
 
     def test_a_log_ends_at_its_last_error(self):
         z = '2026-12-26T10:00:00.0000000Z '
         log = ''.join(z + l + '\n' for l in ('not ok    3  the browser starts', '1 of 30 checks failed', '##[error]Process completed with exit code 1.', 'Post job cleanup.', '##[warning]Node.js 20 is deprecated.'))
         words = self.reader({'/logs': log}).ci_words({'id': 1, 'name': 'gate', 'app': 'github-actions', 'said': ''})
         self.assertIn('the browser starts', words); self.assertNotIn('deprecated', words); self.assertNotIn('2026-12-26T', words)
+
+
+class GithubCheckIdentityTests(unittest.TestCase):
+    """master 1.6.0 (packet T8): a green check clears a failure only as a later attempt of the same job. GitHub is played by Hub: check
+    runs as its API sends them, in pages."""
+
+    C, B = 'c' * 40, 'b' * 40
+
+    class Hub:
+        def __init__(self, commits, size=100, broken=(), denied=False):
+            self.commits, self.size, self.broken, self.denied, self.asked, self.reruns = commits, size, broken, denied, [], {}
+
+        def run_cmd(self, cmd, cwd, timeout, **k):
+            url = cmd[4] if cmd[2] == '-X' else cmd[2]
+            self.asked.append(url)
+            if cmd[2:4] == ['-X', 'POST']:
+                job = int(url.split('/jobs/')[1].split('/')[0])
+                for rows in self.commits.values():
+                    rows += [dict(self.reruns.pop(job))] if job in self.reruns else []
+                return 0, ''
+            if self.denied:
+                return 1, self.denied if isinstance(self.denied, str) else 'gh: Resource not accessible by personal access token (HTTP 403)'
+            if '/logs' in url:                           # an Actions job's log: here, what the row's summary says
+                job = int(url.split('/jobs/')[1].split('/')[0])
+                return 0, ''.join('2026-12-28T10:00:00.0000000Z %s\n' % l for rows in self.commits.values() for x in rows if x['id'] == job for l in x['output']['summary'].splitlines())
+            if '/annotations' in url:
+                return 1, 'gh: Not Found (HTTP 404)'
+            if any(b in url for b in self.broken):
+                return 1, 'gh: Bad Gateway (HTTP 502)'
+            sha = url.split('/commits/')[1].split('/')[0]
+            n = int(url.split('page=')[-1])
+            rows = self.commits.get(sha, [])
+            return 0, json.dumps({'total_count': len(rows), 'check_runs': rows[(n - 1) * self.size:n * self.size]})
+
+    @staticmethod
+    def job(i, end, name='unit', app='github-actions', suite=1, said='test_alpha', head=None):
+        return {'id': i, 'name': name, 'status': 'completed' if end else 'in_progress', 'conclusion': end, 'app': {'slug': app}, 'check_suite': {'id': suite},
+                'head_sha': head, 'output': {'summary': said}, 'html_url': 'https://github.example/%d' % i}
+
+    def run_(self, rows, base=(), **hub):
+        sys.path.insert(0, HERE)
+        import master as M
+        cls = next(c for c in vars(M).values() if isinstance(c, type) and hasattr(c, 'ci_runs'))
+        r = cls.__new__(cls)
+        cfg = hub.pop('cfg', {})
+        r.j = self.Hub({self.C: [dict(x, head_sha=x['head_sha'] or self.C) for x in rows], self.B: [dict(x, head_sha=self.B) for x in base]}, **hub)
+        r.j.cancel_event = type('E', (), {'wait': lambda self, s: False})()
+        r.W, r.gh, r.repo, r.jobd, r.said = load_worker(), 'gh', '/', {'repo': 'example-user/demo'}, []
+        r.st, r.mcfg = {'base': self.B}, dict({'ci_start_s': 0, 'ci_wait_s': 0, 'ci_poll_s': 0}, **cfg)
+        r.journal, r.report = r.said.append, lambda *a, **k: None
+        return r
+
+    def outcome(self, rows, base=(), **hub):
+        r = self.run_(rows, base, **hub)
+        check, findings = r.github_checks(self.C)
+        return check['outcome'], check, findings, r
+
+    # 1. the same name is not the same job
+    def test_another_app_cannot_clear_a_failure(self):
+        j = self.job
+        for end in ('success', 'skipped', 'neutral'):
+            out, check, findings, r = self.outcome([j(1, 'failure'), j(2, end, app='ci-b', suite=2)])
+            self.assertEqual(out, 'failed', end)
+            self.assertEqual([f['ci'] for f in findings], ['unit'])
+        self.assertEqual(self.outcome([j(2, 'success', app='ci-b', suite=2), j(1, 'failure')])[0], 'failed', 'in either order')
+
+    def test_another_workflow_or_another_matrix_job_cannot_clear_a_failure(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, 'failure', suite=1), j(2, 'success', suite=2)])[0], 'failed', 'two workflows (or the push and the pull request) with a job of one name')
+        out, check, findings, r = self.outcome([j(1, 'failure', name='unit (3.12)'), j(2, 'success', name='unit (3.13)'), j(3, 'success', name='unit (3.14)')])
+        self.assertEqual((out, [f['ci'] for f in findings]), ('failed', ['unit (3.12)']))
+
+    # 2. a real second attempt does
+    def test_a_later_passing_attempt_of_the_same_job_clears_it(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, 'failure'), j(2, 'success')])[0], 'passed')
+        self.assertEqual(self.outcome([j(2, 'success'), j(1, 'failure'), j(2, 'success'), j(1, 'failure')])[0], 'passed', 'out of order, and sent twice')
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, 'failure')])[0], 'failed', 'the later attempt is the result, also when it is the failure')
+        self.assertEqual(self.outcome([j(1, 'failure'), j(2, 'skipped')])[0], 'failed', 'a later attempt that did not run proves nothing')
+
+    def test_every_page_is_read(self):
+        j = self.job
+        rows = [j(i, 'success', name='job %d' % i) for i in range(1, 6)] + [j(6, 'failure', name='last')]
+        out, check, findings, r = self.outcome(rows, size=2)
+        self.assertEqual((out, [f['ci'] for f in findings]), ('failed', ['last']), 'the failure is on the third page')
+        self.assertEqual(sum('/commits/%s/' % self.C in u for u in r.j.asked) >= 3, True)
+        out, check, findings, r = self.outcome([j(i, 'success', name='job %d' % i) for i in range(1, 6)], size=2, broken=('page=2',))
+        self.assertEqual(out, 'incomplete', 'a page that did not come: nobody knows what was on it')
+        self.assertTrue(check['required'] and check['retry'])
+        self.assertIn('in part', check['reason'])
+
+    def test_a_job_run_again_here_counts_only_when_it_is_seen_to_pass(self):
+        j = self.job
+        r = self.run_([j(1, 'failure')])
+        r.j.reruns[1] = dict(j(2, 'success'), head_sha=self.C)
+        check, findings = r.github_checks(self.C)
+        self.assertEqual((check['outcome'], findings), ('passed', []))
+        self.assertIn('failed once and passed when run again', ' '.join(r.said))
+        self.assertEqual([(c['id'], c['decision']) for c in r.st['ci_seen']], [(1, 'passed when run again')])
+        r = self.run_([j(1, 'failure')])                 # asked for, but no second attempt appears: still the failure
+        self.assertEqual(r.github_checks(self.C)[0]['outcome'], 'failed')
+        r = self.run_([j(1, 'failure')])
+        r.j.reruns[1] = dict(j(2, 'success', app='ci-b', suite=2), head_sha=self.C)
+        self.assertEqual(r.github_checks(self.C)[0]['outcome'], 'failed', 'a pass that appears from another app is not the second attempt')
+
+    # 3. the base excuses only the same failure
+    def test_the_base_excuses_only_the_same_failure(self):
+        j = self.job
+        out, check, findings, r = self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_alpha')])
+        self.assertEqual(out, 'passed')
+        self.assertEqual([(c['id'], c['decision']) for c in r.st['ci_seen']], [(1, 'on the base too')])
+        self.assertIn('check 3 on bbbbbbbbbbbb', r.st['ci_seen'][0]['why'])
+        self.assertIn('as it does on the commit the run started from', ' '.join(r.said))
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_beta')])[0], 'failed', 'another test fails there')
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha\ntest_new')], [j(3, 'failure', said='test_alpha')])[0], 'failed', 'one more test fails here')
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_alpha\ntest_beta')])[0], 'passed', 'all of it fails there too')
+        self.assertEqual(self.outcome([j(1, 'failure', said='')], [j(3, 'failure', said='')])[0], 'failed', 'no detail on either side: not shown to be the same')
+        self.assertEqual(self.outcome([j(1, 'failure')], [j(3, 'failure', app='ci-b')])[0], 'failed', 'another app\'s check on the base')
+        self.assertEqual(self.outcome([j(1, 'failure')], [j(3, 'success'), j(4, 'failure', name='other')])[0], 'failed', 'it passes on the base')
+        self.assertEqual(self.outcome([j(1, 'failure', said='took 12 s in /tmp/ab12/x')], [j(3, 'failure', said='took 9 s in /tmp/zz/x')])[0], 'passed', 'what changes from run to run is not compared')
+
+    def test_what_a_failed_check_said_is_compared_by_the_tests_it_names(self):
+        sys.path.insert(0, HERE)
+        import master as M
+        same = M.ci_same_failure
+        self.assertTrue(same('- test_a (m.T): 1 != 2', '- test_a (m.T): 1 != 3\n- test_b (m.T)'))
+        self.assertFalse(same('- test_a (m.T)\n- test_c (m.T)', '- test_a (m.T)\n- test_b (m.T)'))
+        self.assertFalse(same('- test_a (m.T)\n' + M.CI_MORE, '- test_a (m.T)\n' + M.CI_MORE), 'more failed than are listed: nothing to compare')
+        self.assertFalse(same('', 'x')); self.assertFalse(same('x', ''))
+
+    # 4. what is not a result
+    def test_pending_partly_read_stale_and_missing_are_incomplete(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, None)])[0], 'incomplete')
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, None, name='slow')])[0], 'incomplete')
+        out, check, findings, r = self.outcome([j(1, 'success')], broken=('check-runs',))
+        self.assertEqual((out, check['required']), ('incomplete', True), 'GitHub did not answer: not the same as "no checks", and not a pass')
+        out, check, findings, r = self.outcome([j(1, 'success'), j(2, 'success', name='other', head='d' * 40)])
+        self.assertEqual(out, 'incomplete'); self.assertIn('another commit', check['reason'])
+        out, check, findings, r = self.outcome([j(1, 'success')], cfg={'ci_required': ['unit', 'deploy preview']})
+        self.assertEqual(out, 'incomplete'); self.assertIn('deploy preview', check['reason'])
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, 'success', name='deploy preview')], cfg={'ci_required': ['unit', 'deploy preview']})[0], 'passed')
+        out, check, findings, r = self.outcome([], cfg={'ci_required': ['unit']})
+        self.assertEqual((out, check['required']), ('incomplete', True), 'a required check on a branch with no checks at all')
+
+    def test_no_checks_and_a_sign_in_that_may_not_read_them_keep_their_own_status(self):
+        out, check, findings, r = self.outcome([])
+        self.assertEqual((out, check['required'], check['reason']), ('disabled', False, 'GitHub runs no checks on this branch'))
+        out, check, findings, r = self.outcome([self.job(1, 'failure')], denied=True)
+        self.assertEqual((out, check['required']), ('disabled', False)); self.assertIn("this box's sign-in", check['reason'])
+        out, check, findings, r = self.outcome([self.job(1, 'failure')], denied='gh: API rate limit exceeded for user ID 7. (HTTP 403)')
+        self.assertEqual((out, check['required'], check['retry']), ('incomplete', True, True), 'a limit for a while is not a missing right: T8 is not switched off by it')
+
+    def test_a_failing_check_keeps_who_it_was_and_what_it_said(self):
+        j = self.job
+        out, check, findings, r = self.outcome([j(1, 'failure', said='test_alpha broke'), j(2, 'failure', app='ci-b', suite=2, said='lint: 3 errors'), j(3, 'success', name='docs')])
+        self.assertEqual(sorted(f['ci'] for f in findings), ['unit [ci-b]', 'unit [github-actions]'])
+        self.assertIn('app ci-b', findings[0]['detail']); self.assertIn('lint: 3 errors', findings[0]['detail'])
+        self.assertEqual(sorted((c['id'], c['app'], c['decision'], c['why']) for c in r.st['ci_seen']),
+                         [(1, 'github-actions', 'failed', 'test_alpha broke'), (2, 'ci-b', 'failed', 'lint: 3 errors')])
+        self.assertTrue(all(c['commit'] == self.C and c['url'] for c in r.st['ci_seen']))
 
 
 class OutputCasesTests(unittest.TestCase):

@@ -41,7 +41,7 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
 """
 import difflib, fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.6.0'             # 1.6.0 (worker 1.8.11, Dec 28 2026): T4 reads the whole change in parts, keeps what it read when the plan's limit stops it, and that wait is no failed pass. 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.6.0'             # 1.6.0 (worker 1.8.11, Dec 28 2026): T4 reads the whole change in parts, keeps what it read when the plan's limit stops it, and that wait is no failed pass. T8: a green check clears a red one only as a later attempt of the same job (app, check suite, name); the base excuses only the same failure; a list read in part is incomplete; every decision is kept. 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -422,6 +422,32 @@ RIGOR_LABELS = (('t0', 'T0 the goal checks'), ('t1', 'T1 the whole test suite'),
 WRONG_TEST = re.compile(r'(?im)^\s*[-*]?\s*`?WRONG TEST:\s*(.+?)`?\s*$')
 TESTS_EACH, OBJECTIVES_MOST = 5, 12   # failing adversarial tests in one objective; objectives one rigor pass may add
 BLOCKED_ROUNDS = 2              # rounds in a row that end not clean with nothing to act on, before the run hands off a draft
+
+
+CI_CASES, CI_MORE = 40, '(more tests failed than are listed)'
+
+
+class CiRows(list):
+    """The checks GitHub has for a commit. partial: why this is not the whole list ('' when it is)."""
+    partial = ''
+
+
+def ci_evidence(words):
+    """What a failed check said failed, as a set to compare: the tests it names, else its lines without what changes from run to run (numbers,
+    addresses, temporary folders). Empty when it said nothing, or more failed than it lists: then nothing can be compared. Pure."""
+    lines = [l.strip() for l in str(words or '').splitlines() if l.strip()]
+    if not lines or CI_MORE in lines:
+        return set()
+    if all(l.startswith('- ') for l in lines):
+        return {l[2:].split(': ', 1)[0].strip() for l in lines}
+    return {re.sub(r'\s+', ' ', re.sub(r'0x[0-9a-fA-F]+|\d+', '#', re.sub(r'/tmp/\S+', '/tmp/x', l))) for l in lines}
+
+
+def ci_same_failure(head, base):
+    """Is what failed on the tested commit also failing on the base commit? Only when both say what failed and all of the tested commit's is
+    among the base's: a check that fails on both for different tests is this run's. Pure."""
+    h = ci_evidence(head)
+    return bool(h) and h <= ci_evidence(base)
 
 
 def rigor_check(outcome, required=True, reason='', retry=False):
@@ -2806,40 +2832,120 @@ class MasterRun:
 
     # --- T8: GitHub's own checks on the tested commit (1.5.0) -------------------------------------------------------------------
     BAD = ('failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required')
+    CI_PAGES = 10                                        # of 100 rows each; more than that is "partly read", never a pass
 
     def ci_runs(self, sha):
-        """[{id, name, status, conclusion, app, said}] GitHub has for a commit, or None when it cannot be read with this sign-in. The checks first; a
-        token that may not read those can often read Actions."""
-        def api(path):
-            code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/%s' % (self.jobd['repo'], path)], self.repo, 60)
+        """CiRows of {id, name, status, conclusion, app, said, suite, workflow, event, attempt, head, url} GitHub has for a commit, or None when
+        this box's sign-in may not read them. The checks first; a token that may not read those can often read Actions. Every page is read;
+        rows.partial says why the list is not the whole of it (a page that did not come, a row of another commit). 1.6.0: suite is what ties a
+        later attempt to an earlier one: GitHub's check suite, which is one app for one commit and, for Actions, one workflow run for one event."""
+        def page(path, field, n):
+            """(items, total, why): why is None, 'denied' (this sign-in may not), or 'failed' (GitHub did not answer, or not with what was asked)."""
+            code, out = self.j.run_cmd([self.gh, 'api', 'repos/%s/%s%sper_page=100&page=%d' % (self.jobd['repo'], path, '&' if '?' in path else '?', n)], self.repo, 60)
+            if code != 0:
+                denied = re.search(r'HTTP (401|403|404)\b|gh auth login|GH_TOKEN', out or '') and not re.search(r'(?i)rate limit|abuse', out or '')
+                return [], 0, 'denied' if denied else 'failed'           # a limit GitHub sets for a while is no missing right
             try:
-                return json.loads(out) if code == 0 else None
-            except ValueError:
-                return None
-        row = lambda r, app: {'id': int(r['id']), 'name': str(r['name'])[:120], 'status': r.get('status'), 'conclusion': r.get('conclusion'), 'app': app,
-                              'said': str((r.get('output') or {}).get('summary') or '')[:600]}
+                got = json.loads(out)
+                items = got[field]
+                if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+                    raise ValueError('not a list of rows')
+                return items, int(got.get('total_count', len(items))), None
+            except (ValueError, KeyError, TypeError):
+                return [], 0, 'failed'
+
+        def paged(path, field):
+            """(items, why) of every page. Rows GitHub sent twice count once."""
+            seen, items, n = set(), [], 1
+            while True:
+                got, total, why = page(path, field, n)
+                if why:
+                    return items, why if n == 1 else 'failed'
+                fresh = [i for i in got if i.get('id') not in seen]
+                seen.update(i.get('id') for i in fresh)
+                items += fresh
+                if len(items) >= total or not got:
+                    return items, None if len(items) >= total else 'failed'
+                n += 1
+                if n > self.CI_PAGES:
+                    return items, 'failed'
+
+        def row(r, app, **more):
+            d = {'id': int(r['id']), 'name': str(r['name'])[:120], 'status': r.get('status'), 'conclusion': r.get('conclusion'), 'app': app,
+                 'said': str((r.get('output') or {}).get('summary') or '')[:600], 'suite': None, 'workflow': None, 'event': None, 'attempt': None,
+                 'head': r.get('head_sha'), 'url': str(r.get('html_url') or r.get('details_url') or '')[:200]}
+            d.update(more)
+            return d
+
+        rows = CiRows()
         try:
-            got = api('commits/%s/check-runs?per_page=100' % sha)
-            if isinstance(got, dict) and isinstance(got.get('check_runs'), list):
-                return [row(r, (r.get('app') or {}).get('slug')) for r in got['check_runs']]
-            got = api('actions/runs?head_sha=%s&per_page=30' % sha)
-            if not isinstance(got, dict) or not isinstance(got.get('workflow_runs'), list):
-                return None
-            rows = []
-            for w in got['workflow_runs']:
-                jobs = api('actions/runs/%d/jobs?per_page=100' % int(w['id']))
-                if not isinstance(jobs, dict):
+            got, why = paged('commits/%s/check-runs?filter=all' % sha, 'check_runs')
+            if why != 'denied':
+                rows += [row(r, (r.get('app') or {}).get('slug'), suite=(r.get('check_suite') or {}).get('id')) for r in got]
+                rows.partial = 'GitHub did not send the whole list of checks' if why else ''
+            else:
+                runs, why = paged('actions/runs?head_sha=%s' % sha, 'workflow_runs')
+                if why == 'denied':
                     return None
-                rows += [row(r, 'github-actions') for r in jobs.get('jobs') or []] or [row(w, 'github-actions')]
-            return rows
+                rows.partial = 'GitHub did not send the whole list of workflow runs' if why else ''
+                for w in runs:
+                    more = {'suite': 'run:%d' % int(w['id']), 'workflow': str(w.get('path') or w.get('name') or '')[:120] or None, 'event': w.get('event'),
+                            'attempt': w.get('run_attempt') if isinstance(w.get('run_attempt'), int) else None, 'head': w.get('head_sha')}
+                    jobs, why = paged('actions/runs/%d/jobs?filter=all' % int(w['id']), 'jobs')
+                    if why:
+                        rows.partial = 'GitHub did not send the jobs of every workflow run'
+                    rows += [row(r, 'github-actions', **dict(more, attempt=r['run_attempt'] if isinstance(r.get('run_attempt'), int) else more['attempt'])) for r in jobs] or (
+                        [row(w, 'github-actions', **more)] if not why else [])
         except (ValueError, KeyError, TypeError, AttributeError):
-            return None
+            rows.partial = 'GitHub answered with something that is not a list of checks'
+        other = [r for r in rows if r.get('head') and r['head'] != sha]
+        if other:                                        # a result for another commit says nothing about this one
+            rows[:] = [r for r in rows if r not in other]
+            rows.partial = rows.partial or '%d result(s) GitHub sent are for another commit' % len(other)
+        return rows
+
+    @staticmethod
+    def ci_key(r):
+        """The job a row belongs to: the same app, check suite and name. Without a suite nothing says two rows are the same job."""
+        return (r.get('app'), r['suite'], r['name']) if r.get('suite') is not None else ('row', r['id'])
+
+    @classmethod
+    def ci_latest(cls, runs):
+        """One row per job: the newest attempt, in whatever order (and however often) GitHub sent them. A row of another app, another workflow
+        run or another event is another job, whatever its name."""
+        return [rows[0] for rows in cls.ci_jobs(runs)]
+
+    @classmethod
+    def ci_jobs(cls, runs):
+        """[[row, ...]] per job, the newest attempt first. A row GitHub sent twice counts once."""
+        jobs = {}
+        for r in {r['id']: r for r in runs}.values():
+            jobs.setdefault(cls.ci_key(r), []).append(r)
+        return [sorted(rows, key=lambda r: (r.get('attempt') or 0, r['id']), reverse=True) for rows in jobs.values()]
+
+    @staticmethod
+    def ci_label(r, among):
+        """A check's name; with what tells it from another failing check of the same name."""
+        same = [o for o in among if o['name'] == r['name']]
+        if len(same) < 2:
+            return r['name']
+        of = lambda o: tuple(str(x) for x in (o.get('app'), o.get('workflow'), o.get('event')) if x)
+        return '%s [%s]' % (r['name'], ', '.join(of(r) + ((str(r['id']),) if sum(1 for o in same if of(o) == of(r)) > 1 or not of(r) else ())))[:160]
 
     @classmethod
     def ci_failing(cls, runs):
-        """{name: run} of the checks that failed and did not also pass on this commit (a branch and its pull request run the same ones)."""
-        good = {r['name'] for r in runs if r['conclusion'] in ('success', 'neutral', 'skipped')}
-        return {r['name']: r for r in runs if r['status'] == 'completed' and r['conclusion'] in cls.BAD and r['name'] not in good}
+        """{label: row} of the jobs that failed. 1.6.0: a pass clears a failure only as a later attempt of the same job; a check of the same name
+        by another app, workflow or event does not (a branch and its pull request run the same ones: each counts). A later attempt that was
+        skipped is no result: what the attempt before it found stands."""
+        bad = []
+        for rows in cls.ci_jobs(runs):
+            for r in rows:
+                if r['status'] != 'completed' or r['conclusion'] == 'success':
+                    break                                # still running (the list has not ended), or it passed
+                if r['conclusion'] in cls.BAD:
+                    bad.append(r)
+                    break
+        return {cls.ci_label(r, bad): r for r in sorted(bad, key=lambda r: (r['name'], r['id']))}
 
     def ci_words(self, r):
         """What a failed check said: the tests it names, else the end of its log. Data, like any output."""
@@ -2852,17 +2958,34 @@ class MasterRun:
         text_ = re.sub(r'(?m)^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?', '', out)
         cases, _ = self.W.cases_from_output(text_)
         if cases:
-            return '\n'.join('- %s%s' % (n, ': ' + c['message'] if c['message'] else '') for n, c in list(cases.items())[:12])
+            return '\n'.join(['- %s%s' % (n, ': ' + c['message'] if c['message'] else '') for n, c in list(cases.items())[:CI_CASES]] +
+                             ([CI_MORE] if len(cases) > CI_CASES else []))
         lines = text_.splitlines()                       # up to the last error: what follows is the machine being tidied up
         last = max((i for i, l in enumerate(lines) if l.startswith('##[error]')), default=len(lines) - 1)
         return '\n'.join(l for l in lines[:last + 1] if l.strip() and not re.match(r'##\[(?:group|endgroup|debug)|\[command\]', l))[-1500:]
+
+    def ci_said(self, r):
+        """ci_words, read once for a row."""
+        if '_words' not in r:
+            r['_words'] = str(self.ci_words(r) or '')
+        return r['_words']
+
+    def ci_on_base(self, r, base_bad):
+        """The base's failing row that is the same failure as r, or None. The same job by name, app and (where known) workflow, and what it
+        said failed is all among what the base's said. A check that gives no detail on either side is not excused: nothing shows it is the same."""
+        for b in base_bad:
+            if b['name'] != r['name'] or b.get('app') != r.get('app') or (r.get('workflow') and b.get('workflow') and r['workflow'] != b['workflow']):
+                continue
+            if ci_same_failure(self.ci_said(r), self.ci_said(b)):
+                return b
+        return None
 
     def ci_wait(self, cand, done, seconds):
         """Reads GitHub's checks until done(them) or the time is up. The last answer."""
         end = time.time() + seconds
         while True:
             runs = self.ci_runs(cand)
-            if runs is None or done(runs) or time.time() >= end:
+            if runs is None or (done(runs) and not getattr(runs, 'partial', '')) or time.time() >= end:
                 return runs
             self.report('testing', message=self.beat_msg)
             if self.j.cancel_event.wait(float(self.mcfg.get('ci_poll_s', 20))):
@@ -2870,47 +2993,79 @@ class MasterRun:
 
     def github_checks(self, cand, wait=True):
         """(rigor_check, findings). The repository's own checks ran on GitHub for the commit this pass tested: often the whole suite, and systems
-        this box is not (macOS, Windows). What fails there is this run's to fix, before the owner sees the pull request. A check that also
-        fails on the base commit is not. One that fails and then passes when run again is flaky and said so. wait: False when the run goes
-        back to work anyway; only what has already failed counts then."""
+        this box is not (macOS, Windows). What fails there is this run's to fix, before the owner sees the pull request. A check that fails on
+        the base commit in the same way is not. One that fails and then passes when run again is flaky and said so. wait: False when the run
+        goes back to work anyway; only what has already failed counts then. 1.6.0: every decision is kept in the state (ci_seen) with the
+        check's app, job and what it said, and a list that was read in part, or misses a check the owner requires, is incomplete."""
         st, ended = self.st, lambda rs: bool(rs) and all(r['status'] == 'completed' for r in rs)
+        seen = st['ci_seen'] = []
+        who = lambda r: {k: r.get(k) for k in ('id', 'name', 'app', 'workflow', 'event', 'attempt', 'suite', 'conclusion', 'url') if r.get(k) is not None}
+        note = lambda r, decision, why='': seen.append(dict(who(r), commit=cand, decision=decision, why=' '.join(str(why).split())[:240])) if len(seen) < 40 else None
         self.beat_msg = "Waiting for GitHub's own checks on %s" % cand[:12]
         runs = self.ci_wait(cand, bool if wait else (lambda rs: True), float(self.mcfg.get('ci_start_s', 90)))
         if runs is None:
             return rigor_check('disabled', required=False, reason="GitHub's checks could not be read with this box's sign-in"), []
-        if not runs:
+        partial = lambda rs: getattr(rs, 'partial', '')
+        if not runs and partial(runs):
+            return rigor_check('incomplete', reason="GitHub's checks could not be read: %s" % partial(runs), retry=True), []
+        required = [str(n) for n in self.mcfg.get('ci_required') or [] if str(n).strip()]
+        if not runs and not required:
             return rigor_check('disabled', required=False, reason='GitHub runs no checks on this branch'), []
         if wait:
             runs = self.ci_wait(cand, ended, float(self.mcfg.get('ci_wait_s', 3600))) or runs
         bad = self.ci_failing(runs)
-        if bad:
-            for name in self.ci_failing(self.ci_runs(st['base']) or []):
-                bad.pop(name, None)
+        if bad:                                          # not this run's: the same job fails on the base, and says the same failed
+            base = self.ci_runs(st['base'])
+            base_bad = list(self.ci_failing(base).values()) if base else []
+            for label, r in list(bad.items()):
+                b = self.ci_on_base(r, base_bad)
+                if b is not None:
+                    del bad[label]
+                    note(r, 'on the base too', 'check %s on %s fails with the same: %s' % (b['id'], st['base'][:12], self.ci_said(r)))
+                    if label not in st.setdefault('ci_base', []):
+                        st['ci_base'] = (st['ci_base'] + [label])[-40:]
+                        self.journal('GitHub\'s check "%s" fails on %s as it does on the commit the run started from, with the same failure. Not this run\'s.' % (label[:80], cand[:12]))
+                elif any(o['name'] == r['name'] for o in base_bad):
+                    note(r, 'failed', 'a check of this name fails on the base too, but not shown to be the same failure')
         if bad and wait:                                 # once more, as a person would: a machine that did not start, a test that depends on timing
-            asked = [n for n, r in bad.items() if r['app'] == 'github-actions' and
-                     self.j.run_cmd([self.gh, 'api', '-X', 'POST', 'repos/%s/actions/jobs/%d/rerun' % (self.jobd['repo'], r['id'])], self.repo, 60)[0] == 0]
+            asked = {label: r for label, r in bad.items() if r.get('app') == 'github-actions' and
+                     self.j.run_cmd([self.gh, 'api', '-X', 'POST', 'repos/%s/actions/jobs/%d/rerun' % (self.jobd['repo'], r['id'])], self.repo, 60)[0] == 0}
             if asked:
                 self.j.cancel_event.wait(float(self.mcfg.get('ci_poll_s', 20)))
-                old = {r['id'] for r in bad.values()}
-                runs = self.ci_wait(cand, lambda rs: ended(rs) and not any(r['id'] in old and r['name'] in asked for r in rs), float(self.mcfg.get('ci_wait_s', 3600))) or runs
-                again = self.ci_failing(runs)
-                flaky = [n for n in asked if n not in again]
+                old = {r['id'] for r in asked.values()}
+                runs = self.ci_wait(cand, lambda rs: ended(rs) and not any(r['id'] in old for r in self.ci_latest(rs)), float(self.mcfg.get('ci_wait_s', 3600))) or runs
+                newest = {self.ci_key(r): r for r in self.ci_latest(runs)}
+                flaky = {}
+                for label, r in asked.items():           # only a later attempt of the same job, seen to pass, clears it
+                    n = newest.get(self.ci_key(r))
+                    if n is not None and n['id'] != r['id'] and n['status'] == 'completed' and n['conclusion'] == 'success':
+                        flaky[label] = n
+                        note(r, 'passed when run again', 'attempt %s of the same job passed' % n['id'])
                 if flaky:
                     self.journal("GitHub's check(s) %s failed once and passed when run again on the same commit." % ', '.join(flaky)[:300])
-                bad = {n: again.get(n, r) for n, r in bad.items() if n not in flaky}
+                again = {self.ci_key(r): r for r in self.ci_failing(runs).values()}
+                bad = {label: again.get(self.ci_key(r), r) for label, r in bad.items() if label not in flaky}
         findings, tries = [], st.setdefault('ci_tries', {})
         for name, r in sorted(bad.items()):
             tries[name] = tries.get(name, 0) + 1
-            words = self.ci_words(r)
+            words = self.ci_said(r)
+            note(r, 'failed', words)
             f = {'ci': name, 'title': 'Make GitHub\'s check "%s" pass' % name[:80],
-                 'detail': 'Rigor T8: it fails on GitHub for %s and does not on the commit the run started from. This box may not be able to run it: .github/workflows says what it does. It said:\n%s' % (cand[:12], words)}
+                 'detail': 'Rigor T8: it fails on GitHub for %s (%s) and is not shown to fail the same way on the commit the run started from. This box may not be able to run it: .github/workflows says what it does. It said:\n%s' % (
+                     cand[:12], ', '.join('%s %s' % (k, v) for k, v in who(r).items() if k in ('app', 'workflow', 'event', 'id')), words)}
             if tries[name] > 3:
                 f.update(status='parked', question='GitHub\'s check "%s" still fails after three rounds of work. It says: %s. How should I go about it?' % (name[:80], ' '.join(words.split())[:400]))
             findings.append(f)
         if findings:
             return rigor_check('failed', reason='%d of GitHub\'s checks fail: %s' % (len(bad), ', '.join(sorted(bad))[:120])), findings
-        if not ended(runs):
+        if partial(runs):
+            return rigor_check('incomplete', reason="GitHub's checks were read in part: %s" % partial(runs), retry=True), []
+        if runs and not ended(runs):
             return rigor_check('incomplete', reason="GitHub's checks were still running", retry=True), []
+        have = {r['name'] for r in self.ci_latest(runs) if r['conclusion'] in ('success', 'neutral', 'skipped')}
+        missing = [n for n in required if n not in have]
+        if missing:
+            return rigor_check('incomplete', reason='GitHub has no passing result for the required check(s): %s' % ', '.join(missing)[:120], retry=True), []
         return rigor_check('passed'), []
 
     # --- the end -------------------------------------------------------------------------------------------------------
@@ -2958,6 +3113,10 @@ class MasterRun:
                 c = last['checks'].get(tid)
                 if c:
                     L.append('| %s | %s | %s | %s |' % (label, c['outcome'], 'yes' if c['required'] else 'no', (c.get('reason') or '').replace('|', '/')))
+        if st.get('ci_seen'):                            # 1.6.0 (T8): which check, by which app, and why it counted or did not
+            L += ['', "GitHub's checks that did not simply pass on `%s`:" % str(st['ci_seen'][0].get('commit') or '')[:12], '']
+            L += ['- `%s` (%s): **%s**. %s' % (str(c.get('name'))[:80], ', '.join('%s %s' % (k, c[k]) for k in ('app', 'workflow', 'event', 'id', 'conclusion') if c.get(k) is not None),
+                                              c.get('decision'), str(c.get('why') or '').replace('|', '/')[:200]) for c in st['ci_seen'][:12]]
         for system, files in self.elsewhere().items():
             L += ['', '**Never run on %s:** %s. The workbench is Linux and no workflow of this repository uses %s.' % (system, ', '.join('`%s`' % f for f in files[:12]), system)]
         L += ['', '## Goals', ''] + ['- **%s**: %s' % (g['id'], g['text']) for g in sp['goals']]

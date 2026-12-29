@@ -156,6 +156,16 @@ JS
    failed check once more, to tell chance from fault); without it T8 is off and the report says so. It waits up to an hour
    (`"master": {"ci_wait_s": 3600}`); checks still running then are "incomplete", never a pass. A check that fails after three rounds of
    work is a question to you.
+   What counts as the same check (0.3.15): the same app, the same check suite (for Actions: one workflow run, for one event, on this commit)
+   and the same name. A green check clears a red one only as a later attempt of that same job, seen to pass. A check of the same name by
+   another app, another workflow, the pull request's run beside the branch's, or another job of a matrix clears nothing; an attempt that
+   was skipped is no result. A check that also fails on the commit the run started from is not this run's only when it is the same job
+   and what it says failed is all among what failed there (the tests it names, else its lines without numbers and temporary paths). With
+   no detail on either side it stays this run's. A list GitHub sent in part (a page that did not come, a limit for a while, a row of
+   another commit) is "incomplete"; only a sign-in that may not read checks at all, or a branch without checks, is "disabled". Checks
+   that must be there can be named: `"master": {"ci_required": ["full suite"]}`; without a passing result for each, T8 is incomplete.
+   The report lists every check that did not simply pass, with its app, job and what was decided, and `ci_seen` in the run's state has
+   the same.
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)
