@@ -90,7 +90,11 @@ JS
 - **When an objective is complete** (0.3.13): the agent says `DONE:`, and the goal checks decide. When only checks that other open objectives
   name too still fail, its part is done and it closes; the last objective that names the goal answers for its checks. When a check of its
   own fails, it stays open, the agent is told which one and what the check said, and after the plan's attempts you are asked about the check.
-  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: the frozen checks all have to pass before the run ends.
+  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: a check that still fails gets an objective of its own (k11).
+- **When a goal check cannot pass** (0.3.15): `/masteranswer ID k11 done` leaves that one check failing. It is not asked about again, the run goes
+  on with the rest, and the result is NOT VERIFIED with the check named, unless it passes after all. A redraft of the checks starts clean.
+- **Files that a run never adds**: keys, `.npmrc` and real environment files (`.env`, `.env.production`). No setting, answer or approval changes
+  that, so a goal check must not need one. An example (`.env.example`) with empty or placeholder values is fine (0.3.15).
 - **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or
   an objective of the plan, says that this folder should be gone from the branch, a check of that goal that passes without the folder counts as
   passing, and the run takes the folder off in the last step, before the final tests. The journal and the checks stay on the box.

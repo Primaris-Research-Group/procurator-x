@@ -53,7 +53,7 @@ SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
 
 # Credentials: names and contents that never enter a guest.
-SECRET_FILES = re.compile(r'(^|/)(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.netrc|\.pypirc|\.git-credentials|'
+SECRET_FILES = re.compile(r'(^|/)(\.env(?!(?:\.[^/.]+)*\.(?:example|sample|template|dist)$)(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.netrc|\.pypirc|\.git-credentials|'
                           r'credentials(\.json)?|\.dockercfg|config\.json\.secret|.*\.pem|.*\.p12|.*\.pfx|\.ssh/.*|\.aws/.*|\.config/gh/.*)$')
 SECRET_TEXT = re.compile(rb'(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{32,}|'
                          rb'AKIA[0-9A-Z]{16}|dop_v1_[0-9a-f]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)')

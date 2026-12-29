@@ -99,7 +99,7 @@ The BUILD REVIEW shows which machines can run the build and whether they are onl
   - Codex runs with `--full-auto`, which keeps it in its workspace sandbox with no network.
 - **Checks before any push.** The change is blocked if:
   - it touches a file outside the allowed paths;
-  - it adds a secret file (`.env*`, keys, `.npmrc`, `credentials*.json`, …);
+  - it adds a secret file (`.env*`, keys, `.npmrc`, `credentials*.json`, …). An example (`.env.example`, `.sample`, `.template`, `.dist`) is allowed when no value in it looks real (1.8.12);
   - it adds anything that looks like a key or token;
   - it changes more than 200 files or 20,000 lines.
 - **The builder's own commits are plain.** They run without signing, and repository hooks never run.

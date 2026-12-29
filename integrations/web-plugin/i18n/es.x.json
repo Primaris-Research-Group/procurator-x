@@ -751,6 +751,18 @@
    "O, si ya está cumplido así: /masteranswer {id} {o} done"
   ],
   [
+   "Or leave that check failing and go on (the result then says NOT VERIFIED): /masteranswer {id} {o} done",
+   "O deje esa comprobación sin pasar y continúe (el resultado dirá SIN VERIFICAR): /masteranswer {id} {o} done"
+  ],
+  [
+   "Goal check {f} stays as it is, as the owner answered for {o}. The run goes on with the rest, and unless that check passes by the end it is NOT VERIFIED.",
+   "La comprobación {f} queda como está, según su respuesta para {o}. La ejecución sigue con lo demás y, si esa comprobación no pasa al final, queda SIN VERIFICAR."
+  ],
+  [
+   "This builder takes an example environment file (.env.example), which the one before refused: {o} goes on.",
+   "Este constructor ya acepta el archivo de ejemplo .env.example, que el anterior rechazaba: {o} continúa."
+  ],
+  [
    "If it is done, send: /masteranswer {id} {o} done",
    "Si está cumplido, envíe: /masteranswer {id} {o} done"
   ],

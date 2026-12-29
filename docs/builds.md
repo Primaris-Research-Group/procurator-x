@@ -49,7 +49,7 @@ Send the assistant the material in Telegram first: source files, a page, notes, 
 - Up to ten files, 25 MB each, 60 MB in all. Only files your conversation may read (Library tab); never one labelled as health information.
 - The **BUILD REVIEW** lists every file with its size. Your approval covers exactly those files: change one and it is a different build.
 - The builder fetches them after the clone, checks each against the approved size and fingerprint, and puts them in `builds/<id>/reference/`, beside the repository. Archives are also unpacked there (regular files only, nothing executable, no links). The agent is told that they are material to work from and that only the goal says what to do.
-- Nothing of them reaches the pull request unless the goal asks for it ("add the page from the archive under `site/`"). Keys, passwords and `.env` files are never added.
+- Nothing of them reaches the pull request unless the goal asks for it ("add the page from the archive under `site/`"). Keys, passwords and real `.env` files are never added; an example (`.env.example`) with placeholder values can be.
 - Needs PROCURATOR 0.59.8 and builder 1.8.6. A build without reference files runs on older ones as before.
 
 ### A browser for tests (0.3.12)

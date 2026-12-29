@@ -67,7 +67,7 @@ One lab is one droplet, made from the lab image's snapshot and destroyed after i
   - the plan's driver, by name and digest;
   - the scenario id and version, the seed and a timeout.
 - **Never in:** an environment, a token or a key. The job's `env` is always empty.
-  - Archives and fixtures are refused if they hold credential files (`.env`, `id_*`, `.npmrc`, `.netrc`, `.aws/`, `.ssh/`, `*.pem`…) or credential-like text (GitHub, Anthropic, OpenAI, AWS, DigitalOcean or Slack tokens, private keys).
+  - Archives and fixtures are refused if they hold credential files (`.env` but not `.env.example`, `id_*`, `.npmrc`, `.netrc`, `.aws/`, `.ssh/`, `*.pem`…) or credential-like text (GitHub, Anthropic, OpenAI, AWS, DigitalOcean or Slack tokens, private keys).
   - Archives are also refused for paths outside the tree, links or devices.
 - **Out:** artifacts of the plan's evidence kinds only (the service writes the cleanup receipt itself), with plain names, at most 64, within the plan's `artifact_mb`. Over any limit, nothing is kept and the attempt is blocked. Kept artifacts are stored by sha256 under `lab-artifacts/<allocation>/`, beside the ledger.
 
