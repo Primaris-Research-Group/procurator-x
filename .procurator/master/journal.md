@@ -7,3 +7,4 @@
 - 2026-12-29 15:46  Cycle 3 (o3): kept, objective done. Checks 5/6. `tools/xlab_demo.py` now has `check --dir --digest`, and the receipt, written last, lists the raw files' sizes and hashes plus the source, case, seed, driver, grader and tool.
 - 2026-12-29 15:49  Cycle 4 (o4): kept, objective done. Checks 6/6. The review is now repeatable and documented. All 6 goal checks pass, and the full suite ran 84 tests: all passed except 7 skips, none of them in this tool's tests.
 - 2026-12-29 15:49  Every goal check passes and no objective is open: rigor pass 1 starts.
+- 2026-12-29 15:57  Rigor pass 1: 2 finding(s), back to cycles: Make 5 adversarial tests pass: test_the_receipt_names_the_source_bytes_that_were_replayed; …retry_already_finished_gives_no_verdict; …_and_retry_naming_another_request_giv; Make 4 adversarial tests pass: …e_whose_request_ids_are_all_null_gives_no_verdict; …nges_that_cancel_a_duplicate_give_no_verdict; test_a_retry_that_doubles_the_stored_quan

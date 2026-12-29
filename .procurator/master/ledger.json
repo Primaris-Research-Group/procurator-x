@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
- "phase": "rigor",
+ "phase": "cycles",
  "cycle": 4,
- "kept": "c5566b545211e72ed48ebafaccb11d534b6cb961",
+ "kept": "3e69e10b92b5d5af7e4eb2c9a53562e7d40c2935",
  "discarded": 0,
  "clean_passes": 0,
  "goals": [
@@ -103,6 +103,45 @@
    "status": "done",
    "attempts": 0,
    "source": "plan"
+  },
+  {
+   "id": "r5",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 5 adversarial tests pass: test_the_receipt_names_the_source_bytes_that_were_replayed; \u2026retry_already_finished_gives_no_verdict; \u2026_and_retry_naming_another_request_giv",
+   "detail": "Failing tests from rigor T5:\n- test_the_receipt_names_the_source_bytes_that_were_replayed (test_xlab_demo_adversarial.Binding.test_the_receipt_names_the_source_bytes_that_were_replayed): AssertionError: 'f83ec0842548bb02f0889bf738775a8977a474307288a8ce5cd500dc590aa228' != '9ed6bf09f7d6d2ddac02719f59f3eea3209162d0dd32905de01db5604cd51c93'\n- \u2026retry_already_finished_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_loss_recorded_after_the_retry_already_finished_gives_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': 'ca371c2c133041dd96e2272b86626a2e', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026\n- \u2026_and_retry_naming_another_request_give_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_lost_and_retry_naming_another_request_give_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': '1d686b3dec524c3ebda08113ed5a4e28', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026\n- \u2026that_differs_from_the_store_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_page_quantity_that_differs_from_the_store_gives_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': '5b14694f140e45c8808bb909038060fe', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026\n- \u2026ored_quantity_the_trace_never_saw_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_stored_quantity_the_trace_never_saw_gives_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': 'aced3d942848469e8bc37475cf1bd80d', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026",
+   "tests": [
+    "test_the_receipt_names_the_source_bytes_that_were_replayed (test_xlab_demo_adversarial.Binding.test_the_receipt_names_the_source_bytes_that_were_replayed)",
+    "\u2026retry_already_finished_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_loss_recorded_after_the_retry_already_finished_gives_no_verdict)",
+    "\u2026_and_retry_naming_another_request_give_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_lost_and_retry_naming_another_request_give_no_verdict)",
+    "\u2026that_differs_from_the_store_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_page_quantity_that_differs_from_the_store_gives_no_verdict)",
+    "\u2026ored_quantity_the_trace_never_saw_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_stored_quantity_the_trace_never_saw_gives_no_verdict)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
+  },
+  {
+   "id": "r6",
+   "goals": [],
+   "depends": [],
+   "status": "open",
+   "attempts": 0,
+   "source": "rigor",
+   "title": "Make 4 adversarial tests pass: \u2026e_whose_request_ids_are_all_null_gives_no_verdict; \u2026nges_that_cancel_a_duplicate_give_no_verdict; test_a_retry_that_doubles_the_stored_quan",
+   "detail": "Failing tests from rigor T5:\n- \u2026e_whose_request_ids_are_all_null_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_trace_whose_request_ids_are_all_null_gives_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': '9098395f9b624b53a7f760cc48fe3a9d', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026\n- \u2026nges_that_cancel_a_duplicate_give_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_negative_row_changes_that_cancel_a_duplicate_give_no_verdict): AssertionError: invalid evidence was graded PASS: {'run': '907a3b8b673e43e09df8e00b31a9d33f', 'status': 'PASS', 'rows': 1, 'effects': 1, 'requests': 1, 'effect\u2026\n- test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app (test_xlab_demo_adversarial.Rule.test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app): AssertionError: Tuples differ: (2, 'BLOCKED') != (1, 'FAIL')\n- test_one_add_of_one_that_persists_two_units_does_not_pass (test_xlab_demo_adversarial.Rule.test_one_add_of_one_that_persists_two_units_does_not_pass): AssertionError: (0, 'PASS') == (0, 'PASS') : {'case': 'retry', 'driver': {'digest': 'sha256:4119dc4d3474f3ae4d6d3836ef44c3a83a0ec26d8e5d88a31e75da648b118846', \u2026",
+   "tests": [
+    "\u2026e_whose_request_ids_are_all_null_gives_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_a_trace_whose_request_ids_are_all_null_gives_no_verdict)",
+    "\u2026nges_that_cancel_a_duplicate_give_no_verdict (test_xlab_demo_adversarial.EvidenceConsistency.test_negative_row_changes_that_cancel_a_duplicate_give_no_verdict)",
+    "test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app (test_xlab_demo_adversarial.Rule.test_a_retry_that_doubles_the_stored_quantity_is_a_failed_app)",
+    "test_one_add_of_one_that_persists_two_units_does_not_pass (test_xlab_demo_adversarial.Rule.test_one_add_of_one_that_persists_two_units_does_not_pass)"
+   ],
+   "test_files": [
+    "tests/test_xlab_demo_adversarial.py"
+   ]
   }
  ]
 }
