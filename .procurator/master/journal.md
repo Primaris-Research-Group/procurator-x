@@ -33,3 +33,4 @@
 - 2026-12-29 19:04  Rigor pass 5: 2 finding(s), back to cycles: Correct or remove 3 adversarial tests judged wrong; Make 1 adversarial test pass: …cess_memory_survives_the_simulated_restart
 - 2026-12-29 19:09  Cycle 16 (r14): kept, objective done. Checks 6/6. I removed the one test judged wrong. All 6 goal checks pass, and the only suite failure left is the restart-disclosure test, which belongs to another objective; I'm writing the summary now.
 - 2026-12-29 19:16  Cycle 17 (r15): kept, objective done. Checks 6/6. The walkthrough now says `--case restart` is not a process restart, so the failing test passes.
+- 2026-12-29 19:16  Every goal check passes and no objective is open: rigor pass 1 starts.
