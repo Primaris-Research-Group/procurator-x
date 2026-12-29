@@ -77,6 +77,7 @@
     "integrations/builder/test_references.py",
     "integrations/builder/test_workbench.py",
     "integrations/builder/test_env_example.py",
+    "integrations/builder/test_own_errors.py",
     "integrations/builder/test_shared_checks.py",
     "integrations/web/master_orchestrator.py",
     "integrations/web/test_master_orchestrator.py",

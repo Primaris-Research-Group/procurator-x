@@ -93,6 +93,8 @@ JS
   `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: a check that still fails gets an objective of its own (k11).
 - **When a goal check cannot pass** (0.3.15): `/masteranswer ID k11 done` leaves that one check failing. It is not asked about again, the run goes
   on with the rest, and the result is NOT VERIFIED with the check named, unless it passes after all. A redraft of the checks starts clean.
+- **When the builder itself fails** (0.3.15, builder 1.8.13): the error goes to `master/logs/error-N.log` on the box and the journal, the step is tried
+  once more, and then the run waits. Nothing is lost. An update of the workbench makes it go on; `/mastercontinue ID` tries again at once.
 - **Files that a run never adds**: keys, `.npmrc` and real environment files (`.env`, `.env.production`). No setting, answer or approval changes
   that, so a goal check must not need one. An example (`.env.example`) with empty or placeholder values is fine (0.3.15).
 - **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or

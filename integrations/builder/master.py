@@ -39,9 +39,9 @@ Owner notes in (from the plugin's commands, or files in builds/<id>/master/contr
   ORCH <r> <json>               the orchestrator's answer to request r
   anything else                 an owner note, given to the next cycle
 """
-import difflib, fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time
+import difflib, fnmatch, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, tempfile, threading, time, traceback
 
-VERSION = '1.6.1'             # 1.6.1 (worker 1.8.12, Dec 29 2026): "done" to an objective that is one failing goal check leaves that check failing: the run goes on and ends as not verified (it asked the same again under a new number, for ever). What a file refused by an older builder parked goes on by itself when this one takes the file. 1.6.0 (worker 1.8.11, Dec 28 2026): T4 reads the whole change in parts, keeps what it read when the plan's limit stops it, and that wait is no failed pass. T8: a green check clears a red one only as a later attempt of the same job (app, check suite, name); the base excuses only the same failure; a list read in part is incomplete; every decision is kept. 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
+VERSION = '1.6.2'             # 1.6.2 (worker 1.8.13, Dec 29 2026): the question at the cycle limit can be asked (it put a commit where a number belongs, so the first run to get there ended "failed" with all its work done). An error of the builder's own no longer ends a run: it is written down, tried once more, and then the run waits. 1.6.1 (worker 1.8.12, Dec 29 2026): "done" to an objective that is one failing goal check leaves that check failing: the run goes on and ends as not verified (it asked the same again under a new number, for ever). What a file refused by an older builder parked goes on by itself when this one takes the file. 1.6.0 (worker 1.8.11, Dec 28 2026): T4 reads the whole change in parts, keeps what it read when the plan's limit stops it, and that wait is no failed pass. T8: a green check clears a red one only as a later attempt of the same job (app, check suite, name); the base excuses only the same failure; a list read in part is incomplete; every decision is kept. 1.5.0 (worker 1.8.10, Dec 26 2026): the run settles the tests written to break it instead of dropping them, and GitHub's own checks on the tested commit are part of the verdict (T8). 1.4.0 (worker 1.8.9, Dec 26 2026): what a second long run on a tester's workbench showed: an objective closes when its own part is complete, and a check that several objectives share is answered by the last of them; the owner can accept an objective as done; a goal that wants PROCURATOR's own folder off the branch can be met; a stalled run names what still fails, and any word of the owner lets it go on; no command is shown with a placeholder that the messenger drops. 1.3.1 (worker 1.8.8, Dec 26 2026): what the run is doing now and since when, for master status, /masterstatus and the Builds page; a goal check has ten minutes, a cut-off one says so, and one that fails with a new browser is no longer counted as passing. 1.3.0 (worker 1.8.7, Dec 26 2026): a stopped builder pauses the run, also while its goal checks are with the owner; checks that cannot run here are asked about at the start; a scope change by the owner's approval; the box's browser. 1.2.0 (worker 1.8.6, Dec 26 2026): reference files the owner sent with the plan, read by the planner and every cycle. 1.1.0 (worker 1.8.5, Dec 25 2026): what the first live master runs showed; see docs/master-runs.md
 STATE_DIR = '.procurator/master'
 GOALS_DIR = STATE_DIR + '/goals'
 DRAFT_DIR = STATE_DIR + '/draft'
@@ -1324,7 +1324,7 @@ class MasterRun:
             if st['cycle'] >= lim['max_cycles'] + st.get('extra_cycles', 0):
                 st['continued'] = False
                 self.ask_owner('Master run %s reached its limit of %d cycles (%d kept). Extend it: /masterextend %s cycles 50, or stop it: /buildcancel %s'
-                               % (self.id, lim['max_cycles'] + st.get('extra_cycles', 0), st['kept'], self.id, self.id), lambda: st.get('continued'), amendable=True)
+                               % (self.id, lim['max_cycles'] + st.get('extra_cycles', 0), self.kept_count, self.id, self.id), lambda: st.get('continued'), amendable=True)
                 continue
             if now - st['started'] >= (lim['max_days'] + st.get('extra_days', 0)) * 86400:
                 st['continued'] = False
@@ -1413,8 +1413,7 @@ class MasterRun:
                 self.git('reset', '-q', '--hard', st['kept'], check=False)   # a half-done cycle is dropped
                 self.git('clean', '-fdq', check=False)
                 self.report('running', message='Master run resumed after a builder restart, at cycle %d' % st['cycle'])
-                if st.get('by') != VERSION and st['phase'] == 'cycles' and not st.get('amend') and not st.get('redraft'):
-                    self.taken_over()
+                self.take_over = st.get('by') != VERSION and st['phase'] == 'cycles' and not st.get('amend') and not st.get('redraft')
         self.loop()
 
     def taken_over(self):
@@ -1803,8 +1802,55 @@ class MasterRun:
             self.save()
 
     # --- the loop ------------------------------------------------------------------------------------------------------
+    take_over = False                                    # go() sets it for a run that another version of this file started
+
     def loop(self):
+        """work(), and what happens when this program itself fails in it. 1.6.2: a run can hold days of work, and a fault of the builder is
+        no fault of the run. It used to end the run for good. What ends it still: a refusal in plain words (JobError) and the owner's stop."""
+        while True:
+            try:
+                return self.work()
+            except (self.W.Cancelled, self.W.JobError):
+                raise
+            except Exception as e:  # noqa: BLE001
+                if getattr(self.j, 'pausing', False) or self.j.cancel_event.is_set():
+                    raise                                # the builder is being stopped: worker.py keeps the run or ends it
+                self.stumbled(e)
+
+    def stumbled(self, e):
+        """An error nobody foresaw. The trace goes to a file on the box; the tree goes back to the last kept commit. The first time at a place
+        it is tried again at once. The second time the run waits, as it stands, for the owner's word or for a newer builder."""
+        st, tb = self.st, traceback.extract_tb(e.__traceback__)
+        at = next((f for f in reversed(tb) if os.path.basename(f.filename) in ('master.py', 'worker.py')), tb[-1])
+        where = '%s in %s' % (type(e).__name__, at.name)
+        last = st.get('stumble') or {}
+        same = last.get('where') == where and last.get('cycle') == st['cycle'] and last.get('by') == VERSION
+        n = last['n'] + 1 if same else 1
+        st['stumble'] = {'where': where, 'cycle': st['cycle'], 'by': VERSION, 'n': n}
+        name = 'error-%d.log' % (len([f for f in os.listdir(os.path.join(self.dir, 'logs')) if f.startswith('error-')]) + 1)
+        with open(os.path.join(self.dir, 'logs', name), 'w') as f:
+            f.write(''.join(traceback.format_exception(type(e), e, e.__traceback__)))
+        what = '%s, line %d (%s)' % (where, at.lineno, self.W.clip(' '.join(str(e).split()), 200))
+        self.W.log('master run %s: error of the builder: %s; %s' % (self.id, what, name))
+        self.journal('The builder had an error of its own: %s. %s' % (what, 'It tries again.' if n == 1 else 'The run waits as it stands.'))
+        self.git('reset', '-q', '--hard', st['kept'], check=False)
+        self.git('clean', '-fdq', check=False)
+        self.save()
+        if n == 1:
+            if self.j.cancel_event.wait(float(self.mcfg.get('stumble_wait_s', 10))):
+                raise self.W.Cancelled()
+            return
+        st['continued'] = False
+        self.ask_owner('Master run %s waits: the builder on your workbench had an error of its own. Nothing is lost and nothing is wrong with your plan: %d kept cycles are on branch %s.\n'
+                       'The error, for whoever maintains the builder: %s\n'
+                       'After an update of the workbench it goes on by itself. Try again now: /mastercontinue %s\n/buildcancel %s stops it for good.'
+                       % (self.id, self.kept_count, self.branch, what, self.id, self.id), lambda: st.get('continued'))
+
+    def work(self):
         st = self.st
+        if self.take_over:
+            self.take_over = False
+            self.taken_over()
         crash_after = int(os.environ.get('PROCURATOR_MASTER_TEST_CRASH_AFTER', '0') or 0)   # tests only: a hard crash after N cycles
         while True:
             if st['phase'] in ('cycles', 'rigor') and (st.get('redraft') or st.get('amend')):
@@ -3076,6 +3122,10 @@ class MasterRun:
         if bad and wait:                                 # once more, as a person would: a machine that did not start, a test that depends on timing
             asked = {label: r for label, r in bad.items() if r.get('app') == 'github-actions' and
                      self.j.run_cmd([self.gh, 'api', '-X', 'POST', 'repos/%s/actions/jobs/%d/rerun' % (self.jobd['repo'], r['id'])], self.repo, 60)[0] == 0}
+            no = [label for label, r in bad.items() if r.get('app') == 'github-actions' and label not in asked]
+            if no and not st.get('no_rerun'):            # 1.6.2: said once; without it a check that only stumbled costs a round of work
+                st['no_rerun'] = True
+                self.journal('GitHub did not let this box run %s again to see whether it only stumbled. Its token can be given that right: Actions, read and write.' % ', '.join(no)[:200])
             if asked:
                 self.j.cancel_event.wait(float(self.mcfg.get('ci_poll_s', 20)))
                 old = {r['id'] for r in asked.values()}

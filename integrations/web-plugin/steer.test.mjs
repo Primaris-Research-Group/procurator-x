@@ -169,3 +169,12 @@ test('in Spanish: what the run says, what the commands answer; ids, commands and
     await f.run('/mastercontinue ' + '0' + id), await f.run(`/buildnote ${id} siga`), await f.run(`/masteranswer ${id} o9 sí`), await f.run(`/masteranswer ${id} o77 sí`), await f.run(`/masterredraft ${id}`), await f.run(`/mastercontinue ${id} siga con cuidado`)];
   for (const t of replies) for (const l of es(t).split('\n')) assert.ok(!/\b(?:the|your|send|nothing|sent|answer|run|goes|missing|words|within)\b/i.test(l.replace(/\/\w+/g, '')), `still English: ${l}\n  of: ${t}`);
 });
+
+test('a run that ends on an error does not say that nothing was pushed: its work is on its branch', async () => {
+  const f = await longRun();
+  f.report({status: 'failed', message: 'Builder error: %d format: a real number is required, not str', branch: 'procurator/' + f.id});
+  await f.builds.sweep();
+  const said = f.sent.at(-1);
+  assert.match(said, /BUILD FAILED/); assert.doesNotMatch(said, /Nothing was pushed/);
+  assert.ok(said.includes(`What the run kept is on GitHub, on branch procurator/${f.id}. Details: /buildstatus ${f.id}`), said);
+});

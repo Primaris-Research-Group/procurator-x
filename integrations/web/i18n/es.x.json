@@ -247,6 +247,22 @@
    "Puede que la rama {b} se haya subido sin pull request. Detalles: /buildstatus {id}"
   ],
   [
+   "What the run kept is on GitHub, on branch {b}. Details: /buildstatus {id}",
+   "Lo que la ejecución conservó está en GitHub, en la rama {b}. Detalles: /buildstatus {id}"
+  ],
+  [
+   "Master run {id} waits: the builder on your workbench had an error of its own. Nothing is lost and nothing is wrong with your plan: {n} kept cycles are on branch {b}.",
+   "La ejecución maestra {id} espera: el constructor de su workbench tuvo un error propio. No se perdió nada y su plan está bien: {n} ciclos conservados están en la rama {b}."
+  ],
+  [
+   "The error, for whoever maintains the builder: {e}",
+   "El error, para quien mantiene el constructor: {e}"
+  ],
+  [
+   "After an update of the workbench it goes on by itself. Try again now: /mastercontinue {id}",
+   "Después de actualizar el workbench continúa sola. Para intentarlo ya: /mastercontinue {id}"
+  ],
+  [
    "Nothing was pushed to GitHub. Details: /buildstatus {id}",
    "No se subió nada a GitHub. Detalles: /buildstatus {id}"
   ],

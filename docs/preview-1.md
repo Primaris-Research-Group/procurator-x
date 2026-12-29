@@ -7,7 +7,7 @@ Preview 1 is for testers and developers who want to run real builds on their own
 |---|---|
 | Version | PROCURATOR-X `0.3.15`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
 | PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.12` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.13` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
 
 **Also in 0.3.15 (from a tester's first build of an application, Dec 29, 2026; builder 1.8.12):**
@@ -16,6 +16,8 @@ Preview 1 is for testers and developers who want to run real builds on their own
 - **An example that `.gitignore` hides** (`.env*` is a common line) reaches the branch too.
 - **`done` is an answer.** For an objective that is one failing goal check, `/masteranswer ID k11 done` closed it and the same question came back as k12, then k13. It leaves that check failing now: the run goes on with the rest and ends as NOT VERIFIED, with the check named, unless it passes after all.
 - **A run that an older builder left waiting over such a file** goes on by itself after the update.
+- **At its cycle limit a run asks** (builder 1.8.13): `/masterextend ID cycles 12` and it goes on. Before, the question itself failed and the run ended as "failed", its work done.
+- **An error of the builder's own does not end a run** (builder 1.8.13). It is written down, tried once more, and then the run waits with its work kept. It goes on after an update, or with `/mastercontinue ID`.
 
 **New in 0.3.15 (what has to be right before the lab is built on it, Dec 28, 2026; builder 1.8.11):**
 
