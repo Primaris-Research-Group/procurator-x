@@ -147,5 +147,6 @@ missing (a `procurator-core` checkout, or a machine that is not a PROCURATOR box
 
 ## Rollback
 
-Revert this tool alone: remove `tools/xlab_demo.py`, `tests/test_xlab_demo.py` and `docs/xlab-demo.md`. Nothing else
-depends on them, and no preview switch changes.
+Revert this tool alone: remove `tools/xlab_demo.py`, `tests/test_xlab_demo.py`, `tests/test_xlab_demo_adversarial.py` and
+`docs/xlab-demo.md`, all together. Both test files load the tool, so neither may stay behind. Nothing else depends on these
+four files, and no preview switch changes.

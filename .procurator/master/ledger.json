@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 11,
- "kept": "14260b65780ce788939c1e5e02a179e5193e56be",
+ "cycle": 12,
+ "kept": "b7ba01a2c68cb4b539110d0b3ba255e902b0796f",
  "discarded": 1,
  "clean_passes": 0,
  "goals": [
@@ -225,7 +225,7 @@
    "id": "r11",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Review: The Rollback section says to remove tools/xlab_demo.py, tests/test_xlab_demo.py and docs/xlab-demo.md, and that 'Nothing",

@@ -462,6 +462,13 @@ class Review(unittest.TestCase):
             code = demo.main([str(a) for a in args])
         return code, json.loads(out.getvalue())
 
+    def test_the_rollback_removes_every_file_that_needs_the_tool(self):
+        rollback = (X / 'docs' / 'xlab-demo.md').read_text().split('## Rollback', 1)[1]
+        tests = [p for p in (X / 'tests').glob('test_*.py') if 'xlab_demo.py' in p.read_text()]
+        for path in [CLI, X / 'docs' / 'xlab-demo.md'] + tests:
+            with self.subTest(path.name):
+                self.assertIn('`%s`' % path.relative_to(X).as_posix(), rollback)
+
     def test_fresh_replays_of_every_control_have_distinct_run_ids_and_equal_outcomes(self):
         # the walkthrough's table: (fixture, seed) -> exit code, then stored rows for retry, restart and twice
         table = {('fixed', 17): (0, 1, 1, 2), ('faulty', 17): (1, 2, 2, 3), ('overfit', 17): (0, 1, 1, 2),
