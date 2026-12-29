@@ -8,7 +8,7 @@ Code: `integrations/web/lab_service.py`, which holds the service, the providers 
 
 ## Providers
 
-Every provider offers `provision`, `health`, `reset`, `run`, `collect` and `destroy`, plus `list`. `provision` is idempotent per key.
+Every provider offers `provision`, `health`, `reset`, `run`, `collect` and `destroy`, plus `list`. `provision` is idempotent per key. In the DigitalOcean pool a key belongs to one request for good: the key and the request are on record before anything is ordered, the same key with another request is refused, and a key is never used again after its lab is gone.
 
 - **FakePool:** deterministic and in memory. It simulates every failure the service must survive: no VM isolation, unknown network, no runner, a stale image, credentials in the guest, oversized limits, a lab handed out twice, a destroy that fails, a lab that lingers after destroy, and a pool that loses a lab.
 - **PoolProvider:** a pool of disposable Linux VMs that the operator manages. X talks to it only through the pool's own local adapter: a Unix socket on the controller host (`PROCURATOR_LAB_POOL_SOCKET`). The adapter holds whatever credentials the pool needs; none pass through X. The client sends only the operations below and checks every reply.
@@ -49,6 +49,7 @@ One lab is one droplet, made from the lab image's snapshot and destroyed after i
 |---|---|
 | The token reaches nothing else | The labs live in a DigitalOcean team of their own. `setup` refuses a token that can see any machine that is not a lab |
 | The token stays here | In `/var/lib/procurator-xlab/token`, for the user `xlab` only. The builder and Claude Code run as another user and cannot open the pool's socket either |
+| Who may ask | The socket is for its group only, and the adapter also asks the system who is calling: root, its own user, or a user of that group. Anyone else is refused and named in the log. It answers 8 requests at once; one more is told to ask again |
 | No way in but one | A firewall on the lab's tag: ssh from this machine's address. Each lab gets a new host key with its order, and the adapter speaks to no other |
 | No way out | The same firewall lets nothing out, and the program in the lab checks that it cannot get out before the lab is used |
 | The code under test has less than the lab | A user without rights, in a systemd sandbox: loopback only, the source read-only, one writable folder of the requested size, limits on processor, memory, processes and time (`lab_guest/guest.py`). `health` reports what that code can see and use, measured from inside |

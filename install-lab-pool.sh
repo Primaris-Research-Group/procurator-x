@@ -139,8 +139,9 @@ EOF
 systemctl daemon-reload
 systemctl enable --now procurator-xlab-pool.service >/dev/null 2>&1
 systemctl restart procurator-xlab-pool.service
-for _ in $(seq 50); do [[ -S $SOCK ]] && break; sleep 0.2; done
-[[ -S $SOCK ]] || { journalctl -u procurator-xlab-pool -n 15 --no-pager -o cat >&2; fail "The pool did not start."; }
+answers() { python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); s.close()' "$SOCK" 2>/dev/null; }
+for _ in $(seq 100); do answers && break; sleep 0.2; done               # the pool itself, not only its socket's name
+answers || { journalctl -u procurator-xlab-pool -n 15 --no-pager -o cat >&2; fail "The pool did not start."; }
 systemctl enable --now procurator-xlab-sweep.timer >/dev/null 2>&1
 say "  the pool answers; the sweeper runs every five minutes"
 smoke

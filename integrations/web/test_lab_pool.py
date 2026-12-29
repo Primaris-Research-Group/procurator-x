@@ -131,9 +131,23 @@ class Lease(Base):
         ud = json.loads(body['user_data'].split('\n', 1)[1])
         self.assertIn('PRIVATE KEY', ud['ssh_keys']['ed25519_private']); self.assertFalse(ud['ssh_pwauth']); self.assertNotIn(C.TOKEN, body['user_data'])
         self.assertEqual(ud['ssh_keys']['ed25519_public'], p.rows()[0]['host_key'], 'the machine that answers is the one that was ordered')
+        with self.assertRaisesRegex(P.PoolError, 'given before with another request'):       # L01A: a key is one request's
+            p.provision('pxlab-a', dict(REQ, limits=dict(REQ['limits'], memory_mb=REQ['limits']['memory_mb'] + 1)))
+        self.assertEqual(len(self.orders()), 1); self.assertEqual(p.provision('pxlab-a', REQ), a, 'the first request still gets its lab')
         p.destroy(a['lab_id'])
         with self.assertRaisesRegex(P.PoolError, 'was used before'):
             p.provision('pxlab-a', REQ)
+
+    def test_the_request_is_on_record_before_anything_is_ordered(self):
+        p = self.ready()
+        seen, real = [], p.cloud.call
+        def call(method, path, body=None, missing_ok=False):
+            if method == 'POST' and path == '/v2/droplets':
+                seen.append([(r['name'], json.loads(r['request']) == REQ, r['lab_id']) for r in p.rows()])
+            return real(method, path, body, missing_ok)
+        p.cloud.call = call
+        p.provision('pxlab-a', REQ)
+        self.assertEqual(seen, [[('pxlab-a', True, None)]], 'the key and its request were written down before the order went out')
 
     def test_an_order_whose_answer_was_lost_is_found_not_repeated(self):
         p = self.ready()
@@ -232,6 +246,12 @@ class Use(Base):
         next(iter(self.cloud.firewalls.values()))['outbound_rules'] = [{'protocol': 'tcp', 'ports': '443'}]
         self.assertIn('network policy', ' '.join(S.attest(p.health(a), {'network': 'none'}, REQ['limits'])))
         self.assertEqual(p.health('999')['state'], 'gone'); self.assertEqual(p.health('../x')['state'], 'gone')
+
+    def test_a_record_of_a_machine_that_is_gone_is_not_taken_for_the_one_that_is_there(self):
+        p = self.ready(); a = p.provision('pxlab-a', REQ)
+        with p._db() as db:                                   # an older record with the same machine number, long gone
+            db.execute("INSERT INTO machines (name, lab_id, ordered, gone, price, request, host_key, why) VALUES ('pxlab-old', ?, 1, 2, 0.01, '{}', 'ssh-ed25519 OLD', 'asked')", (a['lab_id'],))
+        self.assertEqual(p._open(a['lab_id'])[1]['name'], 'pxlab-a')
 
     def test_it_touches_only_its_own_machines(self):
         p = self.ready()
@@ -332,6 +352,76 @@ class Socket(Base):
             prov.reset('123')
         with self.assertRaisesRegex(P.PoolError, 'already running'):
             P.serve(self.new(), path + '2')
+
+    def test_a_socket_that_is_there_answers_and_a_dead_one_is_replaced(self):
+        p = self.ready(); p.now, p.sleep = time.time, lambda s: time.sleep(0.01)
+        path, stop = os.path.join(self.dir, 'pool.sock'), threading.Event()
+        dead = socket.socket(socket.AF_UNIX); dead.bind(path); dead.close()      # left by an adapter that died: a name nobody listens at
+        with self.assertRaises(ConnectionRefusedError):
+            socket.socket(socket.AF_UNIX).connect(path)
+        seen = []
+        real = os.replace
+        def replace(a, b):
+            if b == path:                                     # the moment the name appears: someone must already be listening behind it
+                c = socket.socket(socket.AF_UNIX); c.settimeout(3); c.connect(a); c.close(); seen.append('listening')
+            return real(a, b)
+        os.replace = replace
+        self.addCleanup(setattr, os, 'replace', real)
+        t = threading.Thread(target=P.serve, args=(p, path, stop), daemon=True); t.start()
+        self.addCleanup(t.join, 5); self.addCleanup(stop.set)
+        for _ in range(300):
+            if seen: break
+            time.sleep(0.01)
+        self.assertEqual(seen, ['listening'])
+        self.assertEqual(S.PoolProvider(path, paid=True, pool_name='do').list(), [])
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o660); self.assertFalse(os.path.lexists(path + '.new'))
+        c = socket.socket(socket.AF_UNIX); c.connect(path); c.close()            # a look without a question: no answer owed, nothing logged as a fault
+        self.assertEqual(S.PoolProvider(path, paid=True, pool_name='do').list(), [])
+
+    def test_who_may_use_the_socket(self):
+        import grp, pwd
+        me, gid = os.getuid(), os.getgid()
+        self.assertTrue(P.allowed_peer((1, me, gid), gid)); self.assertTrue(P.allowed_peer((1, 0, 0), gid), 'root')
+        self.assertFalse(P.allowed_peer(None, gid), 'a caller the system does not name')
+        other = next((u for u in pwd.getpwall() if u.pw_uid not in (0, me) and u.pw_gid != gid and u.pw_name not in grp.getgrgid(gid).gr_mem), None)
+        if other:
+            self.assertFalse(P.allowed_peer((1, other.pw_uid, other.pw_gid), gid), 'a user outside the pool\'s group, whatever the file mode says')
+            self.assertTrue(P.allowed_peer((1, other.pw_uid, other.pw_gid), other.pw_gid, own=me), 'a user whose group is the pool\'s')
+        self.assertFalse(P.allowed_peer((1, 4000000, 4000000), gid, own=me), 'a user this machine does not know')
+        p = self.ready(); p.now, p.sleep = time.time, lambda s: time.sleep(0.01)
+        path, stop = os.path.join(self.dir, 'pool.sock'), threading.Event()
+        t = threading.Thread(target=P.serve, args=(p, path, stop), kwargs={'peer': lambda c: (1, 4000000, 4000000)}, daemon=True); t.start()
+        self.addCleanup(t.join, 5); self.addCleanup(stop.set)
+        for _ in range(200):
+            if os.path.exists(path): break
+            time.sleep(0.01)
+        with self.assertRaisesRegex(S.ProviderError, 'this user may not use the lab pool'):
+            S.PoolProvider(path, paid=True, pool_name='do').list()
+        self.assertEqual(self.orders(), [])
+
+    def test_only_so_many_requests_at_once(self):
+        p = self.ready(); p.now, p.sleep = time.time, lambda s: time.sleep(0.01)
+        hold, inside = threading.Event(), threading.Semaphore(0)
+        def slow():
+            inside.release(); hold.wait(10)
+            return []
+        p.list = slow
+        path, stop = os.path.join(self.dir, 'pool.sock'), threading.Event()
+        t = threading.Thread(target=P.serve, args=(p, path, stop), daemon=True); t.start()
+        self.addCleanup(t.join, 5); self.addCleanup(stop.set); self.addCleanup(hold.set)
+        for _ in range(200):
+            if os.path.exists(path): break
+            time.sleep(0.01)
+        prov, out = S.PoolProvider(path, paid=True, pool_name='do'), []
+        ts = [threading.Thread(target=lambda: out.append(prov.list()), daemon=True) for _ in range(P.MAX_CALLERS)]
+        [x.start() for x in ts]
+        for _ in range(P.MAX_CALLERS):
+            self.assertTrue(inside.acquire(timeout=10))
+        with self.assertRaisesRegex(S.ProviderError, 'ask again'):
+            prov.list()                                       # one more than the pool answers at once
+        hold.set(); [x.join(10) for x in ts]
+        self.assertEqual(out, [[]] * P.MAX_CALLERS)
+        self.assertEqual(prov.list(), [], 'and room again afterwards')
 
     def test_only_the_protocol(self):
         p = self.ready()

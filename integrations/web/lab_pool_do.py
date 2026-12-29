@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import socket
+import struct
 import sqlite3
 import subprocess
 import sys
@@ -40,6 +41,7 @@ LAB, BUILD = 'pxlab-', 'pxbuild-'
 KEY = re.compile(r'^pxlab-[a-z0-9-]{1,48}$')
 DEFAULTS = {'api': 'https://api.digitalocean.com', 'max_labs': 2, 'max_minutes': 60, 'usd_per_day': 5.0, 'ready_s': 300, 'poll_s': 3.0}
 MAX_REQUEST = 100 * 1024 * 1024
+MAX_CALLERS = 8                                        # requests answered at once; one more is told to come back
 GUEST = 'python3 -I /opt/pxlab/guest.py '
 
 
@@ -293,6 +295,8 @@ class Pool:
                     raise PoolError('the key %s was used before' % key)
                 self.may_order(float(self.cfg['price_hourly']))
                 self._order(key, img['snapshot_id'], request)
+            elif row['request'] != json.dumps(request, sort_keys=True):   # the key is one request's, for good (L01A)
+                raise PoolError('the key %s was given before with another request: a key is for one request' % key)
             elif row['lab_id'] is None:                        # this program stopped between the order and its answer
                 found = self.ours(key)
                 if not found:
@@ -320,7 +324,7 @@ class Pool:
 
     def _open(self, lab_id):
         d = self._known(lab_id)
-        row = next(iter(self.rows('lab_id=?', (str(lab_id),))), None)
+        row = (self.rows('lab_id=? AND gone IS NULL', (str(lab_id),)) or [None])[-1]   # the machine that is there now, not a record of one that is gone
         if row is None or not public_ip(d):
             raise PoolError('this pool has no record of lab %s' % lab_id)
         return d, row, public_ip(d)
@@ -535,31 +539,84 @@ def answer(pool, raw):
         return {'v': 1, 'ok': False, 'error': 'the adapter failed (%s)' % type(e).__name__}
 
 
-def serve(pool, path, stop=None):
+def peer_of(c):
+    """(pid, uid, gid) of the program at the other end of a Unix socket, or None where the system does not say."""
+    try:
+        return struct.unpack('3i', c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+    except (OSError, AttributeError):
+        return None
+
+
+def allowed_peer(peer, gid, own=None):
+    """May this program use the pool? Root, the adapter's own user, and the users of the socket's group: by membership looked up
+    here, not by what the caller says. The file's mode says the same; this is the second lock, and it names who was refused."""
+    if peer is None:
+        return False
+    uid = peer[1]
+    if uid in (0, os.getuid() if own is None else own):
+        return True
+    try:
+        import grp
+        import pwd
+        user = pwd.getpwuid(uid)
+        return user.pw_gid == gid or user.pw_name in grp.getgrgid(gid).gr_mem
+    except (KeyError, ImportError):
+        return False
+
+
+def serve(pool, path, stop=None, peer=peer_of):
     lock = open(os.path.join(pool.state, 'serve.lock'), 'w')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         raise PoolError('another adapter is already running')
-    if os.path.exists(path):
-        os.remove(path)
     stop = stop or threading.Event()
+
+    room = threading.BoundedSemaphore(MAX_CALLERS)
+
+    def say(c, out):
+        """A refusal. What the caller is still sending is read and dropped first, so that the answer reaches it."""
+        try:
+            c.settimeout(30)
+            got = 0
+            while got <= MAX_REQUEST:
+                part = c.recv(1 << 20)
+                if not part:
+                    break
+                got += len(part)
+            c.sendall(json.dumps(out).encode())
+        except OSError:
+            pass
 
     def one(c):
         with c:
-            c.settimeout(120)
-            buf = bytearray()
+            who = peer(c)
+            if not allowed_peer(who, os.stat(path).st_gid):
+                log('refused a caller that is not of this pool\'s group: uid %s' % (who[1] if who else 'unknown'))
+                return say(c, {'v': 1, 'ok': False, 'error': 'this user may not use the lab pool'})
+            if not room.acquire(blocking=False):
+                return say(c, {'v': 1, 'ok': False, 'error': 'the pool is answering %d requests: ask again' % MAX_CALLERS})
             try:
-                while len(buf) <= MAX_REQUEST:
-                    part = c.recv(1 << 20)
-                    if not part:
-                        break
-                    buf += part
-                out = answer(pool, bytes(buf)) if len(buf) <= MAX_REQUEST else {'v': 1, 'ok': False, 'error': 'the request is too big'}
-                c.settimeout(120)
-                c.sendall(json.dumps(out).encode())
-            except OSError as e:                               # the caller is gone; what it ordered is in the records, and the sweeper and the clock see it
-                log('a caller went away: %s' % e)
+                talk(c)
+            finally:
+                room.release()
+
+    def talk(c):
+        c.settimeout(120)
+        buf = bytearray()
+        try:
+            while len(buf) <= MAX_REQUEST:
+                part = c.recv(1 << 20)
+                if not part:
+                    break
+                buf += part
+            if not buf:
+                return                                         # someone looked whether the pool is there (the installer does), and asked nothing
+            out = answer(pool, bytes(buf)) if len(buf) <= MAX_REQUEST else {'v': 1, 'ok': False, 'error': 'the request is too big'}
+            c.settimeout(120)
+            c.sendall(json.dumps(out).encode())
+        except OSError as e:                                   # the caller is gone; what it ordered is in the records, and the sweeper and the clock see it
+            log('a caller went away: %s' % e)
 
     def clock():
         while not stop.wait(60):
@@ -569,12 +626,16 @@ def serve(pool, path, stop=None):
                 log('the clock could not look: %s' % str(e)[:200])
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        new = path + '.new'                                    # bound and listening first, then put in place in one move: a socket that is
+        if os.path.lexists(new):                               # there answers, and one left by a program that died is replaced
+            os.remove(new)
         old = os.umask(0o117)                                  # 0660: the lab's own group, nobody else on this machine
         try:
-            s.bind(path)
+            s.bind(new)
         finally:
             os.umask(old)
         s.listen(16)
+        os.replace(new, path)
         s.settimeout(1)
         threading.Thread(target=clock, daemon=True).start()
         log('the lab pool answers at %s' % path)
