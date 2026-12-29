@@ -128,6 +128,20 @@ class Retry(unittest.TestCase):
         self.assertEqual((code, summary['status']), (2, 'BLOCKED'))
         self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
 
+    def test_nothing_is_written_below_a_complete_or_blocked_result_also_through_a_link(self):
+        _, _, done = self.run_retry('fixed', 17, 'done')
+        partial = self.root / 'partial'                        # what a run blocked while grading leaves behind
+        shutil.copytree(done, partial)
+        (partial / 'receipt.json').unlink()
+        (done / 'sub').mkdir()
+        (self.root / 'link').symlink_to(partial, target_is_directory=True)
+        for out in (done / 'sub' / 'again', partial / 'again', self.root / 'link' / 'again'):
+            with self.subTest(str(out.relative_to(self.root))):
+                code, summary = self.cli('run', '--fixture', 'fixed', '--case', 'retry', '--seed', 17, '--out', out)
+                self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+                self.assertIn('previous result', summary['reason'])
+                self.assertFalse(out.exists())
+
     def test_only_the_shipped_fixtures_and_known_cases_are_accepted(self):
         good = {'--fixture': 'fixed', '--case': 'retry', '--seed': '17', '--out': str(self.root / 'no')}
         for flag, value in (('--fixture', str(CART / 'fixed.py')), ('--fixture', 'flaky'), ('--case', 'other'), ('--seed', '-1'), ('--seed', 'x')):
@@ -169,6 +183,32 @@ class Retry(unittest.TestCase):
                     demo.judge(out, 'restart', 17)
         self.write_events(out, good)
         self.assertEqual(demo.judge(out, 'restart', 17)['status'], 'PASS')
+
+    def test_stored_rows_the_trace_cannot_account_for_give_no_verdict(self):
+        _, _, out = self.run_case('fixed', 'twice', 17)
+        kept = (out / 'store.sqlite3').read_bytes()
+        for name, change, reason in (
+                ('both rows under one request', None, 'request id'),
+                ('an id the trace never sent', "request_id = 'req-other' WHERE id > 1", 'request id'),
+                ('a row without an id', 'request_id = NULL WHERE id > 1', 'request id'),
+                ('a fraction of a unit', 'qty = 1.5 WHERE id > 1', 'quantity'),
+                ('bytes for a SKU', 'sku = CAST(sku AS BLOB) WHERE id > 1', 'SKU')):
+            with self.subTest(name):
+                (out / 'store.sqlite3').write_bytes(kept)
+                db = sqlite3.connect(out / 'store.sqlite3')
+                with db:
+                    if change is None:                             # the column is unique: rebuild the table without that
+                        first = db.execute('SELECT request_id FROM cart_items WHERE id = 1').fetchone()[0]
+                        db.execute('CREATE TABLE copy (id INTEGER PRIMARY KEY, sku TEXT, qty INTEGER, request_id TEXT, at INTEGER)')
+                        db.execute('INSERT INTO copy SELECT * FROM cart_items')
+                        db.execute('DROP TABLE cart_items')
+                        db.execute('ALTER TABLE copy RENAME TO cart_items')
+                        db.execute('UPDATE cart_items SET request_id = ?', (first,))
+                    else:
+                        db.execute('UPDATE cart_items SET ' + change)
+                db.close()
+                with self.assertRaisesRegex(demo.Blocked, reason):
+                    demo.judge(out, 'twice', 17)
 
     def test_a_page_that_omits_the_stored_line_gives_no_verdict(self):
         _, _, out = self.run_retry('fixed', 17)

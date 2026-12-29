@@ -15,3 +15,4 @@
 - 2026-12-29 16:18  Rigor pass 2: 3 finding(s), back to cycles: Correct or remove 4 adversarial tests judged wrong; Make 5 adversarial tests pass: …_the_whole_unit_the_page_showed; …as_the_whole_unit_the_page_showed; …_written_inside_a_previous_result; …inside_a_previous_result; test_a_; Make 4 adversarial tests pass: …_case_or_seed_gives_no_verdict; …case_or_seed_gives_no_verdict; …the_case_or_seed_gives_no_verdict; …s_a_unit_and_a_half_and_shows_one_does
 - 2026-12-29 16:22  Cycle 7 (r7): discarded: it also changed tests that were not judged wrong: def test_the_existing_lab_incident_and_grading_tests_still_pass_unchanged(self):
 - 2026-12-29 16:27  Cycle 8 (r7): kept, objective done. Checks 6/6. I corrected the four tests, changing only those test methods in `tests/test_xlab_demo_adversarial.py`.
+- 2026-12-29 16:35  Cycle 9 (r8): kept, objective done. Checks 6/6. The five target tests now pass, and so do all 6 goal checks.

@@ -1,8 +1,8 @@
 {
  "run": "e107efc7d0941b8d",
  "phase": "cycles",
- "cycle": 8,
- "kept": "6fa705def84ff0af4b4b35a65b8476dfcaccd9e1",
+ "cycle": 9,
+ "kept": "d960df6f1c96b0b7ffb1a29ae261f6e679140538",
  "discarded": 1,
  "clean_passes": 0,
  "goals": [
@@ -170,7 +170,7 @@
    "id": "r8",
    "goals": [],
    "depends": [],
-   "status": "open",
+   "status": "done",
    "attempts": 0,
    "source": "rigor",
    "title": "Make 5 adversarial tests pass: \u2026_the_whole_unit_the_page_showed; \u2026as_the_whole_unit_the_page_showed; \u2026_written_inside_a_previous_result; \u2026inside_a_previous_result; test_a_",

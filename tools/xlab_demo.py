@@ -8,7 +8,9 @@ retry is the catalog's cart.retry.v1; restart is cart.restart.v1 (the app restar
 a public variant defined here: two intended adds of one SKU under distinct request ids, the first acknowledgment lost. PASS
 needs exactly one persisted effect per distinct request id, and a store that holds exactly what those requests asked for (the
 seed's SKU, one unit each): a repeat of a request that changes nothing is expected, and rows are counted in the store even when
-the page collapses them into one line.
+the page collapses them into one line. A stored row's request id, when it has one, must be in this run's trace, so another
+execution's store is refused, and a PASS needs one row under each id. Quantities and SKUs must be exactly what the grader reads
+(it would take 1.5 units as 1).
 
 One shipped synthetic fixture is copied as cart/app.py into a fresh temporary source and replayed by lab_cart/replay.py in an
 isolated Python process. After that process exits, lab_grade.py grades the stored trace and SQLite store. NEW_DIRECTORY gets
@@ -24,17 +26,20 @@ This is a local demonstration on public, synthetic inputs: it certifies no deplo
 Walkthrough for reviewers and operators: docs/xlab-demo.md.
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
 import random
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 WEB = Path(__file__).resolve().parents[1] / 'integrations' / 'web'
@@ -129,6 +134,18 @@ def requested_sku(seed):
     return 'W-%03d' % random.Random(seed).randrange(1000)
 
 
+def stored(path):
+    """(sku, qty, request_id) of every row, with the values the file really holds. Opened as lab_grade.read_store opens it."""
+    db = sqlite3.connect('file:%s?mode=ro&immutable=1' % quote(os.path.abspath(path)), uri=True)
+    try:
+        db.execute('PRAGMA trusted_schema=OFF')
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cart_items'").fetchone():
+            return []
+        return db.execute('SELECT sku, qty, request_id FROM cart_items ORDER BY id').fetchall()
+    finally:
+        db.close()
+
+
 def judge(directory, case, seed):
     """Grade the stored files and recount from them. Blocked unless the trace and the store tell the same story."""
     pinned = contract(case)
@@ -170,6 +187,12 @@ def judge(directory, case, seed):
     for e in posts:
         per_request[e['rid']] = per_request.get(e['rid'], 0) + e['changes']
     effects = sum(per_request.values())
+    held = stored(files['store'])
+    if rows != [[sku, qty] for sku, qty, _ in held]:        # the grader casts: a unit and a half would count as one
+        raise Blocked('the store holds a SKU or quantity that the grader does not read as it is')
+    owners = collections.Counter(rid for _, _, rid in held if rid is not None)
+    if not owners.keys() <= per_request.keys():
+        raise Blocked('the store holds a row under a request id that is not in this trace')
     page = {}                                              # what the shipped carts show: one line per SKU, its largest quantity
     for sku, qty in rows:
         if qty > 0:
@@ -182,7 +205,10 @@ def judge(directory, case, seed):
         raise Blocked('the trace and the store do not match')
     as_requested = sorted(rows) == [[requested_sku(seed), 1]] * distinct
     predicates = dict(grade['predicates'], one_effect_per_request=as_requested and all(n == 1 for n in per_request.values()))
-    return {'run': run_id, 'status': 'PASS' if grade['status'] == 'passed' and all(predicates.values()) else 'FAIL', 'rows': len(rows),
+    passed = grade['status'] == 'passed' and all(predicates.values())
+    if passed and dict(owners) != per_request:             # a row without an id could come from any execution
+        raise Blocked('the store does not hold one row under each request id of this trace')
+    return {'run': run_id, 'status': 'PASS' if passed else 'FAIL', 'rows': len(rows),
             'units': units, 'effects': effects, 'requests': len(per_request), 'effects_per_request': list(per_request.values()),
             'ui_lines': len(views[-1]), 'predicates': predicates, 'outcome_digest': grade['outcome_digest']}
 
@@ -206,14 +232,22 @@ def encode(receipt):
     return (json.dumps(receipt, indent=1, sort_keys=True) + '\n').encode()
 
 
+def holds_result(directory):
+    """Has a run written here: a complete result, or the raw files of a blocked one?"""
+    return os.path.lexists(directory / 'receipt.json') or all(os.path.lexists(directory / name) for name in EVIDENCE)
+
+
 def run(args):
     if args.seed < 0:
         raise Blocked('--seed is a non-negative integer')
     out = Path(args.out)
     if os.path.lexists(out):
         raise Blocked('--out already exists: previous results are never overwritten')
-    if out.resolve().is_relative_to(WEB):
+    where = out.resolve()
+    if where.is_relative_to(WEB):
         raise Blocked('--out is inside the supplied sources')
+    if any(holds_result(parent) for parent in where.parents):   # one more entry and check refuses that result
+        raise Blocked('--out is inside a previous result, which is never written into')
     source = shipped(args.fixture)
     pinned = contract(args.case)
     job = {'scenario': {'id': pinned['scenario']['id'], 'version': pinned['scenario']['version']}, 'seed': args.seed,

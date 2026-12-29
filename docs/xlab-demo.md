@@ -6,7 +6,8 @@ no model, service, VM or credential.
 
 ## Run it
 
-Run these from the repository root. `--out` must not exist yet, and its parent must.
+Run these from the repository root. `--out` must not exist yet, its parent must, and it may not lie inside an earlier result
+(a directory with a `receipt.json`, or with both raw files).
 
 ```sh
 work=$(mktemp -d)
@@ -56,6 +57,12 @@ show the stored SKUs and quantities. Each row change in the trace must be a stor
 there, the store must hold more units than were asked for (a `FAIL`). Otherwise the result is `BLOCKED`, also for an app that
 rewrites a row unchanged on a retry or merges two intended adds into one row: this demo cannot grade those.
 
+The store is also read as it is, beside the grader's reading. A quantity or SKU the grader would change (1.5 units read as 1)
+is `BLOCKED`. So is a row whose `request_id` is not in this trace, which is how a store from another execution is told apart,
+and so is a table without that column. A `PASS` also needs one row under each request id. Rows with no request id (what
+`overfit` writes when it fails) are accepted in a `FAIL`; being alike in every execution, they do not show which one they are
+from.
+
 ## Failed app or unavailable proof
 
 A result counts only when the exit code **and** the `status` in the JSON summary agree.
@@ -74,6 +81,8 @@ not evidence: keep it for diagnosis and use a new `--out`.
 | `reason` | Usual cause |
 |---|---|
 | `--out already exists` | Results are never overwritten. Choose a new directory. |
+| `--out is inside a previous result` | An added entry would stop that result from rechecking. Choose a directory outside it. |
+| `the store holds`, `the store does not hold` | The store is another run's, was edited, or the app stores what this demo cannot grade. |
 | `the replay did not finish`, `TimeoutExpired` | The app or driver crashed or hung. |
 | `a request in the trace did not succeed`, `the trace and the store do not match`, `the trace does not show` | The run cannot be graded. An app that errors lands here, not in `FAIL`. |
 | `the driver is not the one the catalog pins`, `the grader is not the approved one`, `the grader cannot be loaded` | The checkout is changed or incomplete. |
