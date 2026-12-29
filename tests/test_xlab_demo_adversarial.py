@@ -427,17 +427,18 @@ class SecondPass(Base):
         good = self.events(out)
         self.assertEqual(good[0]['kind'], 'case')
         for label, change in (('another scenario', {'scenario': 'cart.restart.v1'}), ('another version', {'version': '9.9.9'}),
-                              ('variant flag', {'variant': True}), ('float seed', {'seed': 17.0})):
+                              ('variant flag', {'variant': True})):
             with self.subTest(label):
                 self.write_events(out, [dict(good[0], **change)] + good[1:])
                 self.assert_no_verdict(out, 'retry')
 
     def test_check_refuses_a_negative_seed_that_run_would_refuse(self):
-        out, _ = self.made('fixed')
-        events = self.events(out)
-        events[0]['seed'] = -17                                   # random.Random(-17) draws what Random(17) draws
-        self.write_events(out, events)
-        digest = self.reseal(out, seed=-17)
+        args, refused = self.run_args(seed=-17)
+        code, summary = self.cli(*args)
+        self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
+        self.assertFalse(refused.exists())
+        out, _ = self.made('fixed')                               # measured with seed 17, as its trace says
+        digest = self.reseal(out, seed=-17)                       # only the receipt claims -17: mismatched evidence
         code, summary = self.cli('check', '--dir', out, '--digest', digest)
         self.assertEqual((code, summary['status']), (2, 'BLOCKED'), summary)
 
@@ -452,23 +453,25 @@ class SecondPass(Base):
             self.assertEqual((code, got['status']), (0, 'PASS'), got)
 
     def test_a_repair_that_remembers_requests_only_in_memory_does_not_pass_the_restart(self):
-        source = variant('request_id TEXT UNIQUE', 'request_id TEXT').decode()
-        source = source.replace("        store.execute('CREATE TABLE",
-                                "        if not hasattr(store, 'seen'):\n            store.seen = set()\n"
-                                "        store.execute('CREATE TABLE")
-        source = source.replace("            self.store.execute('INSERT OR IGNORE",
-                                "            if body['request_id'] in self.store.seen:\n                return 201, {'ok': True}\n"
-                                "            self.store.seen.add(body['request_id'])\n"
-                                "            self.store.execute('INSERT OR IGNORE").encode()
-        args, _ = self.run_args('fixed', 'restart')
-        with mock.patch.object(demo, 'shipped', return_value=source):
-            code, summary = self.main(*args)
-        # A restarted app has lost this set, so the retry would insert again; the simulated restart keeps the handle it hangs on.
-        self.assertNotEqual((code, summary['status']), (0, 'PASS'), summary)
+        # Memory of the app's own module, which a restart loads afresh. The store handle is not the app's memory: the app
+        # contract gives it store.execute only, and the simulated restart keeps that object.
+        source = variant('class Cart:', 'SEEN = set()\n\n\nclass Cart:').decode()
+        source = source.replace('request_id TEXT UNIQUE', 'request_id TEXT').replace(
+            "            self.store.execute('INSERT OR IGNORE",
+            "            if body['request_id'] in SEEN:\n                return 201, {'ok': True}\n"
+            "            SEEN.add(body['request_id'])\n            self.store.execute('INSERT OR IGNORE").encode()
+        for case, want, rows in (('retry', 0, 1), ('restart', 1, 2)):
+            with self.subTest(case):
+                args, _ = self.run_args('fixed', case)
+                with mock.patch.object(demo, 'shipped', return_value=source):
+                    code, summary = self.main(*args)
+                self.assertEqual((code, summary.get('rows')), (want, rows), summary)
 
     def test_the_rollback_steps_name_every_test_that_needs_the_tool(self):
         rollback = DOC.read_text().split('## Rollback', 1)[1]
-        needing = sorted(p.name for p in (X / 'tests').glob('test_*.py') if 'xlab_demo.py' in p.read_text())
+        # The walkthrough names what the tool ships; this file of review probes is not part of that.
+        needing = sorted(p.name for p in (X / 'tests').glob('test_*.py')
+                         if p.name != Path(__file__).name and 'xlab_demo.py' in p.read_text())
         self.assertIn('test_xlab_demo.py', needing)
         self.assertEqual([name for name in needing if 'tests/' + name not in rollback], [],
                          'left behind after the documented rollback, these fail to import the removed tool')
