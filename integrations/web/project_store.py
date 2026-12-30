@@ -76,7 +76,10 @@ WHO = {'project.create': ('owner',), 'policy.revise': ('owner',), 'goal.revise':
        'lease.renew': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
        'lease.complete': ('controller', 'planner', 'builder', 'scenario_designer', 'reviewer', 'integrator', 'grader'),
        'lease.cancel': ('owner', 'controller'), 'lease.expire': ('controller',), 'usage.subscription': ('controller',),
-       'budget.release': ('owner', 'controller')}                                  # packet 08: give back an unused reservation
+       'budget.release': ('owner', 'controller'),                                  # packet 08: give back an unused reservation
+       # packet S06: the last word on a reservation, and on a charge that is late, unknown or contradicted
+       'budget.settle': ('owner', 'controller'), 'budget.reconcile': ('owner', 'controller')}
+HELD = ('open', 'unsettled', 'unknown')          # a reservation whose unspent part is still held against the ceiling (S06)
 PAID = ('api', 'runner', 'storage')              # dollars, against the ceiling; subscription time is counted apart, in minutes
 CATEGORIES = PAID + ('cleanup',)
 # What each role may do with money and time (the policy may set its own per role: policy.capabilities.<role>)
@@ -161,6 +164,38 @@ def parts04():
             'holds': {}, 'paused': None, 'subscription_minutes': 0.0}
 
 
+def _unreconciled(s, key, why, p, at, recorded=None):
+    """S06: one charge that somebody has to look at. New work waits until it is reconciled. (Added to a state only when there is one, so
+    events written before S06 replay to the state they had.)"""
+    was = s['spend'].setdefault('unreconciled', {}).get(key) or {}
+    s['spend']['unreconciled'][key] = {'why': why, 'usd': max(p['usd'], was.get('usd') or 0.0) if why == 'disputed' else p.get('usd'), 'recorded_usd': recorded,
+                                       'reservation_id': p.get('reservation_id'), 'source': p['source'], 'at': at}
+
+
+def _charge(s, p, at):
+    """One receipt, once: into the total, and off its reservation's hold. A receipt is the reservation's last unless it says more will
+    follow (final: false); the last one frees what was not used. A receipt for a reservation that was closed already counts too."""
+    s['spend']['receipts'][p['key']] = {'usd': p['usd'], 'source': p['source'], 'work_id': p.get('work_id'), 'at': at,
+                                       'reservation_id': p.get('reservation_id')}
+    s['spend']['total_usd'] = round(s['spend']['total_usd'] + p['usd'], 6)
+    r = (s.get('reservations') or {}).get(p.get('reservation_id') or '')
+    if not r:
+        return
+    r['actual_usd'] = round(r.get('actual_usd', 0.0) + p['usd'], 6)
+    r['overrun'] = r['actual_usd'] > r['bound_usd']
+    last = p.get('final') is not False
+    if r['status'] == 'unknown':
+        (s['spend'].get('unreconciled') or {}).pop(p['key'], None)
+        r['last'] = bool(r.get('last') or last)
+        if not any(u['why'] == 'unknown' and u['reservation_id'] == r['reservation_id'] for u in s['spend']['unreconciled'].values()):
+            r['status'] = 'settled' if r.pop('last') else r['was']
+            r.pop('was')
+    elif r['status'] in HELD:
+        r['status'] = 'settled' if last else r['status']
+    elif r['status'] in ('released', 'settled_late'):
+        r['status'] = 'settled_late'
+
+
 def apply(state, event):
     """The state after one event. Pure and deterministic: the same events give the same state, digest for digest."""
     s = json.loads(canon(state))
@@ -211,17 +246,19 @@ def apply(state, event):
         s['approvals'].append({k: p.get(k) for k in ('approval_id', 'subject', 'digest')})
         s['approvals'][-1].update({'by': event['actor'], 'at': at})
     elif t == 'spend.record':
-        if p['key'] in s['spend']['receipts']:
+        if p.get('unknown'):                             # S06: money was spent, how much is not known: the whole rest of the hold stays
+            r = s['reservations'][p['reservation_id']]
+            if r['status'] != 'unknown':
+                r['was'], r['status'] = r['status'] if r['status'] in HELD else 'unsettled', 'unknown'
+            _unreconciled(s, p['key'], 'unknown', p, at)
+        elif p['key'] in s['spend']['receipts']:
             s['spend']['quarantined'].append({'key': p['key'], 'usd': p['usd'], 'source': p['source'], 'at': at})
+            if p.get('disputed'):
+                _unreconciled(s, p['key'], 'disputed', p, at, s['spend']['receipts'][p['key']]['usd'])
         else:
-            s['spend']['receipts'][p['key']] = {'usd': p['usd'], 'source': p['source'], 'work_id': p.get('work_id'), 'at': at,
-                                               'reservation_id': p.get('reservation_id')}
-            s['spend']['total_usd'] = round(s['spend']['total_usd'] + p['usd'], 6)
-            r = (s.get('reservations') or {}).get(p.get('reservation_id') or '')
-            if r:                                        # packet 04: the receipt settles its reservation, once (late ones too)
-                r['actual_usd'] = round(r.get('actual_usd', 0.0) + p['usd'], 6)
-                r['status'] = 'settled' if r['status'] == 'open' else 'settled_late' if r['status'] in ('released', 'settled_late') else r['status']
-                r['overrun'] = r['actual_usd'] > r['bound_usd']
+            _charge(s, p, at)
+            if p.get('late'):
+                _unreconciled(s, p['key'], 'late', p, at)
     elif t == 'note.add':
         s['notes'].append({k: p.get(k) for k in ('note_id', 'kind', 'text', 'scope', 'visibility', 'roles', 'source')})
         s['notes'][-1].update({'by': event['actor'], 'at': at})
@@ -531,15 +568,36 @@ def check(state, kind, payload, actor, role, now=0):
         key = _txt(p.get('key'), 'key', 120)
         if p.get('work_id') is not None and p['work_id'] not in state['work']:
             raise StoreError('Unknown work item.')
-        out = {'key': key, 'usd': _num(p.get('usd'), 'usd', 0, 10000), 'source': _txt(p.get('source'), 'source', 60), 'work_id': p.get('work_id')}
+        unknown = p.get('unknown') is True               # S06: a call was made and its price never came (a timeout, a lost answer)
+        out = {'key': key, 'usd': None if unknown else _num(p.get('usd'), 'usd', 0, 10000), 'source': _txt(p.get('source'), 'source', 60), 'work_id': p.get('work_id')}
+        r, wait = None, (state['spend'].get('unreconciled') or {}).get(key) or {}
+        if wait.get('why') == 'unknown':                # the amount of a charge that was waiting for it: the same reservation, said or not
+            if p.get('reservation_id') not in (None, wait['reservation_id']):
+                raise StoreError('Charge %s belongs to reservation %s.' % (key, wait['reservation_id']))
+            p = dict(p, reservation_id=wait['reservation_id'])
         if p.get('reservation_id') is not None:
             if p['reservation_id'] not in (state.get('reservations') or {}):
                 raise StoreError('Unknown reservation %s.' % p['reservation_id'])
             out['reservation_id'] = p['reservation_id']
+            r = state['reservations'][p['reservation_id']]
+        if p.get('final') not in (None, True, False):
+            raise StoreError('final is true (the last receipt of its reservation) or false (more will follow).')
         had = state['spend']['receipts'].get(key)
+        if unknown:
+            if r is None:
+                raise StoreError('A charge of an unknown amount names its reservation: nothing else bounds it.')
+            if had or key in (state['spend'].get('unreconciled') or {}):
+                raise Duplicate()                       # its amount is known by now, or it is waiting already
+            return dict(out, unknown=True)
         if had and all(had.get(k) == out.get(k) for k in ('usd', 'source', 'work_id', 'reservation_id')):
             raise Duplicate()                           # the same receipt again: counted once
-        return out                                      # a different receipt under a key already used is quarantined (apply)
+        if had:
+            return dict(out, disputed=True)             # a different receipt under a key already used is quarantined (apply), and to be looked at
+        if r is not None and p.get('final') is False:
+            out['final'] = False
+        if r is not None and r['status'] not in HELD and out['usd'] > 0:
+            out['late'] = True                          # its money was given back already: counted all the same, and to be looked at
+        return out
     raise StoreError('Unknown command %s.' % kind)
 
 
@@ -603,10 +661,29 @@ def approved(state, goal_id):
     return bool(want) and any(a.get('subject') == 'goal:' + goal_id and a.get('digest') == want for a in state['approvals'])
 
 
+def held(r):
+    """What a reservation still holds of the ceiling: its bound less what was charged to it, until it is settled or released (S06)."""
+    return max(0.0, round(r['bound_usd'] - r.get('actual_usd', 0.0), 6)) if r['status'] in HELD else 0.0
+
+
+def unreconciled(state):
+    """{key: {why, usd, recorded_usd, reservation_id, ...}}: the charges that are late, unknown or contradicted. New work waits for them."""
+    return (state.get('spend') or {}).get('unreconciled') or {}
+
+
+def _reconcile_first(st):
+    u = unreconciled(st)
+    if u:
+        k = sorted(u)[0]
+        raise StoreError('%d charge(s) need a look before new work is dispatched (%s is %s). budget.reconcile settles each.' % (len(u), k, u[k]['why']))
+
+
 def money(state):
-    """{'ceiling', 'spent', 'reserved' (open reservations' bounds), 'available' (for work), 'available_cleanup'}."""
+    """{'ceiling', 'spent', 'reserved' (what open reservations still hold, and what contradicted receipts could add), 'available' (for
+    work), 'available_cleanup'}. S06: a charge moves money from reserved to spent; only settling or releasing gives any back."""
     ceiling = state['spend'].get('ceiling_usd')
-    reserved = round(sum(r['bound_usd'] for r in state['reservations'].values() if r['status'] == 'open'), 6)
+    reserved = round(sum(held(r) for r in state['reservations'].values()) +
+                     sum(max(0.0, u['usd'] - u['recorded_usd']) for u in unreconciled(state).values() if u['why'] == 'disputed'), 6)
     spent = state['spend']['total_usd']
     if ceiling is None:
         return {'ceiling': None, 'spent': spent, 'reserved': reserved, 'available': 0.0, 'available_cleanup': 0.0}
@@ -702,6 +779,7 @@ def c_reserve(st, p, actor, role, now):
         return {'reservation_id': rid, 'work_id': wid, 'lease_id': p.get('lease_id'), 'category': cat, 'units': None, 'bound_usd': usd}
     if st['paused']:
         raise StoreError('The project is paused: no new work is dispatched.')
+    _reconcile_first(st)
     if cat not in caps['categories'] or (lease and cat not in lease['scope']['categories']):
         raise StoreError('The %s role may not reserve %s.' % (role, cat))
     price, units = st['budget']['prices'].get(cat), p.get('units')
@@ -713,7 +791,7 @@ def c_reserve(st, p, actor, role, now):
     if usd > caps['max_reserve_usd']:
         raise StoreError('The %s role may reserve at most $%.2f at a time; this needs $%.2f.' % (role, caps['max_reserve_usd'], usd))
     if lease:
-        used = sum(r['bound_usd'] if r['status'] == 'open' else r.get('actual_usd', 0.0) for r in st['reservations'].values() if r.get('lease_id') == lease['lease_id'])
+        used = sum(held(r) + r.get('actual_usd', 0.0) for r in st['reservations'].values() if r.get('lease_id') == lease['lease_id'])
         if used + usd > lease['scope']['max_usd']:
             raise StoreError('Lease %s may spend $%.2f in all; $%.2f is taken.' % (lease['lease_id'], lease['scope']['max_usd'], used))
     if m['ceiling'] is None or usd > m['available']:
@@ -729,6 +807,7 @@ def c_claim(st, p, actor, role, now):
     w = st['work'][wid]
     if st['paused']:
         raise StoreError('The project is paused: no new work is dispatched.')
+    _reconcile_first(st)
     if wid in st['holds']:
         raise StoreError('Work item %s is on hold: %s.' % (wid, st['holds'][wid]))
     if live_lease(st, wid, now):
@@ -766,8 +845,16 @@ def c_claim(st, p, actor, role, now):
             raise StoreError('A child lease cannot have broader rights than its parent (paths, categories, money or role).')
         scope['deadline'] = min(scope['deadline'], parent['deadline'])
     gen = w['generation'] + 1
-    return {'lease_id': '%s#%d' % (wid, gen), 'work_id': wid, 'worker': worker, 'role': wrole, 'generation': gen, 'deadline': scope['deadline'],
-            'scope': scope, 'parent': p.get('parent_lease'), 'replaces': w.get('lease')}
+    old = st['leases'].get(w.get('lease') or '')
+    return dict({'lease_id': '%s#%d' % (wid, gen), 'work_id': wid, 'worker': worker, 'role': wrole, 'generation': gen, 'deadline': scope['deadline'],
+                 'scope': scope, 'parent': p.get('parent_lease'), 'replaces': w.get('lease')}, **(_unsettled(st, old['lease_id']) if old and old['status'] == 'active' else {}))
+
+
+def _unsettled(st, lease_id):
+    """S06: the open reservations of a lease whose worker is cut off (cancelled, expired, replaced). Nobody can say what its last call cost,
+    so their money stays held until a last receipt, budget.settle or budget.release says it is over."""
+    rs = sorted(r['reservation_id'] for r in st['reservations'].values() if r.get('lease_id') == lease_id and r['status'] == 'open')
+    return {'unsettled': rs} if rs else {}
 
 
 def c_renew(st, p, actor, role, now):
@@ -801,7 +888,7 @@ def c_cancel(st, p, actor, role, now):
     l = st['leases'].get(p.get('lease_id') or '')
     if not l or l['status'] != 'active':
         raise StoreError('No active lease %s.' % p.get('lease_id'))
-    return {'lease_id': l['lease_id'], 'work_id': l['work_id'], 'reason': _txt(p.get('reason'), 'reason', 500)}
+    return dict({'lease_id': l['lease_id'], 'work_id': l['work_id'], 'reason': _txt(p.get('reason'), 'reason', 500)}, **_unsettled(st, l['lease_id']))
 
 
 def c_expire(st, p, actor, role, now):
@@ -810,7 +897,7 @@ def c_expire(st, p, actor, role, now):
         raise StoreError('No active lease %s.' % p.get('lease_id'))
     if l['deadline'] >= now:
         raise StoreError('Lease %s is live until %d.' % (l['lease_id'], l['deadline']))
-    return {'lease_id': l['lease_id'], 'work_id': l['work_id']}
+    return dict({'lease_id': l['lease_id'], 'work_id': l['work_id']}, **_unsettled(st, l['lease_id']))
 
 
 def c_subscription(st, p, actor, role, now):
@@ -822,8 +909,10 @@ def c_release(st, p, actor, role, now):
     r = st['reservations'].get(p.get('reservation_id') or '')
     if not r:
         raise StoreError('Unknown reservation.')
-    if r['status'] != 'open':
+    if r['status'] not in ('open', 'unsettled'):
         raise Conflict('Reservation %s is %s; only an open reservation is released.' % (r['reservation_id'], r['status']))
+    if r.get('actual_usd', 0.0) > 0:
+        raise Conflict('Reservation %s was used ($%.2f): settle it, and what is left is given back.' % (r['reservation_id'], r['actual_usd']))
     return {'reservation_id': r['reservation_id'], 'reason': _txt(p.get('reason'), 'reason', 300, required=False)}
 
 
@@ -831,15 +920,68 @@ def a_release(s, p, e):
     s['reservations'][p['reservation_id']]['status'] = 'released'
 
 
-CHECK04 = {'budget.set': c_budget_set, 'budget.release': c_release, 'project.pause': c_pause, 'project.resume': c_resume, 'budget.reserve': c_reserve,
+def c_settle(st, p, actor, role, now):
+    """S06: no more charges will come for a reservation. What it did not use is given back, once."""
+    r = st['reservations'].get(p.get('reservation_id') or '')
+    if not r:
+        raise StoreError('Unknown reservation.')
+    if r['status'] == 'unknown':
+        raise Conflict('Reservation %s has a charge of an unknown amount: reconcile that first.' % r['reservation_id'])
+    if r['status'] not in HELD:
+        raise Duplicate()                               # over already: nothing is held, nothing more is given back
+    return {'reservation_id': r['reservation_id'], 'unused_usd': held(r), 'reason': _txt(p.get('reason'), 'reason', 300, required=False)}
+
+
+def a_settle(s, p, e):
+    r = s['reservations'][p['reservation_id']]
+    r['status'], r['unused_usd'] = 'settled', p['unused_usd']
+
+
+def c_reconcile(st, p, actor, role, now):
+    """S06: the last word on one charge. late: it was counted; this says it was seen. unknown: usd is what it cost (0 if nothing).
+    disputed: usd is the right amount, in place of the one recorded."""
+    key = _txt(p.get('key'), 'key', 120)
+    u = unreconciled(st).get(key)
+    if not u:
+        raise StoreError('No charge %s waits to be reconciled.' % key)
+    out = {'key': key, 'why': u['why'], 'reason': _txt(p.get('reason'), 'reason', 500)}
+    if u['why'] == 'late':
+        if p.get('usd') is not None:
+            raise StoreError('A late charge was counted as it came; its amount is not changed here.')
+        return out
+    return dict(out, usd=_num(p.get('usd'), 'usd', 0, 10000))
+
+
+def a_reconcile(s, p, e):
+    u = s['spend']['unreconciled'][p['key']]
+    if u['why'] == 'unknown':
+        _charge(s, {'key': p['key'], 'usd': p['usd'], 'source': u['source'], 'reservation_id': u['reservation_id']}, e['at'])
+    elif u['why'] == 'disputed':
+        rec = s['spend']['receipts'][p['key']]
+        more = round(p['usd'] - rec['usd'], 6)
+        rec.update({'reconciled_from': rec['usd'], 'usd': p['usd']})
+        s['spend']['total_usd'] = round(s['spend']['total_usd'] + more, 6)
+        r = s['reservations'].get(rec.get('reservation_id') or '')
+        if r:
+            r['actual_usd'] = round(r.get('actual_usd', 0.0) + more, 6)
+            r['overrun'] = r['actual_usd'] > r['bound_usd']
+    s['spend']['unreconciled'].pop(p['key'], None)
+
+
+CHECK04 = {'budget.settle': c_settle, 'budget.reconcile': c_reconcile, 'budget.set': c_budget_set, 'budget.release': c_release, 'project.pause': c_pause, 'project.resume': c_resume, 'budget.reserve': c_reserve,
            'lease.claim': c_claim, 'lease.renew': c_renew, 'lease.complete': c_complete, 'lease.cancel': c_cancel,
            'lease.expire': c_expire, 'usage.subscription': c_subscription}
 
 
-def _release(s, lease_id):
+def _release(s, lease_id, unsettled=()):
+    """A lease ended. Its open reservations are given back (what was charged stays spent), but those in unsettled keep holding (S06)."""
     for r in s['reservations'].values():
-        if r.get('lease_id') == lease_id and r['status'] == 'open':
-            r['status'] = 'released'
+        if r.get('lease_id') != lease_id:
+            continue
+        if r['status'] == 'open':
+            r['status'] = 'unsettled' if r['reservation_id'] in unsettled else 'settled' if r.get('actual_usd') else 'released'
+        elif r['status'] == 'unknown':
+            r['was'] = 'unsettled'
 
 
 def a_budget_set(s, p, e):
@@ -861,7 +1003,7 @@ def a_claim(s, p, e):
     old = s['leases'].get(p.get('replaces') or '')
     if old and old['status'] == 'active':
         old['status'] = 'expired'                     # its deadline passed: the new generation replaces it
-        _release(s, old['lease_id'])
+        _release(s, old['lease_id'], p.get('unsettled') or ())
     s['leases'][p['lease_id']] = {k: p[k] for k in ('lease_id', 'work_id', 'worker', 'role', 'generation', 'deadline', 'scope', 'parent')}
     s['leases'][p['lease_id']].update({'status': 'active', 'at': e['at']})
     w = s['work'][p['work_id']]
@@ -887,7 +1029,7 @@ def a_end(status):
     def f(s, p, e):
         l = s['leases'][p['lease_id']]
         l['status'] = status
-        _release(s, l['lease_id'])
+        _release(s, l['lease_id'], p.get('unsettled') or ())
         w = s['work'][p['work_id']]
         if w.get('lease') == l['lease_id'] and w['status'] == 'in_progress':
             w['status'] = 'open'
@@ -906,7 +1048,7 @@ def a_subscription(s, p, e):
     s['subscription_minutes'] = round(s['subscription_minutes'] + p['minutes'], 3)
 
 
-APPLY04 = {'budget.set': a_budget_set, 'budget.release': a_release, 'project.pause': a_pause, 'project.resume': a_resume, 'budget.reserve': a_reserve,
+APPLY04 = {'budget.settle': a_settle, 'budget.reconcile': a_reconcile, 'budget.set': a_budget_set, 'budget.release': a_release, 'project.pause': a_pause, 'project.resume': a_resume, 'budget.reserve': a_reserve,
            'lease.claim': a_claim, 'lease.renew': a_renew, 'lease.complete': a_complete, 'lease.cancel': a_end('cancelled'),
            'lease.expire': a_end('expired'), 'usage.subscription': a_subscription}
 
@@ -917,7 +1059,12 @@ def outbound(state, event):
     if t == 'work.status' and p['status'] == 'parked':
         return [('owner', {'text': 'Project %s: work item %s is parked: %s' % (state['id'], p['work_id'], p['reason'])})]
     if t in ('lease.cancel', 'lease.expire'):          # packet 04: whatever the lease started is cleaned up, paused or not
-        return [('cleanup', {'lease_id': p['lease_id'], 'work_id': p['work_id'], 'why': 'cancelled' if t == 'lease.cancel' else 'expired'})]
+        return [('cleanup', dict({'lease_id': p['lease_id'], 'work_id': p['work_id'], 'why': 'cancelled' if t == 'lease.cancel' else 'expired'},
+                                 **({'unsettled': p['unsettled']} if p.get('unsettled') else {})))]
+    if t == 'spend.record' and (p.get('late') or p.get('unknown') or p.get('disputed')):
+        why = 'came after its reservation was closed' if p.get('late') else 'has no known amount' if p.get('unknown') else 'contradicts the one recorded'
+        return [('owner', {'text': 'Project %s: the charge %s (%s%s) %s. No new work is dispatched until it is reconciled.' % (
+            state['id'], p['key'], p['source'], '' if p.get('unknown') else ', $%.2f' % p['usd'], why)})]
     if t == 'budget.reserve' and p.get('hold'):
         return [('owner', {'text': 'Project %s: work item %s is on hold: %s.' % (state['id'], p['work_id'], p['reason'])})]
     if t in ('project.archive', 'project.restore'):
@@ -1079,9 +1226,20 @@ class ProjectStore:
     def release(self, project_id, reservation_id, reason='', actor='controller', role='controller'):
         return self.run(project_id, 'budget.release', {'reservation_id': reservation_id, 'reason': reason}, actor, role)
 
-    def usage(self, project_id, key, usd, source, reservation_id=None, work_id=None, actor='controller'):
-        """A provider's usage callback: counted once per key, however often it arrives; late ones settle their reservation."""
-        p = {'key': key, 'usd': usd, 'source': source, 'reservation_id': reservation_id, 'work_id': work_id}
+    def settle(self, project_id, reservation_id, reason='', actor='controller', role='controller', command_id=None):
+        """No more charges will come: what the reservation did not use is given back, once. A second call changes nothing."""
+        return self.run(project_id, 'budget.settle', {'reservation_id': reservation_id, 'reason': reason}, actor, role, command_id)
+
+    def reconcile(self, project_id, key, reason, usd=None, actor='controller', role='controller', command_id=None):
+        """The last word on a charge that is late, unknown or contradicted (unreconciled(state)); new work waits for it."""
+        p = {'key': key, 'reason': reason}
+        return self.run(project_id, 'budget.reconcile', p if usd is None else dict(p, usd=usd), actor, role, command_id)
+
+    def usage(self, project_id, key, usd, source, reservation_id=None, work_id=None, actor='controller', final=True):
+        """A provider's usage callback: counted once per key, however often it arrives; late ones settle their reservation. final=False: more
+        will be charged to the same reservation, so its rest stays held (settle() ends it). usd=None: spent, but how much is not known."""
+        p = {'key': key, 'usd': usd, 'source': source, 'reservation_id': reservation_id, 'work_id': work_id, 'final': None if final else False,
+             'unknown': True if usd is None else None}
         return self.run(project_id, 'spend.record', {k: v for k, v in p.items() if v is not None}, actor, 'controller', command_id='u-' + digest([key, p])[:30])
 
     # --- replay and audit ----------------------------------------------------------------------------------------------

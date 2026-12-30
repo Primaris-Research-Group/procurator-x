@@ -43,11 +43,11 @@ A held-out suite lives in the controller's private directory as `<suite>.json`: 
 ## The cart lab's files
 
 - `lab_cart/LAB.md`: the plan, with three required cases: `lost-ack`, `edit-remove` and `restart`.
-- `lab_cart/catalog.json`: written by `lab_cart/make_catalog.py`. Every scenario, grader and driver digest is that of the files the lab really runs. The image is not built yet, so its digest is a placeholder.
+- `lab_cart/catalog.json`: written by `lab_cart/make_catalog.py`. Every scenario, grader and driver digest is that of the files the lab really runs. The image's digest is that of its manifest (`lab_image.py`); the pool builds it, and every lab checks its own files against it.
 - `integrations/web/lab_fixtures/cart/`: the app's versions: faulty, fixed, with orphan rows, both bugs, and flaky. The tests commit them into synthetic repositories as base and candidate.
 
 ## Outstanding
 
-- **No lab image exists.** It would contain `lab_cart/server.py`, `replay.py` and `scenarios.py` and Python 3. Until it is built and its digest is pinned, and a pool adapter exists (packet 06), the cart lab runs only on the test's fake VM.
+- **At DigitalOcean the lab has not run yet.** The image and the pool exist from 0.3.15 ([disposable-labs.md](disposable-labs.md)); the cart case has run in real virtual machines under QEMU (`.github/ci/lab_vm_gate.py`).
 - **The app shares the guest's Python process with the lab server**, as browse_bench's pages share the browser. The store is graded on the controller, outside the app, but a hostile app could still disturb the trace inside the guest. Moving the app into its own process in the guest is a later hardening step.
 - **Not yet wired into master runs** (packet 08).

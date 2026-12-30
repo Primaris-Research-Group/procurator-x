@@ -124,6 +124,33 @@ class Base(unittest.TestCase):
         return G.run_and_grade(self.svc, 'cart', self.plan, self.digest, case_id, base, cand, archives, attempt, self.graders, **kw)
 
 
+class QueuedReplay(Base):
+    """Packet L02A with the real cart, the real driver and the real grader."""
+
+    def test_a_replay_gives_what_the_direct_run_gives_also_after_a_crash(self):
+        base, cand, arch = self.archives('faulty.py', 'fixed.py')
+        _, direct = self.run_case('lost-ack', arch, base, cand)
+        rep = S.Replays(self.svc, G.replay_grader(self.svc, self.graders))
+        out = []
+        for n, crash in ((1, None), (2, 'collect-candidate'), (3, 'run-base')):
+            rid = rep.enqueue('cart', 'run-1', self.plan, self.digest, 'lost-ack', base, cand, arch, repetition=n)['id']
+            if crash:
+                with self.assertRaises(S._Crash):
+                    rep.work(rid, 'w1', _crash=crash)
+                self.svc.now.t += 7200
+            r = rep.work(rid, 'w2')
+            self.assertEqual(r['state'], 'done', r)
+            g, envs = r['result']['graded']['grades'], r['result']['graded']['envelopes']
+            self.assertEqual({t: x['status'] for t, x in g.items()}, {'base': 'failed', 'candidate': 'passed'})
+            self.assertEqual({t: x['outcome_digest'] for t, x in g.items()}, {t: x['outcome_digest'] for t, x in direct.items()}, 'the same normalized outcome')
+            for e in envs.values():
+                self.assertEqual(E.check(e, self.plan), [])
+                self.assertEqual(G.proof_problems(e, self.plan, self.svc.artifacts), [])
+            out += [e['id'] for e in envs.values()]
+        self.assertEqual(len(set(out)), 6)
+        self.assertEqual(self.pool.list(), [])
+
+
 class LostResponse(Base):
     def test_one_persisted_item_after_retry_and_a_good_looking_page_with_two_rows_fails(self):
         base, cand, arch = self.archives('faulty.py', 'fixed.py')

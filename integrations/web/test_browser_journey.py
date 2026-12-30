@@ -246,6 +246,293 @@ class Journeys(Base):
         self.assertEqual(made, [], 'nothing was allocated or started')
 
 
+class Cleanup(Base):
+    """Packet B1: the cleanup receipt is part of what verify() consumes, and it is written whatever happened before it. The browser is
+    played (a driver object that records what was asked of it); the cart, its server, the store, the grader and the files are real."""
+
+    PIN = '158'
+
+    def setUp(self):
+        super().setUp()
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock, patch
+        self.patch = patch
+        self.driver = MagicMock()
+        self.browser = self.driver.chromium.launch.return_value
+        self.browser.version = self.PIN
+        self.browser.new_browser_cdp_session.return_value.send.return_value = {'processInfo': [{'type': 'browser', 'id': os.getpid()}]}
+        page = self.browser.new_context.return_value.new_page.return_value
+        page.screenshot.side_effect = lambda path, **kw: Path(path).write_bytes(b'played-image')
+        dog = MagicMock()
+        dog.return_value.fired = False
+        self.ports = []
+        for target, name, new in ((BJ, 'playwright', lambda: ((lambda: nullcontext(self.driver)), 'played')), (BJ, 'Watchdog', dog),
+                                  (BJ, '_settle', lambda *a: None), (BJ, '_step', self.step)):
+            pt = patch.object(target, name, new)
+            pt.start()
+            self.addCleanup(pt.stop)
+
+    def step(self, page, url, step, sku, deadline):
+        """What the page would send for a step, over loopback."""
+        port = int(url.rsplit(':', 1)[1].strip('/'))
+        self.ports.append(port)
+
+        def request(method, path, body=None):
+            c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+            try:
+                c.request(method, path, json.dumps(body) if body else None, {'Content-Type': 'application/json'})
+                r = c.getresponse()
+                r.read()
+                self.assertLess(r.status, 300)
+            finally:
+                c.close()
+        methods = {'add': 'POST', 'set_qty': 'PUT', 'remove': 'DELETE'}
+        if step['do'] in methods:
+            body = {'sku': sku, 'request_id': 'req-' + step['do'].replace('_', '-')}
+            if step['do'] != 'remove':
+                body['qty'] = step.get('qty', 1)
+            request(methods[step['do']], '/api/items', body)
+        if step['do'] != 'expect':
+            request('GET', '/api/cart')
+
+    def run_j(self, viewport, run_id, **kw):
+        return BJ.run_journey(self.allocs, 'cart.lifecycle.browser.v1', 17, viewport, self.src['fixed'], self.evidence, self.PIN, run_id, **kw)
+
+    def pair(self):
+        return self.run_j(DESKTOP, 'desk-1'), self.run_j(PHONE, 'phone-1')
+
+    def receipt(self, run):
+        return json.loads(Path(self.evidence, run, 'teardown.json').read_text())
+
+    def rewrite(self, m, record):
+        """Put another receipt in a run's place and list it truthfully (digest, size): only what it says can decide."""
+        f = Path(self.evidence, m['run'], 'teardown.json')
+        f.write_text(json.dumps(record))
+        return dict(m, artifacts=dict(m['artifacts'], teardown=dict(m['artifacts']['teardown'], sha256=BJ.sha(str(f)), bytes=f.stat().st_size)))
+
+    def verdict(self, a, b):
+        v = BJ.verify([a, b], self.evidence)
+        return v['verdict'], ' '.join(v['reasons'])
+
+    def listening(self, port):
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=1)
+        try:
+            c.request('GET', '/api/cart')
+            c.getresponse().read()
+            return True
+        except OSError:
+            return False
+        finally:
+            c.close()
+
+    def allocations(self):
+        return sorted(x for x in os.listdir(self.allocs.root) if x.startswith('alloc-'))
+
+    # 1. the happy path
+    def test_a_passing_result_needs_its_own_cleanup_receipt(self):
+        a, b = self.pair()
+        self.assertEqual(self.verdict(a, b)[0], 'VERIFIED')
+        r = self.receipt('phone-1')
+        self.assertEqual((r['run'], r['allocation'], r['browser_closed'], r['server_stopped'], r['gone'], r['errors']), ('phone-1', b['allocation'], True, True, True, []))
+        self.assertIn('run/store.sqlite3', r['removed'], 'the per-run storage is named as removed')
+        self.assertEqual(self.allocations(), [])
+        self.assertFalse(self.listening(self.ports[-1]), 'the server no longer answers')
+        self.browser.close.assert_called()
+        t = b['artifacts']['teardown']
+        self.assertEqual((t['file'], t['sha256'], t['bytes']), ('teardown.json', BJ.sha(os.path.join(self.evidence, 'phone-1', 'teardown.json')),
+                                                                 os.path.getsize(os.path.join(self.evidence, 'phone-1', 'teardown.json'))))
+        unlisted = dict(b, artifacts={k: v for k, v in b['artifacts'].items() if k != 'teardown'})
+        self.assertEqual(self.verdict(a, unlisted), ('BLOCKED', 'phone-1: the cleanup receipt is missing.'))
+        self.assertEqual(BJ.verify([a, b], self.evidence, required=())['verdict'], 'VERIFIED')
+        self.assertEqual(BJ.verify([a, unlisted], self.evidence, required=())['verdict'], 'BLOCKED', 'whatever else is required, the receipt is')
+
+    # 2. a receipt that is not this run's, whole and unchanged
+    def test_a_missing_cut_edited_or_swapped_receipt_is_refused(self):
+        a, b = self.pair()
+        f = Path(self.evidence, 'phone-1', 'teardown.json')
+        whole = f.read_bytes()
+        f.unlink()
+        self.assertEqual(self.verdict(a, b), ('BLOCKED', 'phone-1: the cleanup receipt is missing.'))
+        f.write_bytes(whole[:len(whole) // 2])
+        self.assertEqual(self.verdict(a, b), ('BLOCKED', 'phone-1: the cleanup receipt changed since it was recorded.'))
+        cut = dict(b, artifacts=dict(b['artifacts'], teardown=dict(b['artifacts']['teardown'], sha256=BJ.sha(str(f)), bytes=f.stat().st_size)))
+        self.assertEqual(self.verdict(a, cut), ('BLOCKED', 'phone-1: the cleanup receipt cannot be read.'), 'cut short, and listed as it is')
+        f.write_bytes(whole.replace(b'"gone": true', b'"gone":  true'))
+        self.assertEqual(self.verdict(a, b)[0], 'BLOCKED', 'edited')
+        f.write_bytes(whole + b' ')
+        same_digest = dict(b, artifacts=dict(b['artifacts'], teardown=dict(b['artifacts']['teardown'], sha256=BJ.sha(str(f)))))
+        self.assertEqual(self.verdict(a, same_digest), ('BLOCKED', 'phone-1: the cleanup receipt changed since it was recorded.'), 'the size is checked too')
+        f.write_bytes(whole)
+        self.assertEqual(self.verdict(a, b)[0], 'VERIFIED')
+        f.write_bytes(Path(self.evidence, 'desk-1', 'teardown.json').read_bytes())          # the other run's receipt in its place
+        swapped = dict(b, artifacts=dict(b['artifacts'], teardown=dict(b['artifacts']['teardown'], sha256=BJ.sha(str(f)), bytes=f.stat().st_size)))
+        v = self.verdict(a, swapped)
+        self.assertEqual(v[0], 'BLOCKED'); self.assertIn('is for run desk-1 on %s, not for this run on %s' % (a['allocation'], b['allocation']), v[1])
+        f.write_bytes(whole)
+        for name in ('../desk-1/teardown.json', os.path.join(self.evidence, 'desk-1', 'teardown.json'), 'state.json'):     # pointed elsewhere
+            g = Path(self.evidence, 'desk-1', 'teardown.json') if 'desk-1' in name else Path(self.evidence, 'phone-1', name)
+            away = dict(b, artifacts=dict(b['artifacts'], teardown=dict(b['artifacts']['teardown'], file=name, sha256=BJ.sha(str(g)), bytes=g.stat().st_size)))
+            self.assertEqual(self.verdict(a, away)[0], 'BLOCKED', name)
+        f.unlink(); os.symlink(os.path.join(self.evidence, 'desk-1', 'teardown.json'), f)   # a link to a real receipt
+        g = Path(self.evidence, 'desk-1', 'teardown.json')
+        linked = dict(b, artifacts=dict(b['artifacts'], teardown=dict(b['artifacts']['teardown'], sha256=BJ.sha(str(g)), bytes=g.stat().st_size)))
+        self.assertEqual(self.verdict(a, linked), ('BLOCKED', "phone-1: the cleanup receipt is not in the run's own folder."))
+
+    def test_the_receipt_names_this_run_and_this_allocation(self):
+        a, b = self.pair()
+        r = self.receipt('phone-1')
+        for change in ({'run': 'desk-1'}, {'allocation': a['allocation']}, {'run': None}, {'allocation': None}):
+            v = self.verdict(a, self.rewrite(b, dict(r, **change)))
+            self.assertEqual(v[0], 'BLOCKED', change); self.assertIn('not for this run on', v[1])
+        self.assertEqual(self.verdict(a, self.rewrite(b, r))[0], 'VERIFIED', 'the control: the same record, written again')
+        other = dict(self.rewrite(b, r), allocation='alloc-elsewhere-000000')
+        self.assertEqual(self.verdict(a, other)[0], 'BLOCKED', 'a manifest that claims another allocation than its receipt')
+
+    # 3. three answers, each a plain yes
+    def test_anything_but_yes_to_each_cleanup_step_blocks(self):
+        a, b = self.pair()
+        r = self.receipt('phone-1')
+        said = {'browser_closed': 'the browser closed', 'server_stopped': 'the server stopped', 'gone': 'the scratch directory is gone'}
+        for key, words in said.items():
+            for value in (False, None, 'unknown', 'true', 1, '__missing__'):
+                rec = {k: v for k, v in r.items() if k != key} if value == '__missing__' else dict(r, **{key: value})
+                v = self.verdict(a, self.rewrite(b, rec))
+                self.assertEqual(v, ('BLOCKED', 'phone-1: cleanup not confirmed (%s) for allocation %s.' % (words, b['allocation'])), (key, value))
+
+    def test_a_scratch_directory_that_could_not_be_removed_stays_visible(self):
+        a = self.run_j(DESKTOP, 'desk-1')
+        with self.patch.object(BJ.shutil, 'rmtree', return_value=None):
+            b = self.run_j(PHONE, 'phone-2')
+        r = self.receipt('phone-2')
+        self.assertEqual((r['gone'], r['server_stopped'], r['browser_closed']), (False, True, True))
+        self.assertEqual(self.allocations(), [b['allocation']])
+        left = self.allocs.leftovers()
+        self.assertEqual([(x['id'], x['run'], x['state']) for x in left], [(b['allocation'], 'phone-2', 'teardown_failed')])
+        v = self.verdict(a, b)
+        self.assertEqual(v, ('BLOCKED', 'phone-2: cleanup not confirmed (the scratch directory is gone) for allocation %s.' % b['allocation']))
+        again = BJ.reconcile(self.allocs, self.evidence)                # recovery removes it; the run's own record still says what happened
+        self.assertEqual(again, [{'run': 'phone-2', 'allocation': b['allocation'], 'gone': True, 'manifest': 'kept'}])
+        self.assertEqual((self.allocations(), self.verdict(a, b)[0], self.receipt('phone-2')['gone']), ([], 'BLOCKED', False))
+        self.assertEqual(BJ.reconcile(self.allocs, self.evidence), [], 'a second cleanup finds nothing and breaks nothing')
+
+    # 4. something raises: every cleanup step is still tried, and the first failure is the one reported
+    def failing(self, run, target, name, error, **more):
+        with self.patch.object(target, name, side_effect=error, **more):
+            with self.assertRaises(type(error)) as caught:
+                self.run_j(PHONE, run)
+        return caught.exception
+
+    def after_failure(self, run, steps=(True, True, True)):
+        r = self.receipt(run)
+        self.assertEqual((r['browser_closed'], r['server_stopped'], r['gone']), steps, r)
+        self.assertEqual(r['run'], run)
+        m = json.loads(Path(self.evidence, run, 'manifest.json').read_text())
+        self.assertEqual((m['status'], m['allocation'], sorted(m['artifacts'])), ('error', r['allocation'], ['teardown']))
+        self.assertEqual(self.allocations(), [], 'no scratch directory is left')
+        if self.ports:
+            self.assertFalse(self.listening(self.ports[-1]))
+        self.browser.close.assert_called()
+        return m
+
+    def test_a_driver_that_raises(self):
+        e = self.failing('phone-3', BJ, '_step', RuntimeError('the page went away'))
+        self.assertIsInstance(e.__cause__ or e, Exception)
+        m = self.after_failure('phone-3')
+        good = self.run_j(DESKTOP, 'desk-1')
+        v = self.verdict(good, m)
+        self.assertEqual(v[0], 'BLOCKED'); self.assertIn('phone-3: no grade could be made.', v[1])
+
+    def test_a_grader_that_raises(self):
+        e = self.failing('phone-3', BJ.G, 'grade', RuntimeError('grading interrupted'))
+        self.assertEqual(str(e), 'grading interrupted', 'the first failure is the one that is raised')
+        m = self.after_failure('phone-3')
+        self.assertTrue(Path(self.evidence, 'phone-3', 'browser.jsonl').is_file(), 'what the run saw is kept')
+        self.assertEqual(self.verdict(self.run_j(DESKTOP, 'desk-1'), m)[0], 'BLOCKED')
+
+    def test_collecting_the_evidence_raises(self):
+        e = self.failing('phone-3', BJ.shutil, 'copy', OSError('disk full'))
+        self.assertEqual(str(e), 'disk full')
+        self.after_failure('phone-3')
+        e = self.failing('phone-4', BJ.G, 'read_store', KeyboardInterrupt())      # also what is not an ordinary error
+        self.after_failure('phone-4')
+
+    def test_cleanup_steps_that_fail_too_are_each_recorded_and_hide_nothing(self):
+        import web as real_web
+        self.browser.close.side_effect = RuntimeError('the browser is stuck')
+        with self.patch.object(real_web.CartWeb, 'stop', side_effect=RuntimeError('the server is stuck')):
+            e = self.failing('phone-3', BJ.G, 'grade', RuntimeError('grading interrupted'))
+        self.assertEqual(str(e), 'grading interrupted')
+        r = self.receipt('phone-3')
+        self.assertEqual((r['browser_closed'], r['server_stopped'], r['gone']), (False, False, True), 'the scratch was removed all the same')
+        m = json.loads(Path(self.evidence, 'phone-3', 'manifest.json').read_text())
+        self.browser.close.side_effect = None
+        v = self.verdict(self.run_j(DESKTOP, 'desk-1'), m)
+        self.assertIn('cleanup not confirmed (the browser closed, the server stopped)', v[1])
+
+    def test_a_receipt_that_cannot_be_written_never_replaces_the_first_failure(self):
+        real = BJ._write
+        def no_receipt(d, name, text):
+            if name == 'teardown.json':
+                raise OSError('read-only evidence folder')
+            return real(d, name, text)
+        with self.patch.object(BJ, '_write', no_receipt):
+            e = self.failing('phone-3', BJ.G, 'grade', RuntimeError('grading interrupted'))
+        self.assertEqual(str(e), 'grading interrupted')
+        self.assertFalse(Path(self.evidence, 'phone-3', 'manifest.json').exists(), 'no manifest without a receipt')
+        self.assertEqual(self.allocations(), [], 'the scratch was removed')
+
+    def test_a_second_cleanup_is_safe(self):
+        a = self.allocs.allocate('twice-1')
+        Path(a['scratch'], 'run').mkdir(); Path(a['scratch'], 'run', 'store.sqlite3').write_text('x')
+        first, second = self.allocs.teardown(a), self.allocs.teardown(a)
+        self.assertEqual((first['gone'], first['removed'], second['gone'], second['removed'], second['errors']), (True, ['allocation.json', 'run/store.sqlite3'], True, [], []))
+
+    # 5. a writer that is interrupted
+    def test_a_run_is_never_shown_as_complete_before_its_cleanup_is_on_record(self):
+        order, real = [], BJ._write
+        def spy(d, name, text):
+            order.append(name)
+            return real(d, name, text)
+        with self.patch.object(BJ, '_write', spy):
+            self.run_j(DESKTOP, 'desk-1')
+        self.assertEqual(order[-2:], ['teardown.json', 'manifest.json'], 'the manifest is the last thing written, after the receipt')
+        def cut(d, name, text):
+            if name == 'manifest.json':
+                raise KeyboardInterrupt()                         # the process is lost while it writes the manifest
+            return real(d, name, text)
+        with self.patch.object(BJ, '_write', cut):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_j(PHONE, 'phone-5')
+        d = Path(self.evidence, 'phone-5')
+        self.assertFalse((d / 'manifest.json').exists())
+        self.assertTrue(self.receipt('phone-5')['gone'])
+        with self.patch.object(BJ.os, 'replace', side_effect=OSError('power lost')):
+            with self.assertRaises(OSError):
+                real(str(d), 'manifest.json', '{"status": "passed"}')
+        self.assertEqual([x for x in os.listdir(d) if 'manifest' in x], [], 'a write that did not finish leaves nothing: no half file, no temporary one')
+
+    def test_recovery_closes_a_lost_run_as_interrupted_never_as_a_pass(self):
+        good = self.run_j(DESKTOP, 'desk-1')
+        with self.patch.object(BJ, '_receipt', side_effect=SystemExit('the process was killed before the cleanup')):
+            with self.assertRaises(SystemExit):
+                self.run_j(PHONE, 'phone-6')
+        d = Path(self.evidence, 'phone-6')
+        self.assertTrue((d / 'state.json').is_file() and not (d / 'manifest.json').exists() and not (d / 'teardown.json').exists())
+        self.assertEqual(len(self.allocations()), 1)
+        out = BJ.reconcile(self.allocs, self.evidence)
+        self.assertEqual([(x['run'], x['gone'], x['manifest']) for x in out], [('phone-6', True, 'interrupted')])
+        self.assertEqual(self.allocations(), [])
+        m = json.loads((d / 'manifest.json').read_text())
+        r = self.receipt('phone-6')
+        self.assertEqual((m['status'], r['interrupted'], r['gone'], r['browser_closed'], r['server_stopped']), ('interrupted', True, True, False, False))
+        v = self.verdict(good, m)
+        self.assertEqual(v[0], 'BLOCKED')
+        self.assertIn('phone-6: no grade could be made.', v[1]); self.assertIn('cleanup not confirmed (the browser closed, the server stopped)', v[1])
+        self.assertEqual(BJ.reconcile(self.allocs, self.evidence), [])
+        claimed = dict(good, run='phone-6', allocation=m['allocation'], viewport=PHONE, artifacts=dict(good['artifacts'], teardown=m['artifacts']['teardown']))
+        self.assertEqual(self.verdict(good, claimed)[0], 'BLOCKED', 'a manifest made up for the lost run still meets its receipt')
+
+
 class Wiring(unittest.TestCase):
     def test_registered_in_the_add_on(self):
         files = json.loads((HERE / 'addons' / 'x.json').read_text())['files']

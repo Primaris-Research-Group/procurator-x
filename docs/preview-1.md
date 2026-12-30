@@ -1,14 +1,39 @@
-# PROCURATOR-X 0.3.14: Preview 1
+# PROCURATOR-X 0.3.15: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.14`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
+| Version | PROCURATOR-X `0.3.15`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
 | PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.10` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.13` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**Also in 0.3.15 (from a tester's first build of an application, Dec 29, 2026; builder 1.8.12):**
+
+- **`.env.example` can be written.** Every plan for an application asks for one, and the builder refused it like a real `.env`, so the goal check that wanted it could never pass. `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed now, in any folder, when every value is empty or a plain placeholder. A value that looks real (20 letters and digits mixed) sends the change back, and only its name is repeated. A real `.env`, keys and `.npmrc` are still never added, and the agent is told that no answer of yours changes that.
+- **An example that `.gitignore` hides** (`.env*` is a common line) reaches the branch too.
+- **`done` is an answer.** For an objective that is one failing goal check, `/masteranswer ID k11 done` closed it and the same question came back as k12, then k13. It leaves that check failing now: the run goes on with the rest and ends as NOT VERIFIED, with the check named, unless it passes after all.
+- **A run that an older builder left waiting over such a file** goes on by itself after the update.
+- **At its cycle limit a run asks** (builder 1.8.13): `/masterextend ID cycles 12` and it goes on. Before, the question itself failed and the run ended as "failed", its work done.
+- **An error of the builder's own does not end a run** (builder 1.8.13). It is written down, tried once more, and then the run waits with its work kept. It goes on after an update, or with `/mastercontinue ID`.
+
+**New in 0.3.15 (what has to be right before the lab is built on it, Dec 28, 2026; builder 1.8.11):**
+
+- **The review reads the whole change.** A change over 60,000 characters was cut there, and an "approve" of the first part counted for all of it. A run could end verified with a fault nobody had read. A big change is now read in parts, a fresh session for each, and a last session judges how the parts fit together. "Approve" means that every part was read. A part without a verdict makes the review incomplete, and an incomplete review is never a pass.
+- **A limit you can set.** A builder reads at most 20 parts (1.2 million characters). A bigger change is not read at all, and the result says so with its biggest files. `review.parts` (builds) and `master.review_parts` (master runs) in the builder's `config.json` change it. A big change takes more sessions of your Claude plan: one per part and one for the whole, in every rigor pass.
+- **What was read is kept** when your plan's limit stops a master run's review. After the wait it goes on with the next part. That wait no longer counts as a pass without a result.
+- **A repository cannot hide a file from the review.** One line in `.gitattributes` made git say "binary files differ" for a text file, and neither the reviewer nor the search for keys and tokens saw its content. Both see it now.
+- **A change full of accents or other scripts is reviewed.** 60,000 characters could be more bytes than Linux passes to a program, and the reviewer did not start.
+- **A file name with an accent is inside its folder.** `docs/guía.md` was refused as outside `docs/`.
+- **A result is not lost.** The last report of a build was sent once. When the server was down at that moment, for example during an update, the chat never heard how the build ended. The builder now keeps the report until it has arrived. If the server refuses it, a shorter one goes, which never says verified.
+- **Another check of the same name does not hide a failing one (T8).** A green check cleared a red one whenever the two had the same name: another app's, another workflow's, even one that was skipped. A run could end verified over a failing job. A pass now clears a failure only as a later attempt of the same job. A check that also fails on the starting commit is excused only when it fails there for the same tests. A list of checks that GitHub sent in part is "incomplete", not a pass. The report names each check that did not simply pass, with its app and what was decided.
+- **Not in the preview, but repaired for the lab** (parts that are off): the integration queue moves a branch only on checks made on the exact combined commit, cancelling and promoting exclude each other, and a browser run counts only with its own cleanup receipt (`docs/coordinator.md`, `docs/browser-journeys.md`). What a piece of work has reserved and not spent stays held until it is settled, and a late, unknown or contradicted charge stops new work until somebody has looked (`docs/project-store.md`). A lab case can be asked for as a durable replay, which survives a restart (`docs/disposable-labs.md`).
+- **See the lab work.** `sudo bash install-lab-pool.sh --try` runs a small shop cart with a known fault, before and after its repair, on two new machines, and shows what the page said, what the database held and what the lab decided. `--try cheat` shows it a repair that only pretends. `--lang es` for Spanish. Nothing of your projects is used.
+- **The lab pool, a first piece of X-LAB.** `install-lab-pool.sh` sets up labs on DigitalOcean: one new machine per case, no way out for the code in it, a daily spending limit, and every machine seen destroyed (`docs/disposable-labs.md`). No build or master run uses it yet. Do not install it for ordinary builds.
+- For builds only the builder changes. On the workbench, run the installer again; the server's part of 0.3.14 works with it.
+- **Not proven live yet:** the automated suites pass, with a stand-in for Claude Code.
 
 **New in 0.3.14 (from the end of the first long master run, Dec 26, 2026; builder 1.8.10):**
 

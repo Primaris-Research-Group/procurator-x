@@ -90,7 +90,13 @@ JS
 - **When an objective is complete** (0.3.13): the agent says `DONE:`, and the goal checks decide. When only checks that other open objectives
   name too still fail, its part is done and it closes; the last objective that names the goal answers for its checks. When a check of its
   own fails, it stays open, the agent is told which one and what the check said, and after the plan's attempts you are asked about the check.
-  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: the frozen checks all have to pass before the run ends.
+  `/masteranswer ID o7 done` closes one on your word. No goal is met by any of this: a check that still fails gets an objective of its own (k11).
+- **When a goal check cannot pass** (0.3.15): `/masteranswer ID k11 done` leaves that one check failing. It is not asked about again, the run goes
+  on with the rest, and the result is NOT VERIFIED with the check named, unless it passes after all. A redraft of the checks starts clean.
+- **When the builder itself fails** (0.3.15, builder 1.8.13): the error goes to `master/logs/error-N.log` on the box and the journal, the step is tried
+  once more, and then the run waits. Nothing is lost. An update of the workbench makes it go on; `/mastercontinue ID` tries again at once.
+- **Files that a run never adds**: keys, `.npmrc` and real environment files (`.env`, `.env.production`). No setting, answer or approval changes
+  that, so a goal check must not need one. An example (`.env.example`) with empty or placeholder values is fine (0.3.15).
 - **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or
   an objective of the plan, says that this folder should be gone from the branch, a check of that goal that passes without the folder counts as
   passing, and the run takes the folder off in the last step, before the final tests. The journal and the checks stay on the box.
@@ -129,7 +135,7 @@ JS
    limits (asks), five cycles in a row without progress (asks). Progress is a goal check that passes or an objective that closes; when an
    objective is parked with a question for you, the next one starts its own count (0.3.13).
 4. **Rigor** when every goal check passes: T1 the suite three times; T2 a fresh clone from GitHub, install and test; T3
-   coverage (if set); T4 whole-diff review on another model; T5 adversarial tests against each goal; T6 mutation (if set);
+   coverage (if set); T4 whole-diff review on another model (a big change in parts, then as a whole; a part nobody judged is never a pass, 0.3.15); T5 adversarial tests against each goal; T6 mutation (if set);
    T7 the lab (if enrolled); T8 GitHub's own checks on the same commit (0.3.14). Any finding becomes an objective
    and cycles resume. **Done** after two clean rigor passes in a row: `report.md`, a draft pull request, a message.
    Every check ends **passed**, **failed**, **incomplete** or **disabled** (not asked for by the plan). A pass is clean
@@ -156,6 +162,16 @@ JS
    failed check once more, to tell chance from fault); without it T8 is off and the report says so. It waits up to an hour
    (`"master": {"ci_wait_s": 3600}`); checks still running then are "incomplete", never a pass. A check that fails after three rounds of
    work is a question to you.
+   What counts as the same check (0.3.15): the same app, the same check suite (for Actions: one workflow run, for one event, on this commit)
+   and the same name. A green check clears a red one only as a later attempt of that same job, seen to pass. A check of the same name by
+   another app, another workflow, the pull request's run beside the branch's, or another job of a matrix clears nothing; an attempt that
+   was skipped is no result. A check that also fails on the commit the run started from is not this run's only when it is the same job
+   and what it says failed is all among what failed there (the tests it names, else its lines without numbers and temporary paths). With
+   no detail on either side it stays this run's. A list GitHub sent in part (a page that did not come, a limit for a while, a row of
+   another commit) is "incomplete"; only a sign-in that may not read checks at all, or a branch without checks, is "disabled". Checks
+   that must be there can be named: `"master": {"ci_required": ["full suite"]}`; without a passing result for each, T8 is incomplete.
+   The report lists every check that did not simply pass, with its app, job and what was decided, and `ci_seen` in the run's state has
+   the same.
 5. **Restart**: a worker that restarts mid-run resumes from the ledger and the branch; kept work is never lost.
 
 ## 5. The terminal in the dashboard (a test, off by default)

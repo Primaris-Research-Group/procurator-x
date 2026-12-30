@@ -247,6 +247,22 @@
    "Puede que la rama {b} se haya subido sin pull request. Detalles: /buildstatus {id}"
   ],
   [
+   "What the run kept is on GitHub, on branch {b}. Details: /buildstatus {id}",
+   "Lo que la ejecución conservó está en GitHub, en la rama {b}. Detalles: /buildstatus {id}"
+  ],
+  [
+   "Master run {id} waits: the builder on your workbench had an error of its own. Nothing is lost and nothing is wrong with your plan: {n} kept cycles are on branch {b}.",
+   "La ejecución maestra {id} espera: el constructor de su workbench tuvo un error propio. No se perdió nada y su plan está bien: {n} ciclos conservados están en la rama {b}."
+  ],
+  [
+   "The error, for whoever maintains the builder: {e}",
+   "El error, para quien mantiene el constructor: {e}"
+  ],
+  [
+   "After an update of the workbench it goes on by itself. Try again now: /mastercontinue {id}",
+   "Después de actualizar el workbench continúa sola. Para intentarlo ya: /mastercontinue {id}"
+  ],
+  [
    "Nothing was pushed to GitHub. Details: /buildstatus {id}",
    "No se subió nada a GitHub. Detalles: /buildstatus {id}"
   ],
@@ -749,6 +765,18 @@
   [
    "Or, when it is done as it is: /masteranswer {id} {o} done",
    "O, si ya está cumplido así: /masteranswer {id} {o} done"
+  ],
+  [
+   "Or leave that check failing and go on (the result then says NOT VERIFIED): /masteranswer {id} {o} done",
+   "O deje esa comprobación sin pasar y continúe (el resultado dirá SIN VERIFICAR): /masteranswer {id} {o} done"
+  ],
+  [
+   "Goal check {f} stays as it is, as the owner answered for {o}. The run goes on with the rest, and unless that check passes by the end it is NOT VERIFIED.",
+   "La comprobación {f} queda como está, según su respuesta para {o}. La ejecución sigue con lo demás y, si esa comprobación no pasa al final, queda SIN VERIFICAR."
+  ],
+  [
+   "This builder takes an example environment file (.env.example), which the one before refused: {o} goes on.",
+   "Este constructor ya acepta el archivo de ejemplo .env.example, que el anterior rechazaba: {o} continúa."
   ],
   [
    "If it is done, send: /masteranswer {id} {o} done",

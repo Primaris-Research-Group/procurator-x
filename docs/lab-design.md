@@ -83,6 +83,7 @@ A candidate is calibrated only when the good app passes and the bad app fails. A
 
 - **Sessions:** each is saved whole, with the request, every answer and the attempts, plus a redacted log. `replay()` re-checks a saved answer with no provider, so the same answer gives the same candidates.
 - **Costs:** a Carbon session reserves its upper bound first (packet 04, category `api`): every attempt at the configured token limits. With no price, the session is held; without room under the ceiling, it is blocked. Either way, nothing is called. Each answer is charged once from its usage.
+- **Several answers:** each is charged to the same reservation; the rest stays held until the session ends.
 - **Release:** a reservation that no answer used is released (`budget.release`): after a cancellation, quota exhaustion or timeouts.
 - **Cancellation:** stops before the next attempt.
 

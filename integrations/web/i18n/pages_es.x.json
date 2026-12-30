@@ -192,6 +192,7 @@
   "The build changed since this page loaded. Reload and review it again.": "El build cambió desde que se cargó esta página. Recargue y revíselo de nuevo.",
   "The builder asked a newer question. Read it and answer again. The page will reload with the current state.": "La máquina hizo una pregunta más nueva. Léala y responda de nuevo. La página se recargará con el estado actual.",
   "The project is paused: no replay is reserved until you resume it.": "El proyecto está en pausa: no se reserva ninguna repetición hasta que lo reanude.",
+  "A charge waits to be reconciled: no replay is reserved until then.": "Hay un cargo pendiente de conciliar: no se reserva ninguna repetición hasta entonces.",
   "You are signed out. Sign in again; your text on the page is kept.": "Su sesión está cerrada. Inicie sesión de nuevo; su texto se conserva en la página.",
   "This build is no longer waiting for approval.": "Este build ya no espera aprobación.",
   "No such run or case.": "No existe esa ejecución o caso.",

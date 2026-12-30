@@ -29,6 +29,16 @@ A run goes like this:
 4. **Keep the evidence.** It lands in `<evidence>/<run>/`: `trace.jsonl` (the lab's), `browser.jsonl` (sanitized: step timings and request method, path, status and failure; no headers, cookies, bodies or query strings; secret-shaped text masked), `state.json`, `screenshot.png` and `teardown.json`. After a stuck renderer it also holds `resources.json` and `recovery.json`. Everything is listed in `manifest.json` with its digest and an expiry (the plan's retention). A failed run also keeps what it saw.
 5. **Tear down.** Teardown stops the server, closes the browser, removes the scratch directory (store, trace, profile) and writes a receipt. `sweep_evidence` removes runs past their expiry.
 
+## The cleanup receipt
+
+`teardown.json` is part of the result. `verify()` takes no run without it.
+
+- **What it says.** Its run, its allocation, and three answers, each on its own: the browser closed, the server stopped, the scratch directory is gone. Anything but a plain yes to each (no, not known, missing) blocks.
+- **Whose it is.** It must be listed in the manifest, be the file `teardown.json` in the run's own folder (no path, no link), match its digest and size, be unexpired, and name this run and this allocation. Another run's receipt in its place is refused.
+- **Written whatever happened.** A driver, a grader or a copy that raises still ends with every cleanup step tried and recorded; the failure that came first is the one raised. Cleanup steps that fail are each recorded as "no".
+- **What could not be removed stays visible.** `Allocations.leftovers()` lists it with its allocation and run (state `teardown_failed`).
+- **The manifest is written last, in one move.** A run never looks finished before its cleanup is on record. After a lost process, `reconcile(allocs, evidence)` tears down what is left and closes the run as `interrupted`: its receipt says nobody saw the browser and the server stop, so it can never verify.
+
 ## Stuck renderers
 
 A watchdog thread never touches the browser driver. It reads the heartbeats the server receives, and the renderer processes from `/proc`.

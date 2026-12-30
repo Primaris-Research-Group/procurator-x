@@ -311,6 +311,19 @@ def run_and_grade(svc, project, plan, plan_digest, case_id, base_sha, candidate_
     graders = graders if graders is not None else load_graders()
     case = next(c for c in plan['cases'] if c['id'] == case_id)
     recs = svc.run_case(project, plan, plan_digest, case_id, base_sha, candidate_sha, archives, {}, attempt, run_id=run_id, clock_origin=clock_origin)
+    return _grade_records(svc, plan, plan_digest, case, recs, base_sha, candidate_sha, attempt, graders)
+
+
+def replay_grader(svc, graders=None):
+    """L02A: what lab_service.Replays grades with: grade(plan, replay, records) -> {'envelopes', 'grades'} by target."""
+    def grade_replay(plan, r, recs):
+        case = next(c for c in plan['cases'] if c['id'] == r['case_id'])
+        envs, grades = _grade_records(svc, plan, r['plan'], case, recs, r['base'], r['candidate'], r['attempt'], graders if graders is not None else load_graders())
+        return {'envelopes': envs, 'grades': grades}
+    return grade_replay
+
+
+def _grade_records(svc, plan, plan_digest, case, recs, base_sha, candidate_sha, attempt, graders):
     envs, grades = {}, {}
     for t, rec in recs.items():
         g = grade(case, graders.get(case['grader']['id']), files_of(rec, svc.artifacts)) if rec['status'] == 'ran' else None

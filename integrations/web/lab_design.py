@@ -458,6 +458,8 @@ class DesignSession:
         if rec['reservation'] and not rec['responses']:
             self.store.release(self.project, rec['reservation'], reason='no provider answer (%s)' % rec['status'])
             note('released %s' % rec['reservation'])
+        elif rec['reservation']:                             # S06: no more calls; what the session did not use is given back now, not after its first answer
+            self.store.settle(self.project, rec['reservation'], 'design session %s: %s' % (rec['id'], rec['status']))
         rec['finished_at'] = self.now()
         return self._save(rec, log)
 
@@ -466,7 +468,7 @@ class DesignSession:
             return
         u = out['usage']
         usd = round(u['input_tokens'] / 1e6 * float(self.config['usd_per_mtok_in']) + u['output_tokens'] / 1e6 * float(self.config['usd_per_mtok_out']), 6)
-        self.store.usage(self.project, 'gemini:%s' % out['id'], usd, 'gemini', reservation_id=rec['reservation'])
+        self.store.usage(self.project, 'gemini:%s' % out['id'], usd, 'gemini', reservation_id=rec['reservation'], final=False)
 
     def _save(self, rec, log):
         rec['log'] = log

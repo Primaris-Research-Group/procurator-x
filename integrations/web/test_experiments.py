@@ -182,6 +182,76 @@ class Ledger(Base):
         self.assertIn('drop-items', {t['hypothesis'] for t in trials}, 'discarded hypotheses\' trials are kept and paid for too')
 
 
+class Allowance(Base):
+    """Packet S06: what an experiment has not spent stays its own until it is over."""
+
+    def compete(self, usd):
+        """Another work item asks for money, in the middle. True when it got it."""
+        n = self.store.state(P)['revision']
+        try:
+            self.store.run(P, 'budget.reserve', {'reservation_id': 'other-%d' % n, 'work_id': 'w-other', 'category': 'runner', 'units': round(usd / 0.1)}, 'controller', 'controller')
+        except PS.StoreError:
+            return False
+        self.store.release(P, 'other-%d' % n)
+        return True
+
+    def setUp(self):
+        super().setUp()
+        self.store.run(P, 'budget.set', {'ceiling_usd': 25, 'prices': {'runner': {'unit': 'minute', 'usd': 0.1}}, 'max_units': {'runner': 1000}}, *OWNER)
+        self.store.run(P, 'work.add', {'item': {'id': 'w-other', 'goal_id': 'g', 'kind': 'implementation', 'title': 'other', 'write_paths': ['api/']}}, 'controller', 'controller')
+
+    def test_no_trial_frees_what_the_next_ones_need(self):
+        seen = []
+
+        def look(n):
+            m = PS.money(self.store.state(P))
+            seen.append((round(m['spent'] + m['reserved'], 6), self.compete(23), self.compete(5), self.compete(5.2)))
+        self.runner.hook = look
+        eid = self.declare()
+        self.assertEqual(self.x.run(eid), 'CONFIRMED')
+        look(0)                                              # waiting for the retest: still its own
+        self.assertEqual(set(seen), {(20.0, False, True, False)}, 'at every trial: $20 is spent or held, $5 is free')
+        self.runner.hook = None
+        self.assertEqual(self.x.retest(eid, BETTER), 'PROMOTED')
+        m, r = PS.money(self.store.state(P)), self.store.state(P)['reservations']['xr-' + eid[2:]]
+        self.assertEqual((m['reserved'], r['status']), (0.0, 'settled'))
+        self.assertAlmostEqual(r['unused_usd'], 20 - self.x.report(eid)['spent_usd'], 6)
+        self.assertAlmostEqual(m['available'], 25 - self.x.report(eid)['spent_usd'], 6)
+        self.assertEqual(PS.unreconciled(self.store.state(P)), {})
+
+    def test_every_way_it_ends_gives_the_rest_back_once(self):
+        for kw, want in (({'spend_limit_usd': 1.0}, 'BUDGET_EXHAUSTED'), ({'hypotheses': [{'id': 'noop', 'revision': NOOP, 'description': 'n'}]}, 'NO_EFFECT'),
+                         ({'hypotheses': [{'id': 'silent', 'revision': SILENT, 'description': 's'}]}, 'MISSING_MEASUREMENT')):
+            eid = self.declare(**kw)
+            self.assertEqual(self.x.run(eid), want)
+            self.assertEqual(PS.money(self.store.state(P))['reserved'], 0.0, want)
+            rev = self.store.state(P)['revision']
+            self.assertEqual((self.x.run(eid), self.store.state(P)['revision']), (want, rev), 'asked again, nothing changes')
+
+    def test_cancelled_while_it_waits_for_its_retest_it_is_over(self):
+        eid = self.declare()
+        self.x.run(eid)
+        self.assertGreater(PS.money(self.store.state(P))['reserved'], 0)
+        self.x.cancel(eid, 'owner')
+        self.assertEqual((self.x.report(eid)['result'], PS.money(self.store.state(P))['reserved']), ('CANCELLED', 0.0))
+
+    def test_a_process_lost_between_the_result_and_the_settling(self):
+        eid = self.declare(spend_limit_usd=1.0)
+        real, self.x._settle = self.x._settle, lambda e: (_ for _ in ()).throw(SystemExit('lost'))
+        with self.assertRaises(SystemExit):
+            self.x.run(eid)
+        self.x._settle = real
+        self.assertGreater(PS.money(self.store.state(P))['reserved'], 0, 'held, not lost')
+        self.assertEqual(self.x.run(eid), 'BUDGET_EXHAUSTED')
+        self.assertEqual(PS.money(self.store.state(P))['reserved'], 0.0)
+
+    def test_whole_minutes_below_the_limit_are_the_limit(self):
+        eid = self.declare(spend_limit_usd=1.05)             # $1.05 at $0.10 a minute: ten minutes are held, $1.00
+        self.assertEqual(self.x.run(eid), 'BUDGET_EXHAUSTED')
+        r = self.store.state(P)['reservations']['xr-' + eid[2:]]
+        self.assertEqual((r['bound_usd'], r['overrun']), (1.0, False))
+
+
 class Stops(Base):
     def test_budget_plateau_missing_and_cancel_are_distinct_results(self):
         out = {}

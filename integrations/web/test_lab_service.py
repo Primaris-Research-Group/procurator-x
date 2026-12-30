@@ -430,6 +430,397 @@ class PoolAdapter(Base):
             self.prov.list()
 
 
+class Queue(Base):
+    """Packet L02A: a replay is asked for once and recovered after an interruption. Every "crash" ends the process there: nothing of it
+    runs any more, and another service on the same ledger and pool goes on."""
+
+    def setUp(self):
+        super().setUp()
+        self.graded = []
+        self.rep = self.replays()
+
+    def replays(self, pool=None, ledger=None):
+        def grade(plan, r, recs):
+            self.graded.append((r['id'], r['attempt']))
+            return {t: {'status': 'passed', 'exit': x['exit'], 'cleanup': x['cleanup']} for t, x in recs.items()}
+        return S.Replays(self.service(pool or self.pool, ledger), grade)
+
+    def ask(self, rep=None, run='run-1', **kw):
+        a = dict(project='cart', run=run, plan=PLAN, plan_digest=DIGEST, case_id='lost-ack', base=BASE, candidate=CAND, archives=ARCHIVES, fixtures=FIXTURES)
+        a.update(kw)
+        return (rep or self.rep).enqueue(**a)
+
+    def ops(self, op, pool=None):
+        return [c for c in (pool or self.pool).calls if c[0] == op]
+
+    def late(self):
+        self.clock.t += 3600
+
+    # 1. asked once
+    def test_the_same_request_is_one_replay_however_often_it_is_asked(self):
+        first = self.ask()
+        again = self.ask()                                    # the answer to the first never came
+        self.assertEqual((first['new'], again['new'], again['id']), (True, False, first['id']))
+        out, go = [], threading.Barrier(5)
+
+        def one():
+            rep = self.replays()
+            go.wait()
+            out.append(self.ask(rep, run='run-2')['new'])
+        ts = [threading.Thread(target=one) for _ in range(5)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(sorted(out), [False] * 4 + [True])
+        self.assertEqual(len(self.rep.all()), 2)
+        done = self.rep.work(first['id'], 'w1')
+        self.assertEqual((done['state'], self.ask()['state'], self.ask()['new']), ('done', 'done', False), 'asked again when it is over: its result')
+        self.assertEqual(len(self.ops('provision')), 2, 'one lab for the base, one for the candidate')
+
+    def test_everything_that_decides_the_outcome_is_in_the_id(self):
+        first, seen = self.ask(), set()
+        seen.add(first['id'])
+        other = tar({'app/cart.py': b'# another\n'})
+        for kw in (dict(project='shop'), dict(run='run-9'), dict(base='d' * 40), dict(candidate='d' * 40), dict(case_id='edit-remove'), dict(archives=dict(ARCHIVES, base=other)),
+                   dict(archives=dict(ARCHIVES, candidate=other)), dict(fixtures={}), dict(fixtures={'catalog.json': b'{}'}), dict(timeout_s=60), dict(repetition=2)):
+            seen.add(self.ask(**kw)['id'])
+        self.assertEqual(len(seen), 12)
+        env = first['request']['environment']
+        case = next(c for c in PLAN['cases'] if c['id'] == 'lost-ack')
+        self.assertEqual((env['image'], env['driver'], env['grader']), (IMAGE, case['driver'], case['grader']))
+        plan = copy.deepcopy(PLAN)
+        plan['template']['image'] = 'sha256:' + '9' * 64
+        with self.assertRaisesRegex(S.LabBlocked, 'not the one its digest names'):
+            self.ask(plan=plan)
+
+    def test_a_repetition_on_purpose_has_its_own_id_and_its_parent(self):
+        with self.assertRaisesRegex(S.LabBlocked, 'never asked for'):
+            self.ask(repetition=2)
+        first = self.ask()
+        second = self.ask(repetition=2)
+        self.assertEqual((second['parent'], second['repetition'], second['new'], self.ask(repetition=2)['new']), (first['id'], 2, True, False))
+        a, b = self.rep.work(first['id'], 'w'), self.rep.work(second['id'], 'w')
+        self.assertNotEqual(a['result']['attempt'], b['result']['attempt'])
+        labs = [x['lab_id'] for r in (a, b) for x in r['result']['records'].values()]
+        self.assertEqual(len(set(labs)), 4, 'fresh labs each time')
+
+    def test_what_may_not_enter_a_lab_is_refused_before_it_is_kept(self):
+        for kw, why in ((dict(archives=dict(ARCHIVES, base=tar({'.env': b'X=1'}))), 'credential file'), (dict(archives={'base': SOURCE}), 'source archives'),
+                        (dict(fixtures={'../x': b''}), 'plain name'), (dict(case_id='restart'), 'no enabled case'), (dict(base='main'), '40-hex')):
+            with self.assertRaisesRegex(S.LabBlocked, why):
+                self.ask(**kw)
+        self.assertEqual(self.rep.all(), []); self.assertFalse(os.path.exists(self.rep.inputs))
+
+    # one worker at a time
+    def test_one_try_at_a_time_and_one_lab_per_target(self):
+        r = self.ask()
+        seen = []
+
+        def meanwhile(lab, job):
+            seen.append((self.replays().work(r['id'], 'w2')['worker'], sorted(a['target'] for a in self.svc.allocations(S.ACTIVE))))
+        self.pool.on_run = meanwhile
+        self.assertEqual(self.rep.work(r['id'], 'w1')['state'], 'done')
+        self.assertEqual(seen, [('w1', ['base', 'candidate'])] * 2, 'a second worker gets nothing to do')
+        self.pool.on_run = None
+        r = self.ask(run='threads')
+        out, go = [], threading.Barrier(4)
+
+        def one(i):
+            rep = self.replays()
+            go.wait()
+            out.append(rep.work(r['id'], 'w%d' % i)['state'])
+        n = len(self.ops('provision'))
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(4)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual((self.rep.get(r['id'])['state'], len(self.ops('provision')) - n, self.live()), ('done', 2, []), out)
+
+    # 2. a process that ends anywhere
+    STEPS = ('provision-base', 'provision-unrecorded', 'provision-candidate', 'run-base', 'collect-base', 'run-candidate',
+             'collect-candidate', 'teardown-base', 'teardown-candidate', 'grade')
+
+    def crash(self, rid, step, rep=None):
+        with self.assertRaises((S._Crash, SystemExit)):
+            (rep or self.rep).work(rid, 'w1', _crash=step)
+
+    def test_a_restart_at_every_step_ends_with_one_result_and_no_lab(self):
+        for step in self.STEPS:
+            with self.subTest(step):
+                r = self.ask(run='at-' + step)
+                self.pool.calls.clear(); self.graded.clear()
+                self.crash(r['id'], step)
+                before = len(self.ops('provision'))
+                new = self.replays()
+                self.assertEqual(new.work(r['id'], 'w2')['worker'], 'w1', 'its worker may still be there: not touched before its lease is over')
+                self.assertEqual(len(self.ops('provision')), before)
+                self.late()
+                got = new.work(r['id'], 'w2')
+                self.assertEqual((got['state'], self.live()), ('done', []), got)
+                self.assertEqual({t: g['cleanup'] for t, g in got['result']['graded'].items()}, {'base': 'done', 'candidate': 'done'})
+                kept = step in ('collect-candidate', 'teardown-base', 'teardown-candidate', 'grade')
+                before = {'run-base': 1, 'collect-base': 1, 'run-candidate': 2}.get(step, 0)          # runs of the lost try, on top of the two that count
+                self.assertEqual(len(self.ops('run')), 2 if kept else 2 + before, 'what was collected is never run again' if kept else step)
+                self.assertEqual((got['tries'], [t['outcome'] for t in got['history']][-1]), (1 if kept else 2, 'finished'))
+                self.assertEqual({a['state'] for a in new.allocations(got)}, {'destroyed'})
+                live, most = set(), 0                          # never two labs for one target at a time, seen from the pool
+                for op, x in ((c[0], c[1]) for c in self.pool.calls if c[0] in ('provision', 'destroy')):
+                    live = live | {x} if op == 'provision' else live - {self.pool.labs[x]['key']}
+                    most = max(most, len(live))
+                self.assertEqual((most, live), (2, set()))
+
+    def test_a_crash_right_after_it_was_asked_for(self):
+        with self.assertRaises(S._Crash):
+            self.ask(_crash='enqueue')
+        rep = self.replays()
+        r = rep.all(('queued',))[0]
+        self.assertEqual((self.ask(rep)['new'], rep.work(r['id'], 'w2')['state']), (False, 'done'), 'its inputs were kept before it was')
+
+    def test_a_lab_whose_answer_was_lost_is_found_and_used(self):
+        real = self.pool.provision
+
+        def lost(key, request):
+            real(key, request)
+            self.pool.provision = real
+            raise S.ProviderUnavailable('the answer never came')
+        self.pool.provision = lost
+        r = self.rep.work(self.ask()['id'], 'w')
+        self.assertEqual((r['state'], r['tries'], len(self.ops('provision')), self.live()), ('done', 1, 2, []), 'not ordered twice')
+        self.assertIn('found by its key', [m['note'] for m in self.svc.moves(r['result']['records']['base']['allocation'])][1])
+
+    def test_when_the_pool_cannot_say_nothing_new_is_dispatched(self):
+        real = (self.pool.provision, self.pool.list)
+
+        def lost(key, request):
+            real[0](key, request)
+            raise S.ProviderUnavailable('the answer never came')
+
+        def mute():
+            raise S.ProviderUnavailable('no answer')
+        self.pool.provision, self.pool.list = lost, mute
+        rid = self.ask()['id']
+        r = self.rep.work(rid, 'w')
+        self.assertEqual((r['state'], r['kind']), ('blocked', 'ambiguous')); self.assertIn('Run the sweep', r['next_action'])
+        n = len(self.ops('provision'))
+        self.assertEqual(self.rep.work(rid, 'w')['state'], 'blocked')
+        self.assertEqual(self.rep.resume(rid)['state'], 'queued')
+        self.assertEqual(self.rep.work(rid, 'w')['state'], 'blocked', 'resumed too early: still nobody knows')
+        self.assertEqual(len(self.ops('provision')), n, 'and no second lab')
+        self.pool.provision, self.pool.list = real
+        self.assertEqual(self.live(), ['fake-003'])
+        self.svc.sweep()
+        self.assertEqual(self.live(), [])
+        self.rep.resume(rid)
+        self.assertEqual((self.rep.work(rid, 'w')['state'], self.live()), ('done', []))
+
+    def test_interrupted_and_the_pool_is_silent_or_names_another_lab(self):
+        rid = self.ask()['id']
+        self.crash(rid, 'run-base')
+        self.late()
+        real, n = self.pool.list, len(self.ops('provision'))
+        self.pool.list = lambda: (_ for _ in ()).throw(S.ProviderUnavailable('no answer'))
+        r = self.rep.work(rid, 'w2')
+        self.assertEqual((r['state'], r['kind']), ('blocked', 'ambiguous')); self.assertIn('Interrupted at step run', r['reason'])
+        self.pool.list = lambda: [dict(x, lab_id='fake-999') for x in real()]
+        self.rep.resume(rid)
+        r = self.rep.work(rid, 'w2')
+        self.assertEqual((r['state'], r['kind']), ('blocked', 'ambiguous')); self.assertIn('names lab fake-999', r['reason'])
+        self.assertTrue(self.svc.alerts(open_only=True))
+        self.assertEqual(len(self.ops('provision')), n)
+        self.pool.list = real
+        self.rep.resume(rid)
+        self.assertEqual((self.rep.work(rid, 'w2')['state'], self.live()), ('done', []))
+
+    def test_a_slow_worker_that_was_replaced_changes_nothing(self):
+        rid = self.ask()['id']
+        slow, out = self.replays(), {}
+
+        def overtaken(lab, job):
+            self.pool.on_run = None
+            self.late()                                       # it hangs in here past its lease; another takes over and finishes
+            out['new'] = self.rep.work(rid, 'w2')
+        self.pool.on_run = overtaken
+        got = slow.work(rid, 'w1')
+        self.assertEqual((out['new']['state'], got['state'], got['result'] == out['new']['result']), ('done', 'done', True))
+        self.assertEqual((len(self.graded), self.live(), [t['worker'] for t in got['history']]), (1, [], ['w1', 'w2']))
+
+    # 3. stopping, and what it cost
+    def test_cancelled_expired_and_superseded_do_no_more_work(self):
+        r = self.ask()
+        self.pool.on_run = lambda lab, job: self.replays().cancel(r['id'], 'the owner')
+        got = self.rep.work(r['id'], 'w')
+        self.assertEqual((got['state'], got['reason'], self.live(), len(self.ops('run'))), ('cancelled', 'cancelled by the owner', [], 1))
+        self.assertEqual((self.rep.work(r['id'], 'w')['state'], len(self.ops('run'))), ('cancelled', 1))
+        self.pool.on_run = None
+        r = self.ask(run='slow', ttl_s=600)
+        self.clock.t += 601
+        n = len(self.ops('provision'))
+        got = self.rep.work(r['id'], 'w')
+        self.assertEqual((got['state'], len(self.ops('provision'))), ('expired', n)); self.assertIn('fresh repetition', got['next_action'])
+        r = self.ask(run='slow-2', ttl_s=600)
+        self.pool.on_run = lambda lab, job: setattr(self.clock, 't', self.clock.t + 601)
+        self.assertEqual((self.rep.work(r['id'], 'w')['state'], self.live()), ('expired', []), 'in the middle too')
+
+    def test_other_commits_stop_the_old_ones_and_keep_what_they_found(self):
+        new = 'e' * 40
+        done, waiting, other = self.ask(), self.ask(case_id='edit-remove'), self.ask(run='run-2')
+        result = self.rep.work(done['id'], 'w')['result']
+        self.pool.on_run = lambda lab, job: self.replays().supersede('cart', 'run-1', BASE, new)
+        got = self.rep.work(waiting['id'], 'w')
+        self.assertEqual((got['state'], self.live()), ('superseded', [])); self.assertIn('the run moved to candidate eeeeeeeeeeee', got['reason'])
+        d = self.rep.get(done['id'])
+        self.assertEqual((d['state'], d['result']), ('done', result)); self.assertIn('the run moved', d['stale'])
+        self.assertEqual((self.rep.get(other['id'])['state'], self.rep.get(other['id'])['stale']), ('queued', None), 'another run is none of its business')
+        with self.assertRaisesRegex(S.LabBlocked, 'nothing is replayed for cccccccccccc'):
+            self.ask(repetition=2)
+        self.pool.on_run = None
+        self.assertEqual(self.rep.work(self.ask(candidate=new)['id'], 'w')['state'], 'done')
+        self.rep.supersede('cart', 'run-1', BASE, CAND)       # and back: the evidence is for exactly these commits
+        self.assertIsNone(self.rep.get(done['id'])['stale'])
+
+    def test_every_lab_is_accounted_for_also_those_that_gave_nothing(self):
+        rid = self.ask()['id']
+        self.crash(rid, 'run-base')
+        u = self.rep.usage(rid)
+        self.assertEqual((u['labs'], len(u['open'])), (2, 2))
+        self.late()
+        self.assertGreaterEqual(self.rep.usage(rid)['seconds'], 7200, 'two forgotten labs run on, and it shows')
+        self.rep.work(rid, 'w2')
+        u = self.rep.usage(rid)
+        self.assertEqual((u['labs'], u['open']), (4, []))
+        self.late()
+        self.assertEqual(self.rep.usage(rid), u, 'and it ends when they do')
+
+    def test_tries_are_bounded_and_the_owner_is_told_what_next(self):
+        pool = S.FakePool()
+        ledger = os.path.join(self.td.name, 'bounded.sqlite3')
+        rep = self.replays(pool, ledger)
+        rep.svc.smoke(IMAGE); pool.calls.clear()
+        pool.runner = False                                   # every lab it makes is unusable
+        rid = self.ask(rep, max_tries=2)['id']
+        self.assertEqual([rep.work(rid, 'w')['state'] for _ in range(4)], ['queued', 'blocked', 'blocked', 'blocked'])
+        r = rep.get(rid)
+        self.assertEqual((len(self.ops('provision', pool)), r['tries'], r['kind']), (2, 2, 'lab'))
+        self.assertIn('2 tries, none finished', r['reason']); self.assertIn('runner is unavailable', r['reason']); self.assertIn('resume it for one more', r['next_action'])
+        pool.runner = True
+        rep.resume(rid)
+        self.assertEqual((rep.work(rid, 'w')['state'], pool.list()), ('done', []))
+        with self.assertRaisesRegex(S.LabBlocked, 'is done, not blocked'):
+            rep.resume(rid)
+
+    def test_no_room_costs_no_try_and_no_lab(self):
+        hold = [self.svc.allocate('cart', PLAN, DIGEST, 'edit-remove', t, s, 1)['id'] for t, s in (('base', BASE), ('candidate', CAND))][:PLAN['limits']['concurrent_labs'] - 1]
+        n = len(self.ops('provision'))
+        rid = self.ask()['id']
+        r = self.rep.work(rid, 'w')
+        self.assertEqual((r['state'], r['tries'], len(self.ops('provision'))), ('queued', 0, n)); self.assertIn('labs at once', r['reason'])
+        [self.svc.destroy(a['id']) for a in self.svc.allocations(S.ACTIVE)]
+        self.assertEqual(self.rep.work(rid, 'w')['state'], 'done'); self.assertTrue(hold)
+
+    # 4. never here instead
+    def test_a_missing_or_changed_input_blocks_and_earlier_evidence_stays(self):
+        first = self.rep.work(self.ask()['id'], 'w')
+        second = self.ask(repetition=2)
+        sha = second['request']['inputs']['candidate']
+        path = os.path.join(self.rep.inputs, sha)
+        n = len(self.ops('provision'))
+        for damage in (lambda: os.remove(path), lambda: Path(path).write_bytes(b'something else')):
+            damage()
+            r = self.rep.work(second['id'], 'w')
+            self.assertEqual((r['state'], r['kind'], r['tries'], len(self.ops('provision'))), ('blocked', 'input', 0, n)); self.assertIn('source archive', r['reason'])
+            self.rep.resume(second['id'])
+        self.assertEqual(self.rep.get(first['id'])['result'], first['result'])
+        self.assertTrue(all(self.rep._records(dict(first, attempt=first['result']['attempt']), PLAN)), 'and its bytes are there')
+        self.ask(repetition=2)                                # asked again: the archive is back
+        self.assertEqual(self.rep.work(second['id'], 'w')['state'], 'done')
+
+    def test_another_provider_or_none_blocks_and_nothing_runs_here(self):
+        rid = self.ask()['id']
+        nowhere = S.PoolProvider(os.path.join(self.td.name, 'no-such.sock'))
+        r = self.replays(nowhere).work(rid, 'w')
+        self.assertEqual((r['state'], r['kind']), ('blocked', 'setup')); self.assertIn('asked of fake; this service speaks to pool:pool', r['reason'])
+        self.assertEqual(self.ops('provision'), [])
+        rep = self.replays(nowhere)
+        with rep.svc._db() as db:
+            db.execute("INSERT OR REPLACE INTO smoke VALUES (?,?,?,?)", (nowhere.name, 0, 'passed', '{}'))
+        r = rep.work(self.ask(rep, run='nowhere')['id'], 'w')
+        self.assertEqual((r['state'], r['kind'], r['tries']), ('blocked', 'setup', 0)); self.assertIn('not reachable', r['reason'])
+
+    def test_a_ledger_that_cannot_be_read_is_not_started_anew(self):
+        self.ask()
+        bad = os.path.join(self.td.name, 'bad.sqlite3')
+        Path(bad).write_bytes(b'this was a ledger once, and now it is not. ' * 100)
+        before = Path(bad).read_bytes()
+        with self.assertRaisesRegex(S.LabBlocked, 'cannot be read .* Nothing is dispatched'):
+            self.service(self.pool, bad)
+        self.assertEqual(Path(bad).read_bytes(), before)
+        self.assertIn('cannot be read', json.loads(Path(bad + '.blocked.json').read_text())['blocked'])
+        Path(self.ledger).write_bytes(before)                 # and one that breaks while the service runs
+        for f in os.listdir(self.td.name):
+            if f.startswith('labs.sqlite3-'):
+                os.remove(os.path.join(self.td.name, f))
+        n = len(self.pool.calls)
+        with self.assertRaisesRegex(S.LabBlocked, 'cannot be read'):
+            self.rep.work('rpl-x', 'w')
+        self.assertEqual(len(self.pool.calls), n)
+
+    def test_a_grader_that_breaks_costs_no_new_lab(self):
+        def broken(plan, r, recs):
+            raise ValueError('no such grader')
+        rep = S.Replays(self.svc, broken)
+        rid = self.ask()['id']
+        r = rep.work(rid, 'w')
+        self.assertEqual((r['state'], r['kind'], self.live()), ('blocked', 'grade', []))
+        n = len(self.ops('provision'))
+        self.rep.resume(rid)
+        self.assertEqual((self.rep.work(rid, 'w')['state'], len(self.ops('provision'))), ('done', n))
+
+    def test_the_command_line_shows_each_replay_and_what_to_do(self):
+        a, b = self.ask()['id'], self.ask(run='run-2')['id']
+        self.rep.work(a, 'w')
+        self.crash(b, 'run-base')
+        os.remove(os.path.join(self.rep.inputs, self.rep.get(b)['request']['inputs']['candidate']))
+        self.late(); self.rep.work(b, 'w2')
+        r = subprocess.run([sys.executable, str(HERE / 'lab_service.py'), self.ledger, 'replays'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('%s  done  lost-ack on cccccccccccc of bbbbbbbbbbbb, repetition 1, 1 of 3 tries, 2 lab(s)' % a, r.stdout)
+        self.assertIn('%s  blocked' % b, r.stdout); self.assertIn('next: Ask for the same replay again', r.stdout)
+
+
+class QueueOverTheAdapter(PoolAdapter):
+    """L02A over the pool protocol v1: a real socket, and a wire that loses answers."""
+
+    def test_a_case_through_the_pool_adapter(self):
+        pass
+
+    def test_bad_replies_and_unknown_operations(self):
+        pass
+
+    def test_lost_answers_on_the_wire(self):
+        svc = self.service(self.prov)
+        self.assertEqual(svc.smoke(IMAGE)['status'], 'passed')
+        rep, real, lose = S.Replays(svc), self.prov._call, {'provision': 1, 'run': 1, 'destroy': 1}
+
+        def wire(op, **args):
+            out = real(op, **args)                            # it was done
+            if lose.get(op):
+                lose[op] -= 1
+                raise S.ProviderUnavailable('The lab pool adapter did not answer: timed out')
+            return out
+        self.prov._call = wire
+        rid = rep.enqueue('cart', 'run-1', PLAN, DIGEST, 'lost-ack', BASE, CAND, ARCHIVES, FIXTURES)['id']
+        states = []
+        for _ in range(8):
+            r = rep.work(rid, 'w')
+            states.append(r['state'])
+            if r['state'] == 'done':
+                break
+            if r['state'] == 'blocked':                       # the destroy that got no answer: quarantined until it is seen gone
+                self.assertEqual(r['kind'], 'ambiguous')
+                svc.sweep(); rep.resume(rid)
+        self.assertEqual((r['state'], self.server.pool.list()), ('done', []), states)
+        self.assertEqual(sum(lose.values()), 0)
+        made = [x['args']['key'] for x in self.server.seen if x['op'] == 'provision' and 'smoke' not in x['args']['key']]
+        self.assertEqual(len(made), len(set(made)), 'no key was ordered twice')
+        self.assertTrue(all(a['state'] in ('destroyed', 'refused') for a in rep.allocations(rep.get(rid))))
+
+
 class Archive(unittest.TestCase):
     def test_git_archive_of_one_commit(self):
         with tempfile.TemporaryDirectory() as td:

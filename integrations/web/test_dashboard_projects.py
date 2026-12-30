@@ -219,6 +219,17 @@ class Actions(Base):
         self.assertEqual(sum(1 for o in outs if o.get('ok') and not o.get('already')), 1, outs)
         self.assertTrue(all(o.get('ok') for o in outs), 'every click gets an answer: reserved, or already reserved')
 
+    def test_a_charge_that_needs_a_look_is_shown_and_stops_a_new_replay(self):
+        self.enroll()
+        first = self.post('replay', {'run': 'r-fail', 'case': 'double-add', 'expected_revision': self.rev()}, rid='req-late-1')[1]
+        self.store.release(P, first['reservation_id'], 'never started')
+        self.store.usage(P, 'runner:late-1', 0.5, 'runner', reservation_id=first['reservation_id'])      # S06: and then its bill came
+        out = self.post('replay', {'run': 'r-fix', 'case': 'remove', 'expected_revision': self.rev()}, rid='req-late-2')[1]
+        self.assertEqual((out['ok'], out['error']), (False, 'A charge waits to be reconciled: no replay is reserved until then.'))
+        self.assertIn('Charge runner:late-1 is late: no new work starts until it is reconciled.', self.page())
+        self.store.reconcile(P, 'runner:late-1', 'seen')
+        self.assertTrue(self.post('replay', {'run': 'r-fix', 'case': 'remove', 'expected_revision': self.rev()}, rid='req-late-3')[1]['ok'])
+
     def test_a_stale_page_or_decision_asks_for_a_refresh(self):
         self.enroll()
         html = self.page()

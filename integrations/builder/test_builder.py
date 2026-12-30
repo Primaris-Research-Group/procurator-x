@@ -34,17 +34,24 @@ if a[:1] == ['api'] and os.environ.get('FAKE_CI') and ('/check-runs?' in a[1] or
         if ci == 'no-rerun': sys.stderr.write('gh: Resource not accessible (HTTP 403)'); sys.exit(1)
         open(rerun, 'w').write('1'); sys.exit(0)
     if a[1].endswith('/logs'):
+        if a[1].endswith('/jobs/4/logs'):               # the base commit's failure in 'base-other': another test than the candidate's
+            print('2026-12-26T10:00:00.0000000Z FAIL: test_old (test_ci.Ci)\n2026-12-26T10:00:00.0000000Z ' + '-' * 70 + '\n2026-12-26T10:00:00.0000000Z AssertionError: old\n2026-12-26T10:00:00.0000000Z Ran 3 tests in 0.1s\n2026-12-26T10:00:00.0000000Z FAILED (failures=1)'); sys.exit(0)
         print('2026-12-26T10:00:00.0000000Z ' + '=' * 70 + '\n2026-12-26T10:00:00.0000000Z FAIL: test_bye (test_ci.Ci)\n2026-12-26T10:00:00.0000000Z ' + '-' * 70 +
               '\n2026-12-26T10:00:00.0000000Z Traceback (most recent call last):\n2026-12-26T10:00:00.0000000Z AssertionError: src/bye.txt is missing\n'
               '2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z ' + '-' * 70 + '\n2026-12-26T10:00:00.0000000Z Ran 3 tests in 0.1s\n2026-12-26T10:00:00.0000000Z \n2026-12-26T10:00:00.0000000Z FAILED (failures=1)'); sys.exit(0)
     sha = a[1].split('/commits/')[1].split('/')[0] if '/commits/' in a[1] else ''
     git = lambda *x: subprocess.run(['git', '--git-dir', os.environ['FAKE_REMOTE']] + list(x), capture_output=True, text=True)
     start, good = git('rev-parse', 'main').stdout.strip() == sha, git('cat-file', '-e', sha + ':src/bye.txt').returncode == 0
-    row = lambda i, name, end, status='completed': {'id': i, 'name': name, 'status': status, 'conclusion': end, 'app': {'slug': 'github-actions'}}
+    row = lambda i, name, end, status='completed', app='github-actions', suite=1: {'id': i, 'name': name, 'status': status, 'conclusion': end, 'app': {'slug': app},
+                                                                                   'check_suite': {'id': suite}, 'head_sha': sha}
     rows = [row(1, 'lint', 'success')]
+    if ci in ('other-app', 'other-app-never'):         # 1.8.11 (T8): another app reports a check of the same name, and it is green
+        rows += [row(2, 'full suite', 'success' if start or (good and ci == 'other-app') else 'failure'), row(9, 'full suite', 'success', app='ci-b', suite=2)]
+    if ci == 'base-other':                             # a check that fails on the base too, but there for another test (see /logs below)
+        rows.append(row(4 if start else 5, 'old check', 'failure'))
     if ci in ('real', 'no-rerun'): rows.append(row(2, 'full suite', 'success' if start or good else 'failure'))
     if ci == 'never': rows.append(row(2, 'full suite', 'success' if start else 'failure'))
-    if ci == 'flaky': rows.append(row(3, 'windows', 'success') if start or os.path.exists(rerun) else row(2, 'windows', 'failure'))
+    if ci == 'flaky': rows += [row(3, 'windows', 'success')] if start else [row(2, 'windows', 'failure')] + ([row(3, 'windows', 'success')] if os.path.exists(rerun) else [])
     if ci == 'slow': rows.append(row(2, 'full suite', None, 'in_progress'))
     if ci == 'base': rows.append(row(2, 'old check', 'failure'))      # it failed before the run touched anything
     print(json.dumps({'total_count': len(rows), 'check_runs': rows})); sys.exit(0)
@@ -60,6 +67,8 @@ if a[:1] == ['api'] and len(a) > 3 and a[1:3] == ['-X', 'GET'] and a[3].endswith
     seen = json.load(open(prs)) if os.path.exists(prs) else {}
     head = [x for x in a if x.startswith('head=')][0].split(':', 1)[1]
     print(seen.get(head, '')); sys.exit(0)
+if a[:1] == ['api'] and ('/check-runs?' in a[1] or '/actions/' in a[1]):   # FAKE_CI is not set: this sign-in may not read checks
+    sys.stderr.write('gh: Not Found (HTTP 404)'); sys.exit(1)
 sys.exit(3)
 '''
 
@@ -76,6 +85,10 @@ if ('--permission-mode' in sys.argv and 'default' in sys.argv) or 'read-only' in
     n = len([l for l in open(os.environ['FAKE_LOG']) if l.startswith('["review"')])
     verdict = {'verdict': 'request_changes' if (os.environ.get('FAKE_REVIEW') == 'strict' and n == 1) else 'approve',
                'summary': 'Looks fine.' if n > 1 or os.environ.get('FAKE_REVIEW') != 'strict' else 'Add a trailing comment.', 'issues': [] if n > 1 or os.environ.get('FAKE_REVIEW') != 'strict' else [{'severity': 'low', 'file': 'src/hello.txt', 'text': 'Mark it reviewed.'}]}
+    if os.environ.get('FAKE_REVIEW') == 'reads':      # 1.8.11: it asks for changes only when the fault is in what it was given
+        said = ' '.join(sys.argv); hit = 'PLANTED' in said
+        open(os.environ['FAKE_LOG'], 'a').write(json.dumps(['review-saw', [x for x in ('THIS IS PART', 'WAS READ IN') if x in said], hit]) + '\n')
+        verdict = {'verdict': 'request_changes' if hit else 'approve', 'summary': 'A fault.' if hit else 'Read it.', 'issues': [{'severity': 'high', 'file': 'src/big.txt', 'text': 'It says PLANTED.'}] if hit else []}
     last = [sys.argv[i + 1] for i, x in enumerate(sys.argv) if x == '--output-last-message']
     if last: open(last[0], 'w').write(json.dumps(verdict))
     else: print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Here is my review: ' + json.dumps(verdict), 'total_cost_usd': 0.01}))
@@ -161,6 +174,14 @@ if mode == 'json-codex':
     emit({'type': 'item.completed', 'item': {'type': 'file_change', 'changes': [{'path': 'src/hello.txt'}]}})
 if mode == 'ok':
     os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n'); write_check()
+if mode == 'accent':
+    os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n'); write_check(); open('src/gu\u00eda.md', 'w').write('hola\n')
+if mode in ('big', 'hidden', 'hidden-key'):        # 1.8.11: a fault far down a big change, or in a file git was told to call binary
+    os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n'); write_check()
+    if mode == 'big': open('src/big.txt', 'w').write(''.join('line %05d of a long file\n' % i for i in range(6000)) + 'PLANTED\n')
+    else:
+        open('src/.gitattributes', 'w').write('*.txt -diff\n')
+        open('src/big.txt', 'w').write('PLANTED\n' if mode == 'hidden' else 'key = "sk-ant-' + 'A' * 40 + '"\n')
 if mode == 'newgoal':                              # S08: a different goal; its own check 01 fails until the goal holds
     os.makedirs('src', exist_ok=True); open('src/hello.txt', 'w').write('hello from the agent\n')
     open(checks_dir() + '/01-z-says-bonjour.sh', 'w').write('#!/bin/sh\ngrep -q bonjour src/hello.txt || { echo "no bonjour"; exit 1; }\n')
@@ -419,6 +440,66 @@ class BuilderTest(unittest.TestCase):
         # S08: the pull request names which script answered which item, by its digest (Core's relay keeps only the outcome)
         self.assertRegex(body, r'Acceptance scripts \(this build only, `\.procurator/checks/%s/`, worker %s\): #1 `01-hello-exists\.sh` sha256 [0-9a-f]{12}; '
                                r'#2 `02-says-hola\.sh` sha256 [0-9a-f]{12}\.' % (i, re.escape(load_worker().VERSION)))
+
+    def test_a_fault_at_the_end_of_a_big_change_is_found(self):
+        """1.8.11: 150,000 characters with the fault in the last line. Until then the review approved what it had not read."""
+        for i, agent in (('a' * 16, 'claude'), ('b' * 16, 'codex')):
+            with self.subTest(agent):
+                if os.path.exists(self.t('calls.log')): os.remove(self.t('calls.log'))
+                self.queue(i, review=agent)
+                out = self.worker('once', mode='big', FAKE_REVIEW='reads')
+                self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+                v = self.report(i)['verification']
+                self.assertEqual(v['review']['verdict'], 'request_changes', v); self.assertFalse(v['passed'])
+                saw = [json.loads(l) for l in open(self.t('calls.log')) if l.startswith('["review-saw"')]
+                self.assertEqual([s[2] for s in saw[:3]], [False, False, True], 'the third part has it'); self.assertEqual(saw[0][1], ['THIS IS PART'])
+
+    def test_a_file_that_git_was_told_to_call_binary_is_reviewed_and_searched_for_keys(self):
+        i = self.queue('a' * 16, review='claude')
+        self.worker('once', mode='hidden', FAKE_REVIEW='reads')
+        self.assertEqual(self.report(i)['verification']['review']['verdict'], 'request_changes')
+        i = self.queue('b' * 16, review='off')
+        self.worker('once', mode='hidden-key')
+        r = self.report(i)
+        self.assertEqual(r['status'], 'failed'); self.assertIn('a line that looks like a key or token was added', r['message'])
+
+    def relay_that(self, body):
+        """The real relay behind a script that can refuse or be away."""
+        with open(self.t('relay.py'), 'w') as f:
+            f.write("import json, os, subprocess, sys\ndata = sys.stdin.read(); d = json.loads(data or '{}'); say = sys.argv[3:]\n" + body +
+                    "\nr = subprocess.run([sys.executable, %r] + sys.argv[1:], input=data, text=True)\nsys.exit(r.returncode)\n" % RELAY)
+        self.cfg['relay'][1] = self.t('relay.py')
+        with open(self.t('builder', 'config.json'), 'w') as f:
+            json.dump(self.cfg, f)
+
+    def test_a_result_that_did_not_arrive_is_sent_again(self):
+        """1.8.11: the server was being updated in the minute the build ended. The result was a line in the builder's log and nothing else."""
+        self.relay_that("if say[0] == 'report' and d.get('status') == 'done' and os.path.exists(%r): sys.exit(255)" % self.t('away'))
+        open(self.t('away'), 'w').close()
+        i = self.queue(review='off')
+        self.worker('once')
+        self.assertNotEqual(self.report(i)['status'], 'done'); self.assertEqual(os.listdir(self.t('builder', 'unsent')), [i + '.json'])
+        os.remove(self.t('away'))
+        self.worker('once')
+        r = self.report(i)
+        self.assertEqual((r['status'], r['pr_url']), ('done', 'https://github.com/example-user/demo/pull/7')); self.assertTrue(r['verification']['passed'])
+        self.assertEqual(os.listdir(self.t('builder', 'unsent')), [])
+
+    def test_a_result_the_server_refuses_arrives_without_its_details(self):
+        self.relay_that("if say[0] == 'report' and d.get('status') == 'done' and 'verification' in d: print(json.dumps({'ok': False, 'error': 'verification.review.verdict invalid'})); sys.exit(0)")
+        i = self.queue(review='off')
+        self.worker('once')
+        r = self.report(i)
+        self.assertEqual((r['status'], r['pr_url']), ('done', 'https://github.com/example-user/demo/pull/7'))
+        self.assertIn('The server refused the full report (verification.review.verdict invalid)', r['message'])
+        self.assertEqual(os.listdir(self.t('builder', 'unsent')), [])
+
+    def test_a_file_name_with_an_accent_is_inside_its_folder(self):
+        """1.8.11: git wrote docs/gu\u00eda.md as "docs/gu\\303\\255a.md", quotes and all, which is in no allowed folder."""
+        i = self.queue(paths=['src/'])
+        self.worker('once', mode='accent')
+        r = self.report(i)
+        self.assertEqual(r['status'], 'done', r); self.assertIn('src/gu\u00eda.md', r['files'])
 
     def test_review_off_and_rounds_exhausted_leave_open_items_in_the_pr(self):
         cfg = dict(self.cfg, verify_rounds=0); json.dump(cfg, open(self.t('builder', 'config.json'), 'w'))
@@ -915,6 +996,147 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class WholeReviewTests(unittest.TestCase):
+    """1.8.11 (Dec 28 2026): the review reads the whole change. Until then it read the first 60,000 characters and its approval counted for all."""
+    JOB = {'repo': 'example-user/demo', 'base': 'main', 'goal': 'G', 'acceptance': ['item one']}
+
+    def setUp(self):
+        self.W, self.seen = load_worker(), []
+
+    def change(self, files, lines=1000, tail=''):
+        return ''.join('diff --git a/%s b/%s\nindex 1..2 100644\n--- a/%s\n+++ b/%s\n@@ -0,0 +1,%d @@\n' % (f, f, f, f, lines) +
+                       ''.join('+%s line %d\n' % (f, i) for i in range(lines)) for f in files) + tail
+
+    def review(self, diff, answers=None, **kw):
+        ok = {'verdict': 'approve', 'summary': 'Fine.', 'issues': []}
+
+        def ask(prompt, what):
+            self.seen.append((what, prompt))
+            r = (answers or {}).get(what, ok)
+            return json.loads(json.dumps(r(prompt) if callable(r) else r))
+        return self.W.review_change(self.JOB, 'S', diff, {}, (), ask, **dict({'how': 'git diff abc HEAD'}, **kw))
+
+    def test_the_parts_are_the_change_character_for_character(self):
+        import random
+        rnd = random.Random(28)
+        for n in range(150):
+            files = []
+            for i in range(rnd.randint(0, 6)):
+                f = rnd.choice(['src/a%d.py', 'docs/gu\u00eda-%d.md', 'web/m%d.min.js']) % i
+                body = ''.join('@@ -%d +%d @@ def x\n' % (j, j) + ''.join(rnd.choice('+- ') + rnd.choice(['x', '\u2014', '\U0001f600', '\r', '\u2028', 'diff --git a/x b/x', '@@ -1 +1 @@']) * rnd.randint(0, 40) + '\n'
+                                                                          for _ in range(rnd.randint(0, 30))) for j in range(rnd.randint(1, 5)))
+                if rnd.random() < .2:
+                    body += '+' + rnd.choice('ab\u2014') * rnd.randint(1000, 9000) + '\n'
+                files.append('diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n%s' % (f, f, f, f, body))
+            diff = ''.join(files) + rnd.choice(['', '\\ No newline at end of file'])
+            size, nbytes = rnd.randint(200, 5000), rnd.randint(800, 9000)
+            parts = self.W.split_change(diff, size, nbytes)
+            self.assertEqual(''.join(p['raw'] for p in parts), diff, n)
+            for p in parts:
+                self.assertLessEqual(len(p['raw']), size); self.assertLessEqual(len(p['raw'].encode()), nbytes)
+                self.assertTrue(p['text'].endswith(p['raw'])or p['raw'] in p['text'], 'a part shows all of its piece')
+            self.assertEqual([f for p in parts for f in p['files'] if f not in diff], [])
+
+    def test_small_files_stay_whole_and_a_big_one_says_that_it_goes_on(self):
+        diff = self.change(['a.py', 'b.py']) + self.change(['big.py'], 5000) + self.change(['c.py'])
+        parts = self.W.split_change(diff)
+        self.assertGreater(len(diff), 60000); self.assertEqual(''.join(p['raw'] for p in parts), diff)
+        self.assertEqual(parts[0]['files'][:2], ['a.py', 'b.py']); self.assertIn('c.py', parts[-1]['files'])
+        for p in parts[1:]:
+            if p['raw'].startswith('+big.py'):
+                self.assertTrue(p['text'].startswith('(PROCURATOR: big.py goes on from the part before)\n@@ -0,0 +1,5000 @@\n+big.py line '), p['text'][:120])
+        self.assertGreater(min(len(p['raw']) for p in parts[:-1]), 40000, 'the parts are filled')
+        self.assertEqual(len(self.W.split_change(self.change(['a.py']))), 1)
+        self.assertEqual(len(self.W.split_change('')), 1)
+
+    def test_a_prompt_always_fits_in_one_argument(self):
+        """60,000 characters of a text full of dashes are 180,000 bytes; Linux takes 131,072 in one argument, and the reviewer never started."""
+        self.review('diff --git a/x.md b/x.md\n@@ -0,0 +1 @@\n' + '+\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\n' * 9000)
+        self.assertGreater(len(self.seen), 2)
+        for _, p in self.seen:
+            subprocess.run(['true', p], check=True)
+
+    def test_a_small_change_is_one_session_with_the_prompt_it_always_had(self):
+        r = self.review(self.change(['a.py']))
+        self.assertEqual([w for w, _ in self.seen], ['the change']); self.assertEqual(r, {'verdict': 'approve', 'summary': 'Fine.', 'issues': []})
+        p = self.seen[0][1]
+        self.assertIn('small enough to review', p); self.assertIn('+a.py line 999\n', p); self.assertNotIn('PART', p); self.assertNotIn('truncated', p)
+
+    def test_every_part_is_read_and_a_fault_at_the_end_is_found(self):
+        diff = self.change(['a.py', 'b.py', 'c.py'], 3000, '+PLANTED\n')
+        bad = {'verdict': 'request_changes', 'summary': 'A fault.', 'issues': [{'severity': 'high', 'file': 'c.py', 'text': 'PLANTED'}]}
+        n = len(self.W.split_change(diff))
+        r = self.review(diff, {'part %d of %d' % (n, n): lambda p: bad if 'PLANTED' in p else self.fail('not shown')})
+        self.assertEqual((r['verdict'], r['issues'], r['parts']), ('request_changes', bad['issues'], {'read': n, 'of': n}))
+        self.assertEqual([w for w, _ in self.seen], ['part %d of %d' % (i, n) for i in range(1, n + 1)], 'every part, and no last look at a change that goes back')
+        self.assertIn('Part %d: A fault.' % n, r['summary'])
+        p = self.seen[1][1]
+        self.assertIn('THIS IS PART 2 OF %d.' % n, p); self.assertIn('All files of the change: a.py, b.py, c.py', p); self.assertIn('`git diff abc HEAD -- <file>`', p); self.assertNotIn('small enough to review', p)
+
+    def test_approved_parts_are_judged_as_a_whole(self):
+        diff = self.change(['a.py', 'b.py', 'c.py'], 3000)
+        r = self.review(diff, {'part 2 of 3': {'verdict': 'approve', 'summary': 'Renames load to open.', 'issues': [{'severity': 'low', 'file': 'b.py', 'text': 'a note'}]}})
+        self.assertEqual(self.seen[-1][0], 'the whole'); self.assertEqual(r['verdict'], 'approve'); self.assertTrue(r['summary'].startswith('Read in 3 parts'))
+        p = self.seen[-1][1]
+        self.assertIn('Part 2: Renames load to open.', p); self.assertIn('- [low] b.py: a note', p); self.assertIn('DONE WHEN:\n1. item one', p); self.assertNotIn('```diff', p)
+        self.assertEqual([i['text'] for i in r['issues']], ['a note'])
+        self.seen.clear()
+        r = self.review(diff, {'the whole': {'verdict': 'request_changes', 'summary': 'c.py still calls load.', 'issues': [{'severity': 'high', 'file': 'c.py', 'text': 'calls load'}]}})
+        self.assertEqual((r['verdict'], [i['text'] for i in r['issues']]), ('request_changes', ['calls load']))
+
+    def test_a_part_without_a_verdict_is_never_an_approval(self):
+        diff = self.change(['a.py', 'b.py', 'c.py'], 3000)
+        quiet = {'verdict': 'unclear', 'summary': 'Hm.', 'issues': []}
+        for name, answers, asked in (('no verdict', {'part 2 of 3': quiet, 'part 2 of 3, again': quiet}, 4),
+                                     ('nothing said', {'part 2 of 3': {'verdict': 'approve', 'summary': ' ', 'issues': []}, 'part 2 of 3, again': quiet}, 4),
+                                     ('the last look', {'the whole': quiet, 'the whole, again': quiet}, 5)):
+            with self.subTest(name):
+                self.seen.clear()
+                r = self.review(diff, answers)
+                self.assertEqual(r['verdict'], 'incomplete', r); self.assertEqual(len(self.seen), asked); self.assertTrue(r['why'])
+                ok, gaps = self.W.verdict({'acceptance': [], 'checks': False, 'review': 'auto'}, {'checks': [], 'review': r}, {'status': 'passed', 'state': 'passed'})
+                self.assertFalse(ok); self.assertTrue(any('did not read the whole change' in g for g in gaps), gaps)
+        self.assertEqual(self.review(diff, {'part 2 of 3': quiet})['verdict'], 'approve', 'asked once more, it answered')
+        self.seen.clear()
+        gone = {'verdict': 'unavailable', 'summary': 'The plan limit stopped the review.', 'issues': [], 'limit': True}
+        r = self.review(diff, {'part 2 of 3': gone})
+        self.assertEqual((r['verdict'], len(self.seen)), ('unavailable', 2), 'a reader that cannot run is not asked again and again')
+        self.assertFalse(self.W.verdict({'acceptance': [], 'checks': False, 'review': 'auto'}, {'checks': [], 'review': {'verdict': 'odd', 'summary': '', 'issues': []}}, {'status': 'passed', 'state': 'passed'})[0])
+
+    def test_the_server_takes_every_review_a_builder_can_send(self):
+        with open(RELAY) as f:
+            taken = re.search(r"rv\.get\('verdict'\) not in \(([^)]*)\)", f.read()).group(1)
+        for v in ('approve', 'request_changes', 'unclear', 'unavailable', 'incomplete'):
+            self.assertIn("'%s'" % self.W.review_to_send({'verdict': v, 'summary': 'S', 'issues': [], 'agent': 'claude', 'model': 'opus', 'parts': {}, 'why': 'x'})['verdict'], taken)
+        self.assertIsNone(self.W.review_to_send(None))
+
+    def test_a_change_beyond_the_limit_is_not_read_and_says_so(self):
+        r = self.review(self.change(['a.py', 'lock.json', 'c.py'], 3000), most=2)
+        self.assertEqual((r['verdict'], r['retry'], self.seen), ('incomplete', False, [])); self.assertRegex(r['summary'], r'[\d,]+ characters, 3 parts, and this builder reads at most 2 \(biggest: lock.json ')
+        r = self.review('x', note='git could not show the whole change (exit 124)')
+        self.assertEqual((r['verdict'], self.seen), ('incomplete', []))
+        self.assertEqual([self.W.parts_most(v) for v in (None, 0, 7, 'x', True, 9999)], [20, 1, 7, 20, 20, 200])
+
+    def test_the_repository_cannot_hide_a_file_from_the_reviewer(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a, check=True, timeout=300):
+                p = subprocess.run(['git', '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'core.quotepath=off'] + list(a), cwd=d, capture_output=True, check=check)
+                return p.returncode, p.stdout.decode('utf-8', 'replace')
+            git('init', '-q'); open(os.path.join(d, 'a.txt'), 'w').write('a\n'); git('add', '-A'); git('commit', '-qm', 'x')
+            for f, t in (('.gitattributes', '*.txt -diff\n*.md binary\n*.py diff=odd\n'), ('a.txt', 'SECRET ONE\n'), ('gu\u00eda.md', 'SECRET TWO\n'), ('c.py', 'SECRET THREE\n')):
+                open(os.path.join(d, f), 'w', encoding='utf-8').write(t)
+            open(os.path.join(d, 'p.png'), 'wb').write(b'\x89PNG\0\0\0\1')
+            git('config', 'diff.odd.textconv', 'true'); git('config', 'diff.external', 'true'); git('config', 'diff.noprefix', 'true')
+            git('add', '-A')
+            text, note = self.W.change_text(git, d, '--cached', 'HEAD')
+            self.assertEqual(note, '')
+            for want in ('+SECRET ONE', '+SECRET TWO', '+SECRET THREE', 'Binary files /dev/null and b/p.png differ', 'diff --git a/c.py b/c.py', 'b/gu\u00eda.md'):
+                self.assertIn(want, text)
+            only, _ = self.W.change_text(git, d, '--cached', 'HEAD', '--', '.', ':(exclude)a.txt')
+            self.assertNotIn('SECRET ONE', only); self.assertIn('SECRET TWO', only)
+            self.assertIn('could not show', self.W.change_text(git, d, 'nowhere')[1])
+
+
 class CheckSelectionTests(unittest.TestCase):
     """S08 (worker 1.8.1): a build's acceptance checks are the scripts in its own folder, .procurator/checks/<build id>/."""
     BUILD = 'a1b2c3d4e5f60718'
@@ -1157,6 +1379,13 @@ if '--permission-mode' in sys.argv and sys.argv[sys.argv.index('--permission-mod
     if review == 'empty': done('Review: ' + json.dumps({'verdict': 'request_changes', 'summary': 'Review requires changes.', 'issues': []}))
     if review == 'silent': done('Review: ' + json.dumps({'verdict': 'approve', 'summary': '', 'issues': []}))
     if review == 'garbage': done('I looked at it and it seems fine.')
+    if review.startswith('reads'):                     # 1.8.11: a reader of parts. limit-once: the plan's limit stops the second session
+        kind = 'part' if 'THIS IS PART' in prompt else 'whole' if 'WAS READ IN' in prompt else 'one'
+        n = count('review')
+        open(log, 'a').write(json.dumps(['review-saw', kind, 'PLANTED' in prompt, prompt.split('THIS IS PART ')[1][:6] if kind == 'part' else '']) + '\n')
+        if review == 'reads-limit-once' and n == 2: done('Claude AI usage limit reached|%d' % int(time.time() + 3), err=True)
+        if review == 'reads-mute' and 'THIS IS PART 2' in prompt: done('Hm.')
+        if 'PLANTED' in prompt: done('Review: ' + json.dumps({'verdict': 'request_changes', 'summary': 'A fault.', 'issues': [{'severity': 'high', 'file': 'src/big.txt', 'text': 'It says PLANTED.'}]}))
     done('Review: ' + json.dumps({'verdict': 'approve', 'summary': 'The change meets the goals.', 'issues': []}))
 if prompt.startswith('You are the planner'):
     open(log, 'a').write(json.dumps(['master-planner', 'GOAL CHECKS' in prompt]) + '\n')
@@ -1196,6 +1425,9 @@ if mode == 'ratchet':
     if n == 2:
         open('src/bye.txt', 'w').write('bye\n'); open('src/hello.txt', 'w').write('hello\n'); done('Added bye (and changed hello).')
     open('src/bye.txt', 'w').write('bye\n'); done('Added bye.')
+if mode in ('big', 'big-clean'):                    # 1.8.11: a change of three parts; the first version has a fault at its very end
+    bad = mode == 'big' and n == 1
+    open('src/big.txt', 'w').write(''.join('line %05d of a long file\n' % i for i in range(6000)) + ('PLANTED\n' if bad else 'fine\n'))
 if mode in ('progress', 'limit', 'crash') and n == 1 or (mode == 'limit' and n == 2):
     open('src/hello.txt', 'w').write('hello\n'); done('First step: src/hello.txt says hello.')
 open('src/hello.txt', 'w').write('hola\n')
@@ -1293,6 +1525,39 @@ class MasterRunTests(BuilderTest):
             self.assertIn(row, report)
         self.assertEqual(r['verification']['gaps'], [])
         self.assertEqual(r['message'], 'Master run done: draft pull request opened')
+
+    def test_a_big_change_is_reviewed_to_its_last_line(self):
+        """1.8.11 / master 1.6.0 (E2 of Dec 25 2026): the fault is in the last line of 150,000 characters. The run finds it, repairs it, and only then is verified."""
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, FAKE_MASTER='big', FAKE_REVIEW='reads')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertTrue(r['verification']['passed'], r)
+        self.assertNotIn('PLANTED', self.branch_file(i, 'src/big.txt'), 'nothing it was not shown goes out as verified')
+        saw = [c[1:] for c in self.calls() if c[0] == 'review-saw']
+        self.assertEqual([s[0] for s in saw[:3]], ['part'] * 3); self.assertEqual([s[1] for s in saw[:3]], [False, False, True])
+        self.assertEqual([s[0] for s in saw[3:]], (['part'] * 3 + ['whole']) * 2, 'then two clean passes, each over all parts and the whole')
+        self.assertTrue(r['verification']['review']['summary'].startswith('Read in 3 parts'))
+
+    def test_the_plan_limit_in_the_middle_of_a_review_loses_nothing(self):
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, FAKE_MASTER='big-clean', FAKE_REVIEW='reads-limit-once')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = self.report(i)
+        self.assertTrue(r['verification']['passed'], r)
+        saw = [c[3] for c in self.calls() if c[0] == 'review-saw' and c[1] == 'part']
+        self.assertEqual(saw[:4], ['1 OF 3', '2 OF 3', '2 OF 3', '3 OF 3'], 'the part read before the limit is not read again')
+        with open(self.t('builds', i, 'master', 'state.json')) as f:
+            self.assertNotIn('review_read', json.load(f))
+
+    def test_a_part_nobody_judged_ends_not_verified(self):
+        i = self.queue_master()
+        out = self.worker('once', timeout=170, FAKE_MASTER='big-clean', FAKE_REVIEW='reads-mute')
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r, v, _ = self.not_verified(i)
+        self.assertTrue(any('the review did not read the whole change: part 2 of 3 (src/big.txt) got no verdict' in g for g in r['verification']['gaps']), r['verification'])
+        self.assertEqual(r['verification']['review']['verdict'], 'unclear', 'the relay takes four verdicts; a fifth lost the whole report')
+        self.assertIn('did not read the whole change', r['verification']['review']['summary'])
 
     def box_report(self, i):
         with open(self.t('builds', i, 'master', 'report.md')) as f:
@@ -2202,6 +2467,45 @@ class SettlesItsOwnTestsTests(MasterRunTests):
         self.assertTrue(r['verification']['passed'], r['summary'])
         self.assertEqual(len(self.cycles_()), 1)
 
+    def test_another_apps_green_check_of_the_same_name_does_not_hide_the_failing_one(self):
+        i, r, st = self.go(FAKE_CI='other-app')
+        self.assertTrue(r['verification']['passed'], r['summary'])
+        self.assertIn('Make GitHub\'s check "full suite" pass', [c[1] for c in self.cycles_()], 'before 1.8.11 the other app\'s pass cleared it: verified with nothing repaired')
+
+    def stays_red(self, ci):
+        """A run whose GitHub check never passes: it works on it for three rounds, then asks the owner. Never verified. (report, state)"""
+        i = self.queue_master(master=DIVIDES)
+        p = subprocess.Popen([sys.executable, WORKER, 'once'], env=dict(self.env, FAKE_MODE='ok', FAKE_CI=ci), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline, r = time.time() + 240, {}
+            while time.time() < deadline:
+                try:
+                    r = self.report(i)
+                    if r.get('status') in ('waiting_owner', 'done', 'failed'):
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.3)
+        finally:
+            p.kill(); p.wait()
+        with open(self.t('builds', i, 'master', 'state.json')) as f:
+            return r, json.load(f)
+
+    def test_a_failure_that_stays_is_never_verified_whatever_another_app_says(self):
+        r, st = self.stays_red('other-app-never')
+        self.assertEqual(r.get('status'), 'waiting_owner', r)
+        self.assertIn('still fails after three rounds of work', r['question'])
+        self.assertFalse((r.get('verification') or {}).get('passed'))
+        seen = [c for c in st['ci_seen'] if c['decision'] == 'failed']
+        self.assertEqual([(c['name'], c['app'], c['id']) for c in seen], [('full suite', 'github-actions', 2)], 'which check, by which app, is kept for the reviewer')
+        self.assertIn('test_bye', seen[0]['why'])
+
+    def test_a_check_that_fails_on_the_base_for_another_test_is_this_runs(self):
+        r, st = self.stays_red('base-other')
+        self.assertEqual(r.get('status'), 'waiting_owner', 'the base failed test_old; the candidate fails test_bye: not the same failure. %r' % (r,))
+        self.assertIn('Make GitHub\'s check "old check" pass', [c[1] for c in self.cycles_()])
+        self.assertIn('not shown to be the same failure', ' '.join(c['why'] for c in st['ci_seen']))
+
     def test_github_checks_still_running_never_count_as_passed(self):
         i, r, st = self.go(FAKE_CI='slow')
         self.assertFalse(r['verification']['passed'])
@@ -2274,15 +2578,186 @@ class GithubChecksReaderTests(unittest.TestCase):
         self.assertIsNone(self.reader({}).ci_runs('a' * 40))
         self.assertEqual(self.reader({'/check-runs': '{"check_runs": []}'}).ci_runs('a' * 40), [])
 
-    def test_a_check_that_passed_for_the_branch_or_the_pull_request_is_not_failing(self):
-        row = lambda i, end: {'id': i, 'name': 'unit', 'status': 'completed', 'conclusion': end, 'app': 'github-actions'}
-        self.assertEqual(self.reader({}).ci_failing([row(1, 'failure'), row(2, 'success')]), {})
+    def test_only_a_later_attempt_of_the_same_job_clears_a_failure(self):
+        row = lambda i, end, suite=1, attempt=None: {'id': i, 'name': 'unit', 'status': 'completed', 'conclusion': end, 'app': 'github-actions', 'suite': suite, 'attempt': attempt}
+        failing = lambda rows: sorted(r['id'] for r in self.reader({}).ci_failing(rows).values())
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success')]), [], 'the same check suite: the job was run again and passed')
+        self.assertEqual(failing([row(2, 'success'), row(1, 'failure')]), [], 'in whatever order GitHub sends them')
+        self.assertEqual(failing([row(2, 'success'), row(1, 'failure'), row(1, 'failure'), row(2, 'success')]), [], 'and however often')
+        self.assertEqual(failing([row(1, 'success'), row(2, 'failure')]), [2], 'a later failure is the result')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success', suite=2)]), [1], 'the branch and its pull request are two runs: one passing does not clear the other')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'success', suite=None)]), [1], 'nothing says a row without a suite is the same job')
+        self.assertEqual(failing([row(1, 'failure'), row(2, 'skipped')]), [1], 'an attempt that was skipped is no result')
+        self.assertEqual(failing([row(9, 'failure', attempt=1), row(3, 'success', attempt=2)]), [], 'the attempt number, where GitHub gives one, decides')
+        both = self.reader({}).ci_failing([row(1, 'failure'), dict(row(2, 'failure', suite=2), app='ci-b')])
+        self.assertEqual(sorted(both), ['unit [ci-b]', 'unit [github-actions]'], 'two failing checks of one name are two findings')
 
     def test_a_log_ends_at_its_last_error(self):
         z = '2026-12-26T10:00:00.0000000Z '
         log = ''.join(z + l + '\n' for l in ('not ok    3  the browser starts', '1 of 30 checks failed', '##[error]Process completed with exit code 1.', 'Post job cleanup.', '##[warning]Node.js 20 is deprecated.'))
         words = self.reader({'/logs': log}).ci_words({'id': 1, 'name': 'gate', 'app': 'github-actions', 'said': ''})
         self.assertIn('the browser starts', words); self.assertNotIn('deprecated', words); self.assertNotIn('2026-12-26T', words)
+
+
+class GithubCheckIdentityTests(unittest.TestCase):
+    """master 1.6.0 (packet T8): a green check clears a failure only as a later attempt of the same job. GitHub is played by Hub: check
+    runs as its API sends them, in pages."""
+
+    C, B = 'c' * 40, 'b' * 40
+
+    class Hub:
+        def __init__(self, commits, size=100, broken=(), denied=False):
+            self.commits, self.size, self.broken, self.denied, self.asked, self.reruns = commits, size, broken, denied, [], {}
+
+        def run_cmd(self, cmd, cwd, timeout, **k):
+            url = cmd[4] if cmd[2] == '-X' else cmd[2]
+            self.asked.append(url)
+            if cmd[2:4] == ['-X', 'POST']:
+                job = int(url.split('/jobs/')[1].split('/')[0])
+                for rows in self.commits.values():
+                    rows += [dict(self.reruns.pop(job))] if job in self.reruns else []
+                return 0, ''
+            if self.denied:
+                return 1, self.denied if isinstance(self.denied, str) else 'gh: Resource not accessible by personal access token (HTTP 403)'
+            if '/logs' in url:                           # an Actions job's log: here, what the row's summary says
+                job = int(url.split('/jobs/')[1].split('/')[0])
+                return 0, ''.join('2026-12-28T10:00:00.0000000Z %s\n' % l for rows in self.commits.values() for x in rows if x['id'] == job for l in x['output']['summary'].splitlines())
+            if '/annotations' in url:
+                return 1, 'gh: Not Found (HTTP 404)'
+            if any(b in url for b in self.broken):
+                return 1, 'gh: Bad Gateway (HTTP 502)'
+            sha = url.split('/commits/')[1].split('/')[0]
+            n = int(url.split('page=')[-1])
+            rows = self.commits.get(sha, [])
+            return 0, json.dumps({'total_count': len(rows), 'check_runs': rows[(n - 1) * self.size:n * self.size]})
+
+    @staticmethod
+    def job(i, end, name='unit', app='github-actions', suite=1, said='test_alpha', head=None):
+        return {'id': i, 'name': name, 'status': 'completed' if end else 'in_progress', 'conclusion': end, 'app': {'slug': app}, 'check_suite': {'id': suite},
+                'head_sha': head, 'output': {'summary': said}, 'html_url': 'https://github.example/%d' % i}
+
+    def run_(self, rows, base=(), **hub):
+        sys.path.insert(0, HERE)
+        import master as M
+        cls = next(c for c in vars(M).values() if isinstance(c, type) and hasattr(c, 'ci_runs'))
+        r = cls.__new__(cls)
+        cfg = hub.pop('cfg', {})
+        r.j = self.Hub({self.C: [dict(x, head_sha=x['head_sha'] or self.C) for x in rows], self.B: [dict(x, head_sha=self.B) for x in base]}, **hub)
+        r.j.cancel_event = type('E', (), {'wait': lambda self, s: False})()
+        r.W, r.gh, r.repo, r.jobd, r.said = load_worker(), 'gh', '/', {'repo': 'example-user/demo'}, []
+        r.st, r.mcfg = {'base': self.B}, dict({'ci_start_s': 0, 'ci_wait_s': 0, 'ci_poll_s': 0}, **cfg)
+        r.journal, r.report = r.said.append, lambda *a, **k: None
+        return r
+
+    def outcome(self, rows, base=(), **hub):
+        r = self.run_(rows, base, **hub)
+        check, findings = r.github_checks(self.C)
+        return check['outcome'], check, findings, r
+
+    # 1. the same name is not the same job
+    def test_another_app_cannot_clear_a_failure(self):
+        j = self.job
+        for end in ('success', 'skipped', 'neutral'):
+            out, check, findings, r = self.outcome([j(1, 'failure'), j(2, end, app='ci-b', suite=2)])
+            self.assertEqual(out, 'failed', end)
+            self.assertEqual([f['ci'] for f in findings], ['unit'])
+        self.assertEqual(self.outcome([j(2, 'success', app='ci-b', suite=2), j(1, 'failure')])[0], 'failed', 'in either order')
+
+    def test_another_workflow_or_another_matrix_job_cannot_clear_a_failure(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, 'failure', suite=1), j(2, 'success', suite=2)])[0], 'failed', 'two workflows (or the push and the pull request) with a job of one name')
+        out, check, findings, r = self.outcome([j(1, 'failure', name='unit (3.12)'), j(2, 'success', name='unit (3.13)'), j(3, 'success', name='unit (3.14)')])
+        self.assertEqual((out, [f['ci'] for f in findings]), ('failed', ['unit (3.12)']))
+
+    # 2. a real second attempt does
+    def test_a_later_passing_attempt_of_the_same_job_clears_it(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, 'failure'), j(2, 'success')])[0], 'passed')
+        self.assertEqual(self.outcome([j(2, 'success'), j(1, 'failure'), j(2, 'success'), j(1, 'failure')])[0], 'passed', 'out of order, and sent twice')
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, 'failure')])[0], 'failed', 'the later attempt is the result, also when it is the failure')
+        self.assertEqual(self.outcome([j(1, 'failure'), j(2, 'skipped')])[0], 'failed', 'a later attempt that did not run proves nothing')
+
+    def test_every_page_is_read(self):
+        j = self.job
+        rows = [j(i, 'success', name='job %d' % i) for i in range(1, 6)] + [j(6, 'failure', name='last')]
+        out, check, findings, r = self.outcome(rows, size=2)
+        self.assertEqual((out, [f['ci'] for f in findings]), ('failed', ['last']), 'the failure is on the third page')
+        self.assertEqual(sum('/commits/%s/' % self.C in u for u in r.j.asked) >= 3, True)
+        out, check, findings, r = self.outcome([j(i, 'success', name='job %d' % i) for i in range(1, 6)], size=2, broken=('page=2',))
+        self.assertEqual(out, 'incomplete', 'a page that did not come: nobody knows what was on it')
+        self.assertTrue(check['required'] and check['retry'])
+        self.assertIn('in part', check['reason'])
+
+    def test_a_job_run_again_here_counts_only_when_it_is_seen_to_pass(self):
+        j = self.job
+        r = self.run_([j(1, 'failure')])
+        r.j.reruns[1] = dict(j(2, 'success'), head_sha=self.C)
+        check, findings = r.github_checks(self.C)
+        self.assertEqual((check['outcome'], findings), ('passed', []))
+        self.assertIn('failed once and passed when run again', ' '.join(r.said))
+        self.assertEqual([(c['id'], c['decision']) for c in r.st['ci_seen']], [(1, 'passed when run again')])
+        r = self.run_([j(1, 'failure')])                 # asked for, but no second attempt appears: still the failure
+        self.assertEqual(r.github_checks(self.C)[0]['outcome'], 'failed')
+        r = self.run_([j(1, 'failure')])
+        r.j.reruns[1] = dict(j(2, 'success', app='ci-b', suite=2), head_sha=self.C)
+        self.assertEqual(r.github_checks(self.C)[0]['outcome'], 'failed', 'a pass that appears from another app is not the second attempt')
+
+    # 3. the base excuses only the same failure
+    def test_the_base_excuses_only_the_same_failure(self):
+        j = self.job
+        out, check, findings, r = self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_alpha')])
+        self.assertEqual(out, 'passed')
+        self.assertEqual([(c['id'], c['decision']) for c in r.st['ci_seen']], [(1, 'on the base too')])
+        self.assertIn('check 3 on bbbbbbbbbbbb', r.st['ci_seen'][0]['why'])
+        self.assertIn('as it does on the commit the run started from', ' '.join(r.said))
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_beta')])[0], 'failed', 'another test fails there')
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha\ntest_new')], [j(3, 'failure', said='test_alpha')])[0], 'failed', 'one more test fails here')
+        self.assertEqual(self.outcome([j(1, 'failure', said='test_alpha')], [j(3, 'failure', said='test_alpha\ntest_beta')])[0], 'passed', 'all of it fails there too')
+        self.assertEqual(self.outcome([j(1, 'failure', said='')], [j(3, 'failure', said='')])[0], 'failed', 'no detail on either side: not shown to be the same')
+        self.assertEqual(self.outcome([j(1, 'failure')], [j(3, 'failure', app='ci-b')])[0], 'failed', 'another app\'s check on the base')
+        self.assertEqual(self.outcome([j(1, 'failure')], [j(3, 'success'), j(4, 'failure', name='other')])[0], 'failed', 'it passes on the base')
+        self.assertEqual(self.outcome([j(1, 'failure', said='took 12 s in /tmp/ab12/x')], [j(3, 'failure', said='took 9 s in /tmp/zz/x')])[0], 'passed', 'what changes from run to run is not compared')
+
+    def test_what_a_failed_check_said_is_compared_by_the_tests_it_names(self):
+        sys.path.insert(0, HERE)
+        import master as M
+        same = M.ci_same_failure
+        self.assertTrue(same('- test_a (m.T): 1 != 2', '- test_a (m.T): 1 != 3\n- test_b (m.T)'))
+        self.assertFalse(same('- test_a (m.T)\n- test_c (m.T)', '- test_a (m.T)\n- test_b (m.T)'))
+        self.assertFalse(same('- test_a (m.T)\n' + M.CI_MORE, '- test_a (m.T)\n' + M.CI_MORE), 'more failed than are listed: nothing to compare')
+        self.assertFalse(same('', 'x')); self.assertFalse(same('x', ''))
+
+    # 4. what is not a result
+    def test_pending_partly_read_stale_and_missing_are_incomplete(self):
+        j = self.job
+        self.assertEqual(self.outcome([j(1, None)])[0], 'incomplete')
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, None, name='slow')])[0], 'incomplete')
+        out, check, findings, r = self.outcome([j(1, 'success')], broken=('check-runs',))
+        self.assertEqual((out, check['required']), ('incomplete', True), 'GitHub did not answer: not the same as "no checks", and not a pass')
+        out, check, findings, r = self.outcome([j(1, 'success'), j(2, 'success', name='other', head='d' * 40)])
+        self.assertEqual(out, 'incomplete'); self.assertIn('another commit', check['reason'])
+        out, check, findings, r = self.outcome([j(1, 'success')], cfg={'ci_required': ['unit', 'deploy preview']})
+        self.assertEqual(out, 'incomplete'); self.assertIn('deploy preview', check['reason'])
+        self.assertEqual(self.outcome([j(1, 'success'), j(2, 'success', name='deploy preview')], cfg={'ci_required': ['unit', 'deploy preview']})[0], 'passed')
+        out, check, findings, r = self.outcome([], cfg={'ci_required': ['unit']})
+        self.assertEqual((out, check['required']), ('incomplete', True), 'a required check on a branch with no checks at all')
+
+    def test_no_checks_and_a_sign_in_that_may_not_read_them_keep_their_own_status(self):
+        out, check, findings, r = self.outcome([])
+        self.assertEqual((out, check['required'], check['reason']), ('disabled', False, 'GitHub runs no checks on this branch'))
+        out, check, findings, r = self.outcome([self.job(1, 'failure')], denied=True)
+        self.assertEqual((out, check['required']), ('disabled', False)); self.assertIn("this box's sign-in", check['reason'])
+        out, check, findings, r = self.outcome([self.job(1, 'failure')], denied='gh: API rate limit exceeded for user ID 7. (HTTP 403)')
+        self.assertEqual((out, check['required'], check['retry']), ('incomplete', True, True), 'a limit for a while is not a missing right: T8 is not switched off by it')
+
+    def test_a_failing_check_keeps_who_it_was_and_what_it_said(self):
+        j = self.job
+        out, check, findings, r = self.outcome([j(1, 'failure', said='test_alpha broke'), j(2, 'failure', app='ci-b', suite=2, said='lint: 3 errors'), j(3, 'success', name='docs')])
+        self.assertEqual(sorted(f['ci'] for f in findings), ['unit [ci-b]', 'unit [github-actions]'])
+        self.assertIn('app ci-b', findings[0]['detail']); self.assertIn('lint: 3 errors', findings[0]['detail'])
+        self.assertEqual(sorted((c['id'], c['app'], c['decision'], c['why']) for c in r.st['ci_seen']),
+                         [(1, 'github-actions', 'failed', 'test_alpha broke'), (2, 'ci-b', 'failed', 'lint: 3 errors')])
+        self.assertTrue(all(c['commit'] == self.C and c['url'] for c in r.st['ci_seen']))
 
 
 class OutputCasesTests(unittest.TestCase):

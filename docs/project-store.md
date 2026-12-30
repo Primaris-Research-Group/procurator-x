@@ -66,16 +66,26 @@ Off until the owner sets a budget and approves a goal: without both, nothing can
   - An unknown price, or a request with no bound within `max_units`, reserves nothing. It puts the work item on hold and tells the owner. A held item cannot be claimed.
   - Cleanup reserves dollars directly and may use the cleanup reserve, even while the project is paused or the item is held.
   - Subscription time is counted apart, in minutes (`usage.subscription`), never as dollars.
-- **Usage callbacks.** Counted once per key, however often they arrive. A receipt settles its reservation once; one that arrives after the reservation was released is marked `settled_late`. A contradicting copy is set aside, not charged.
+- **One account (packet S06).** Spent and held together never pass the ceiling when something is admitted.
+  - A reservation holds its bound less what was charged to it. A charge moves money from held to spent.
+  - A receipt is its reservation's last, and frees the rest, unless it says more will follow (`final: false`). `settle` ends such a reservation: only what was not used is given back, once. `release` is for one that was never used.
+  - A worker that completes its lease gives the rest back. One that is cut off (cancelled, expired, replaced) does not: its last call may still be billed, so its reservation is `unsettled` and goes on holding until a last receipt, `settle` or `release`. The `cleanup` message names it.
+- **Usage callbacks.** Counted once per key, however often they arrive. Three kinds need a look, and no new work is claimed or reserved until each has had it (`reconcile`, by the owner or the controller, with a reason; cleanup goes on). The owner is told.
+
+  | Kind | Meanwhile | `reconcile` |
+  |---|---|---|
+  | late: the reservation was closed already (`settled_late`) | counted at once | says it was seen |
+  | unknown: a call was made and its price never came (`usage(..., usd=None)`) | the whole rest of the reservation stays held, also when it had been closed | gives the amount. A receipt under the same key does it too |
+  | disputed: a second receipt with another amount under a key already used | set aside, not charged; the difference is held | gives the right amount |
 - **Leases.**
   - One live lease per work item. Each claim raises the item's generation; the lease id is `<work>#<generation>`. Two claims at once: one wins, the other gets a conflict.
   - A lease has an explicit deadline. Renew moves it; the role's lease length caps it.
   - Complete, renew, reserve and any write to the item need the current generation and a deadline not yet passed. An expired worker cannot overwrite the replacement's result.
-  - Cancel (owner or controller) and expire (the controller's `sweep`) release the lease's open reservations, reopen the item and queue a `cleanup` message in the outbox.
+  - Cancel (owner or controller) and expire (the controller's `sweep`) reopen the item and queue a `cleanup` message in the outbox. The lease's open reservations are kept as `unsettled` (above).
   - A child lease (`parent_lease`) gets no more than its parent: paths, categories, money, role and deadline.
 - **Pause.** Stops claims, renewals and new paid reservations. Running leases may still complete. Cleanup goes on.
 
-API on `ProjectStore`: `reserve`, `claim`, `renew`, `complete`, `cancel`, `expire`, `sweep`, `usage`. Each is one command, retried only when the project's revision moved underneath it.
+API on `ProjectStore`: `reserve`, `claim`, `renew`, `complete`, `cancel`, `expire`, `sweep`, `usage`, `settle`, `release`, `reconcile`. Each is one command, retried only when the project's revision moved underneath it.
 
 ## Next
 

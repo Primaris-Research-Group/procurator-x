@@ -228,6 +228,8 @@ class Team:
             return 'the project is %s' % st['status']
         if st['paused']:
             return 'the project is paused'
+        if PS.unreconciled(st):                              # S06: a late, unknown or contradicted charge
+            return 'a charge waits to be reconciled: %s' % ', '.join(sorted(PS.unreconciled(st)))[:120]
         price = (st['budget'].get('prices') or {}).get('runner')
         if not price:
             return 'no runner price in the project budget, so the run cannot be bounded'

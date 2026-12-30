@@ -19,8 +19,10 @@ How it runs:
 Every trial is a pair member on one machine: the two arms of a pair run on the same machine, back to back, in an order
 that alternates (AB, BA, AB, ...) so drift cancels. All machines must report the same profile. Every trial, kept or
 discarded, measured or not, is in the experiment's ledger and in the project store's spend receipts, under one runner
-reservation for the spending limit; a trial that could take the spend past the limit is not started. Every hypothesis and
-why it was kept or discarded is logged.
+reservation for the spending limit; a trial that could take the spend past the limit is not started. Each trial's cost comes
+off that reservation, and what is left stays held against the project's ceiling, so no other work can take it, until the
+experiment is over: at its result, or, when it is confirmed, after the retest. Then the unused rest is given back, once
+(packet S06). Every hypothesis and why it was kept or discarded is logged.
 
 Results (each its own word): PROMOTED, CONFIRMED, NO_EFFECT, PLATEAU, REJECTED_CORRECTNESS, NOT_CONFIRMED,
 REGRESSION_AFTER_INTEGRATION, IMPROVEMENT_LOST, BUDGET_EXHAUSTED, MISSING_MEASUREMENT, CANCELLED. Promoting means
@@ -202,14 +204,20 @@ class Experiments:
         return eid, d
 
     def cancel(self, eid, actor):
+        """A running experiment stops before its next trial. One that only waits for its retest is over at once, and its money with it."""
         self._set(eid, cancelled_by=str(actor)[:120])
+        if self._exp(eid)['state'] == 'waiting':
+            self._finish(eid, 'CANCELLED', 'Cancelled by %s.' % str(actor)[:120])
 
     # ----------------------------------------------------------------------------------------------------------- running
     def run(self, eid):
         """Calibrate, select and confirm; returns the result (CONFIRMED waits for retest). A finished experiment answers
         with its result and runs nothing."""
         e = self._exp(eid)
-        if e['result'] in TERMINAL or e['result'] == 'CONFIRMED':
+        if e['result'] in TERMINAL:
+            self._settle(e)                                  # again, in case the last process ended between the result and this
+            return e['result']
+        if e['result'] == 'CONFIRMED':
             return e['result']
         try:
             self._start(e)
@@ -249,7 +257,14 @@ class Experiments:
 
     def _finish(self, eid, result, why, terminal=True):
         self._set(eid, result=result, why=why, state='finished' if terminal else 'waiting')
+        if terminal:
+            self._settle(self._exp(eid))
         return result
+
+    def _settle(self, e):
+        """The experiment is over: what its reservation did not use is given back. A second time changes nothing."""
+        if e['reservation']:
+            self.store.settle(e['project'], e['reservation'], 'experiment %s: %s' % (e['id'], e['result']), 'experiments')
 
     def _start(self, e):
         s, st = e['spec'], self.store.state(e['project'])
@@ -282,9 +297,11 @@ class Experiments:
         s = e['spec']
         if self._exp(e['id'])['cancelled_by']:
             raise Stop('CANCELLED', 'Cancelled by %s.' % self._exp(e['id'])['cancelled_by'])
-        price = self.store.state(e['project'])['budget']['prices']['runner']['usd']
-        if self._spent(e['id']) + s['trial_seconds_max'] / 60.0 * price > s['spend_limit_usd'] + 1e-9:
-            raise Stop('BUDGET_EXHAUSTED', 'Spent $%.2f of $%.2f; one more trial could cost $%.2f.' % (self._spent(e['id']), s['spend_limit_usd'], s['trial_seconds_max'] / 60.0 * price))
+        st = self.store.state(e['project'])
+        price = st['budget']['prices']['runner']['usd']
+        limit = min(s['spend_limit_usd'], st['reservations'][e['reservation']]['bound_usd'])   # what is held for it, which whole units may put below the limit
+        if self._spent(e['id']) + s['trial_seconds_max'] / 60.0 * price > limit + 1e-9:
+            raise Stop('BUDGET_EXHAUSTED', 'Spent $%.2f of $%.2f; one more trial could cost $%.2f.' % (self._spent(e['id']), limit, s['trial_seconds_max'] / 60.0 * price))
         n = len(self._rows('SELECT n FROM trials WHERE exp = ?', (e['id'],))) + 1
         out = self.runner.measure(machine, revision, seed, n)
         metric = ((out or {}).get('metrics') or {}).get(s['metric']['name'])
@@ -293,7 +310,7 @@ class Experiments:
         cost = round(seconds / 60.0 * price, 6)
         key = 'exp-%s-t%d' % (e['id'], n)
         self.store.run(e['project'], 'spend.record', {'key': key, 'usd': cost, 'source': 'experiment trial', 'work_id': e['work_id'],
-                                                      'reservation_id': e['reservation']}, 'experiments', 'controller', command_id=key)
+                                                      'reservation_id': e['reservation'], 'final': False}, 'experiments', 'controller', command_id=key)
         with self._db() as db:
             db.execute('INSERT INTO trials VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (e['id'], n, stage, hyp, pair, arm, revision, seed, machine, position,
                        metric if ok else None, canon((out or {}).get('outputs') or {}), 'measured' if ok else 'missing', seconds, cost, key, self.now()))

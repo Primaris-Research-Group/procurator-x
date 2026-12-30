@@ -32,7 +32,7 @@ When the agent says it is done, `Job.verify` runs three gates and sends failures
 
 1. **Acceptance checks**: the prompt makes the agent write `.procurator/checks/NN-<slug>.sh` for each DONE WHEN item; `run_checks` runs them (timeout `check_timeout_s`); failed or missing → feedback.
 2. **Tests**: the repo's test command from this machine's config; failure → feedback.
-3. **Independent review** (`review_diff`): the other installed agent (`review: auto`), or the one the packet names, reads the staged diff read-only (Claude Code: `--permission-mode default`, Read/Grep/Glob/git diff only; Codex: `--sandbox read-only`) and answers one JSON object (`approve` | `request_changes`, summary, issues). `request_changes` → feedback once; then the review stands.
+3. **Independent review** (`review_diff`): the other installed agent (`review: auto`), or the one the packet names, reads the staged diff read-only (Claude Code: `--permission-mode default`, Read/Grep/Glob/git diff only; Codex: `--sandbox read-only`) and answers one JSON object (`approve` | `request_changes`, summary, issues). From 1.8.11 a change over 60,000 characters is read in parts (`split_change`, `review_change`; at most `review.parts`, 20), a session each and one for the whole; a part without a verdict makes the review `incomplete`, which is never a pass. `request_changes` → feedback once; then the review stands.
 
 After the gates: the usual path/secret/size checks, commit, optional **screenshots** (`screenshots`: the repo's `preview` config starts the app, `url_up` waits for it, headless Chrome from `tools.chrome` or a common path captures each `paths` entry into `.procurator/evidence/<id>/`, committed), push, draft PR whose body (`pr_body`) opens with a Verification section. The report carries a size-limited `verification` object (checks, review, rounds, unresolved, screenshots, passed) which the relay validates and the plugin shows.
 
@@ -99,7 +99,7 @@ The BUILD REVIEW shows which machines can run the build and whether they are onl
   - Codex runs with `--full-auto`, which keeps it in its workspace sandbox with no network.
 - **Checks before any push.** The change is blocked if:
   - it touches a file outside the allowed paths;
-  - it adds a secret file (`.env*`, keys, `.npmrc`, `credentials*.json`, …);
+  - it adds a secret file (`.env*`, keys, `.npmrc`, `credentials*.json`, …). An example (`.env.example`, `.sample`, `.template`, `.dist`) is allowed when no value in it looks real (1.8.12);
   - it adds anything that looks like a key or token;
   - it changes more than 200 files or 20,000 lines.
 - **The builder's own commits are plain.** They run without signing, and repository hooks never run.
