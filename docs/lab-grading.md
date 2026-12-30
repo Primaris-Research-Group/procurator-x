@@ -48,6 +48,6 @@ A held-out suite lives in the controller's private directory as `<suite>.json`: 
 
 ## Outstanding
 
-- **At DigitalOcean the lab has not run yet.** The image and the pool exist from 0.3.15 ([disposable-labs.md](disposable-labs.md)); the cart case has run in real virtual machines under QEMU (`.github/ci/lab_vm_gate.py`).
+- **At DigitalOcean the lab has run once** (Dec 29, 2026, [disposable-labs.md](disposable-labs.md)): the cart case with a real repair and with a false one, both graded right. In real virtual machines under QEMU it runs on every change (`.github/ci/lab_vm_gate.py`).
 - **The app shares the guest's Python process with the lab server**, as browse_bench's pages share the browser. The store is graded on the controller, outside the app, but a hostile app could still disturb the trace inside the guest. Moving the app into its own process in the guest is a later hardening step.
 - **Not yet wired into master runs** (packet 08).

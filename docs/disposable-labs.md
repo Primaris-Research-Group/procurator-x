@@ -164,11 +164,11 @@ The record is kept in the ledger. Until it says `passed`, the service leases not
 |---|---|
 | FakePool (tests) | passed, every test run |
 | Operator pool (PoolProvider) with the DigitalOcean adapter, on virtual machines under QEMU and a stand-in for DigitalOcean's API (`.github/ci/lab_vm_gate.py`) | passed, Dec 28, 2026 |
-| The same at DigitalOcean | **pending**: never run |
+| The same at DigitalOcean, from the project owner's workbench | passed, Dec 29, 2026: image in 161 s; two labs, each fresh, inside its limits, without credentials and seen destroyed; `--try` and `--try cheat` decided right. A lab was ready in 50 to 60 seconds. Seven machines in all, under $0.10 |
 
 ## Try it
 
-After `install-lab-pool.sh` says READY, two small tests show what the lab is for. Each takes about 5 minutes and $0.02, on two real machines:
+After `install-lab-pool.sh` says READY, two small tests show what the lab is for. Each takes 3 to 5 minutes and about $0.02, on two real machines:
 
 | Line | What happens | What the lab must say |
 |---|---|---|

@@ -87,6 +87,7 @@ class Assets(unittest.TestCase):
         rel = json.loads((X / 'RELEASE.json').read_text())
         self.assertIn('## PROCURATOR-X %s' % VERSION, n)
         self.assertIn('### New', n)
+        self.assertRegex(n, r'### New\n\n(?:- )?\S', 'v0.3.15 went out with an empty list')
         self.assertIn(rel['requires']['procurator'], n)
         self.assertIn('git clone --branch v%s' % VERSION, n)
         self.assertIn("sudo procurator machine add workbench", n)
