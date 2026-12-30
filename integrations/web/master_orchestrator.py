@@ -22,8 +22,12 @@ import time
 import urllib.error
 import urllib.request
 
-ORCH_MODEL = os.environ.get('PROCURATOR_X_ORCH_MODEL') or 'claude-sonnet-5-5'
-REVIEW_MODEL = os.environ.get('PROCURATOR_X_REVIEW_MODEL') or 'claude-opus-5-5'
+try:
+    import claude_api        # Core 0.59.17: a request shaped for Claude 5.6, and 5.5 behind it
+except ImportError:
+    claude_api = None
+ORCH_MODEL = os.environ.get('PROCURATOR_X_ORCH_MODEL') or (claude_api.SONNET if claude_api else 'claude-sonnet-5-5')
+REVIEW_MODEL = os.environ.get('PROCURATOR_X_REVIEW_MODEL') or (claude_api.OPUS if claude_api else 'claude-opus-5-5')
 KINDS = ('pick', 'review', 'judge', 'digest')
 MAX_IN = 60000
 SYSTEM = ('You are the orchestrator of a PROCURATOR-X master run: a coding loop on the owner\'s own box that works toward goals the owner '
@@ -45,6 +49,8 @@ KEY = _key
 
 
 def _http(key, body, timeout=120):
+    if claude_api:
+        return claude_api.post(key, body, timeout, effort='medium' if body.get('model') == REVIEW_MODEL else 'low', opener=urllib.request.urlopen)
     req = urllib.request.Request('https://api.anthropic.com/v1/messages', data=json.dumps(body).encode(),
                                  headers={'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -146,7 +152,7 @@ def run(kind, a, key=None, http=None, now=time.time):
     tool_input = next((b.get('input') for b in out.get('content') or [] if isinstance(b, dict) and b.get('type') == 'tool_use'), None)
     result = check(kind, tool_input, a)
     usage = out.get('usage') if isinstance(out.get('usage'), dict) else {}
-    result.update({'model': model, 'usage': {'input': int(usage.get('input_tokens') or 0), 'output': int(usage.get('output_tokens') or 0)},
+    result.update({'model': out.get('model') or model, 'usage': {'input': int(usage.get('input_tokens') or 0), 'output': int(usage.get('output_tokens') or 0)},
                    'seconds': round(now() - t0, 1)})
     return result
 
