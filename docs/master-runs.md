@@ -4,7 +4,8 @@ A **master run** takes a plan of end goals (`MASTER.md`) and keeps building, tes
 box until every goal check passes and two rigor passes in a row find nothing. You approve once at the start, answer when a
 parked objective needs you, and merge the one draft pull request at the end. Nothing is merged or deployed by X.
 
-Status: built and tested against a scratch PROCURATOR tree. **First live runs on Dec 25, 2026** (a tester's workbench): one run of 12 objectives ended with its draft pull request; a second showed the faults 0.3.10 fixes. The live gates G1–G7 below are still open.
+Status: automated suites on every change, and **first live runs from December 25, 2026** (section 6). They end with a draft pull request;
+none has ended *verified* yet. The live gates G1–G7 below are still open.
 
 ## The pieces
 
@@ -195,6 +196,19 @@ removes the route (the safe side).
 | G5 | Several objectives, one blocked: parked, the rest finished, picked up after the answer |
 | G6 | Rigor finds the fixture's seeded defect (`fixtures/SEEDED_DEFECT.md`), fixes it, ends after two clean passes |
 | G7 | The first real plan, on `procurator-x` itself |
+
+**Live runs so far**
+
+| Date (2026) | Workbench | What happened |
+|---|---|---|
+| Dec 25 | A tester's | 12 objectives, 16 cycles, 27 minutes, 14 of 14 goal checks, a draft pull request. Not verified: no test command for the repository. A second run stopped on a drafted check that had been cut (fixed in 0.3.10) |
+| Dec 26 | The project owner's | A long run on real code: 20 cycles, a scope change approved, the workbench's browser used. Ten tests it wrote against its own work failed, and all ten were right. Not verified; 0.3.14 makes a run settle those itself |
+| Dec 26 | A tester's | More than 60 cycles, and then no progress: objectives that shared a closing check could not close. 0.3.13 is the fix |
+| Dec 29 | A tester's | A phase of an application. It asked the same question again and again over `.env.example` (fixed in 0.3.15, builder 1.8.12), then went on by itself and ended with its draft pull request: 4 of 4 goal checks. Not verified: no test command |
+| Dec 29 | The project owner's | The first plan on this repository (X-LAB M0): 18 cycles and six review rounds, each with real findings. At its cycle limit the builder failed instead of asking (fixed in builder 1.8.13). The last repair was made by hand, and the work is on `main` |
+
+What they taught: give the box a **test command** for every repository (`add-repo --test`), or a run can never end verified. Let that
+command cover the files the run may write tests in: a test that the command does not find is not run.
 
 G1–G6 have matching automated tests against a fake Claude Code (`MasterRunTests` in `integrations/builder/test_builder.py`).
 They prove the worker's logic, not Claude Code's behaviour or your plan's limits.

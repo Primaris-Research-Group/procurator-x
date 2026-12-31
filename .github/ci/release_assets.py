@@ -84,10 +84,11 @@ def notes(tag, root=X):
     doc = (root / r['preview']['doc']).read_text() if r.get('preview') else ''
     # This version's own paragraph, and nothing after it: a list under its heading, or the text that follows the heading on its
     # line (v0.3.2's notes first went out with 0.3.1's list, because its paragraph had no list).
-    new = re.search(r'^\*\*New in %s\b[^\n]*?\*\*(.*?)(?=\n\n|\Z)' % re.escape(version), doc, re.S | re.M)
+    # v0.3.15's went out empty: an empty line stands between its heading and its list, and "Also in" was not looked for.
+    new = re.findall(r'^\*\*(?:New|Also) in %s\b[^\n]*?\*\*(?:[ \t]*\n(?=\n- ))?(.*?)(?=\n\n|\Z)' % re.escape(version), doc, re.S | re.M)
     lines = ['## PROCURATOR-X %s (%s)' % (version, r.get('channel')), '']
-    if new:
-        lines += ['### New', '', new.group(1).strip(), '']
+    if any(n.strip() for n in new):
+        lines += ['### New', '', '\n'.join(n.strip() for n in new if n.strip()), '']
     lines += ['### Needs', '', '- PROCURATOR (Core) `%s`, layer interface %d.' % (r['requires']['procurator'], r['requires']['layer_api']),
               '- A workbench box: a separate Ubuntu 24.04 server, and a Claude Pro or Max plan for Claude Code on it.', '',
               '### Install', '',

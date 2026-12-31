@@ -33,7 +33,7 @@ Preview 1 is for testers and developers who want to run real builds on their own
 - **See the lab work.** `sudo bash install-lab-pool.sh --try` runs a small shop cart with a known fault, before and after its repair, on two new machines, and shows what the page said, what the database held and what the lab decided. `--try cheat` shows it a repair that only pretends. `--lang es` for Spanish. Nothing of your projects is used.
 - **The lab pool, a first piece of X-LAB.** `install-lab-pool.sh` sets up labs on DigitalOcean: one new machine per case, no way out for the code in it, a daily spending limit, and every machine seen destroyed (`docs/disposable-labs.md`). No build or master run uses it yet. Do not install it for ordinary builds.
 - For builds only the builder changes. On the workbench, run the installer again; the server's part of 0.3.14 works with it.
-- **Not proven live yet:** the automated suites pass, with a stand-in for Claude Code.
+- **Live so far (December 29, 2026).** A tester's run that an older builder had left asking the same question went on by itself after the update to builder 1.8.12 and ended with its draft pull request (not verified: that workbench has no test command for the repository). The lab pool was installed at DigitalOcean for the first time: image, smoke test, `--try` and `--try cheat`, all as they should be. **Not live yet:** the review of a change over 60,000 characters, T8 against a failing check on GitHub, and builder 1.8.13's question at the cycle limit.
 
 **New in 0.3.14 (from the end of the first long master run, Dec 26, 2026; builder 1.8.10):**
 
@@ -66,7 +66,7 @@ That run built its goals in 20 cycles, then wrote tests to break its own work. T
 - **You can see what a run is doing now:** `/masterstatus`, the Builds page and `worker.py master status` on the box say it and since when ("Claude Code is working on o9 (cycle 14), 5 min of at most 35"), or that it sleeps, waits for you, or has not been heard from. The run's log only gets a line when a cycle ends.
 - **An objective that cannot go on without you is parked at once,** also when the cycle's work was kept. It used to be tried again first.
 - **Needs** PROCURATOR 0.59.8 on the server for the review to know about the browser. On an older server the workbench's browser works, and the review only notes that a plan names one.
-- **Not proven live yet:** the automated suites pass, and a new Ubuntu 24.04 server on GitHub installs the browser and starts it with its sandbox on. It has not run on a provider's server yet, and no scope change has been approved in a live run. The browser needs an amd64 server.
+- **Not proven live yet:** the automated suites pass, and a new Ubuntu 24.04 server on GitHub installs the browser and starts it with its sandbox on. Both ran live on December 26 on the project owner's workbench: the browser at DigitalOcean, and a scope change of two files that the owner approved. The browser needs an amd64 server.
 
 **New in 0.3.11 (Dec 26, 2026; builder 1.8.6): files you send in the chat go along with a build.**
 - **Send build material in Telegram**: source files, pages, notes, a `.zip` or `.tar` of a project. PROCURATOR keeps each file in its library and can read it (PROCURATOR 0.59.8 opens archives file by file and reads source in any common encoding).

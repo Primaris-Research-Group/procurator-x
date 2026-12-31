@@ -13,11 +13,22 @@ You approve each build, follow it live, steer it, and answer its questions; noth
 It also lets PROCURATOR read your GitHub repositories (read only, private ones too), so that it reviews your code and gives you its advice
 before a task is sent (`docs/builds.md`).
 
-**0.3.15 is Preview 1, for testers** (`docs/preview-1.md`). Builds work and have passed their live gate. Master runs are newer: they ran live for the first time on Dec 25, 2026, 0.3.10 fixed what those runs showed, 0.3.11 lets a build take files you send in the chat along as reference files, 0.3.12 gives the workbench a browser of its own for tests, 0.3.14 makes a master run settle the tests it wrote against its own work before it hands over, 0.3.15 makes the review read the whole change however big it is, and their live gates are still open (`docs/master-runs.md`, section 6). A master run uses the workbench box (a server of its
-own where Claude Code runs on your Claude plan) and a MASTER.md of end goals that the box keeps building, testing and
-tightening until every goal check passes and two rigor passes find nothing, with one approval at the start and one draft
-pull request at the end (`docs/master-runs.md`). The lab (X-LAB), parallel builders, multi-repository publishing,
-experiments, team schedules and model-designed scenarios ship as code but are **not available in this preview**.
+**0.3.15 is Preview 1, for testers** (`docs/preview-1.md`; [the release](https://github.com/Primaris-Research-Group/procurator-x/releases/tag/v0.3.15)). What has run live, up to December 30, 2026:
+
+| Part | Live so far |
+|---|---|
+| **Builds** | Passed their live gate on December 23 and 24: one build passed, one failed its tests, one was cancelled, one asked, and one that must not be verified was not |
+| **Master runs** | Several, on two workbenches, between December 25 and 29. Three ended by themselves with their draft pull request; the others stopped on faults of the builder that 0.3.10 to 0.3.15 fix, with their work kept on GitHub. **None has ended *verified* yet**, and the live gates G1 to G7 are open (`docs/master-runs.md`, section 6) |
+| **The lab (X-LAB)** | First run on real machines on December 29: the pool was installed at DigitalOcean, its smoke test passed, and `--try` and `--try cheat` were both decided right, with every machine seen destroyed. **No build or master run uses it yet** (`docs/disposable-labs.md`) |
+
+A master run uses the workbench box (a server of its own where Claude Code runs on your Claude plan) and a MASTER.md of end goals that
+the box keeps building, testing and tightening until every goal check passes and two rigor passes find nothing, with one approval at the
+start and one draft pull request at the end (`docs/master-runs.md`). In 0.3.10 to 0.3.15: files you send in the chat go along with a build,
+the workbench has a browser for tests, a run can ask to change files outside its plan, it repairs what its own tests and GitHub's checks
+find, the review reads the whole change however big it is, and at its limits a run asks instead of ending.
+
+Parallel builders, multi-repository publishing, experiments, team schedules, model-designed scenarios and the lab inside a run ship as code
+but are **not available in this preview**.
 Installing, connecting GitHub and updating to a newer release: `docs/install.md`; standing up a box step by step, with the checks: `docs/tester-guide.md`.
 On the web: [how it works](https://procurator.primaris-research.org/x/) and the [user guide](https://procurator.primaris-research.org/x/guide/).
 
@@ -68,6 +79,9 @@ docs/builds.md                   how builds work, the BUILD.md format, approvals
 docs/master-runs.md              the workbench box, MASTER.md, the loop, its guards and the proof still to run
 docs/install.md, docs/tester-guide.md, docs/run-sheet.md   installing, testing step by step, and the sheet to fill in
 docs/two-agents.md               the next version (0.4): a second agent, a conversation per master run, shared context
+docs/disposable-labs.md          the lab: machines that live for one case, how to set the pool up and see it work
+docs/xlab-demo.md                the lab's cart case on one computer, with nothing but Python (tools/xlab_demo.py)
+install-lab-pool.sh              the lab pool on DigitalOcean; --try shows it at work (not needed for builds)
 integrations/web/i18n/, integrations/web-plugin/i18n/   the add-on's own words in Spanish
 ```
 
