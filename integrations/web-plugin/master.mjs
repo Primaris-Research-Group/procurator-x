@@ -13,7 +13,7 @@ import {referenceIds, referenceLines} from './references.mjs';
 // approves exactly those paths with /masterapprove, the command (and the code over the content) that drafted goal checks have.
 import {needsSaid, needsFound, fittest} from './needs.mjs';
 // 0.3.13: what the owner reads when a run needs them, and what they can send back (steer.mjs).
-import {runFor, openQuestions, answerLines, copyFor, readAnswer, ownWords, saysDone, atLeast} from './steer.mjs';
+import {runFor, openQuestions, answerLines, copyFor, readAnswer, ownWords, saysDone, atLeast, goesOnBy} from './steer.mjs';
 
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
@@ -270,19 +270,22 @@ export function masterState(summary) {
   const gp = Array.isArray(v.gp) && v.gp.length === 2 ? v.gp : [0, 0], w = v.nw && typeof v.nw === 'object' ? v.nw : null;
   return {phase: clean(v.ph, 12), cycle: n(v.c), kept: n(v.k), discarded: n(v.x), clean_passes: n(v.cp), checks_passing: n(gp[0]), checks_total: n(gp[1]),
     sleep_until: n(v.sl) * 1000, sleep_why: clean(v.why, 80), agent_min: n(v.am), budget_min: n(v.ab), objectives, more: n(v.more),
+    wait: ['answers', 'continue', 'extend', 'approve'].includes(v.wk) ? v.wk : '',      // 0.3.16 (builder 1.8.14): the word that ends the wait it is in
     ...(w && Object.hasOwn(NOW, w.k) ? {doing: {kind: w.k, since: n(w.s) * 1000, n: n(w.n), objective: GID.test(w.o ?? '') ? w.o : '', minutes: n(w.m)}} : {})};
 }
 
 export function statusText(r, st, clock, about = {}) {
   if (!st) return `Master run ${r.id} (${r.plan.title}): ${r.status.replace(/_/g, ' ')}. No state from the box yet.`;
   const phase = {setup: 'setting up', cycles: 'building', rigor: 'rigor pass', finish: 'finishing', done: 'done'}[st.phase] ?? st.phase, doing = nowLine(st, clock, {status: r.status, ...about});
+  const by = goesOnBy(st, r.status, about.question);
   return [`Master run ${r.id} · ${r.plan.title} · ${r.plan.repo}`, ...(doing ? [doing] : []),
     `${phase} · cycle ${st.cycle} (${st.kept} kept, ${st.discarded} discarded) · goal checks ${st.checks_passing}/${st.checks_total} · clean rigor passes ${st.clean_passes}`,
     `Plan window: ${st.agent_min} of ${st.budget_min} min of agent time` + (st.sleep_until > Date.now() ? ` · sleeping until ${clock(st.sleep_until)}: ${st.sleep_why}` : ''),
     '', ...st.objectives.map(o => `${o.status === 'done' ? '✔' : o.status === 'parked' ? '⏸' : '•'} ${o.id} ${o.title}${o.attempts ? ` (${o.attempts} attempts)` : ''}`),
     ...(st.more ? [`… and ${st.more} more (ledger.json on the branch)`] : []), '',
     ...(about.questions?.length ? ['Waiting for your answer:', ...about.questions.slice(0, 4).flatMap(q => [`${q.oid}: ${q.question.length > 260 ? q.question.slice(0, 259).trimEnd() + '…' : q.question || q.title}`, ...answerLines(r.id, q)]), ''] : []),
-    ...(r.status === 'waiting_owner' ? [`Let it go on: /mastercontinue ${r.id}`] : []),
+    ...(by === 'continue' ? [`Let it go on: /mastercontinue ${r.id}`] : by === 'answers' ? ['It goes on by itself when you have answered.']
+      : by === 'extend' ? [`Give it more room: /masterextend ${r.id} cycles 50`] : []),
     `Steer: /buildnote ${r.id} YOUR WORDS · Pause: /masterpause ${r.id} · Stop: /buildcancel ${r.id}`].join('\n');
 }
 
@@ -369,7 +372,8 @@ export async function masterSweep(builds, r, rep, {send, now}) {
       ? [`SCOPE CHANGE — ${r.id} (${title})`, `Objective ${q.oid} asks to change files your plan does not allow:`, ...q.paths.map(p => '• ' + p + (p.includes('*') ? ' (every file that matches)' : p.endsWith('/') ? ' (the whole folder)' : '')), `Why, in the agent's words: ${q.why}`, '',
          'It leaves them alone until you decide, and the run goes on with the other objectives meanwhile.', ...(never.length ? [`Still never changed: ${never.join(', ')}`] : []), '',
          'Allow exactly these files with the entire plain-text line:', `/masterapprove ${r.id} ${q.digest}`, `Or say what to do instead: /masteranswer ${r.id} ${q.oid} YOUR ANSWER`].join('\n')
-      : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} YOUR ANSWER\nThe run goes on with the other objectives meanwhile.`);
+      : `MASTER RUN QUESTION — ${r.id} (${title})\n${q.oid}: it asks to change files outside your plan, but the list did not arrive whole, so it cannot be approved. Why: ${q.why}\n\nAnswer: /masteranswer ${r.id} ${q.oid} YOUR ANSWER\nThe run goes on with the other objectives meanwhile.`,
+      q.whole ? `/masterapprove ${r.id} ${q.digest}` : null);      // 0.3.16: the approval line gets a button that copies it, whole
     changed = true;
   }
   const parked = (st?.objectives ?? []).filter(o => o.status === 'parked');
@@ -413,7 +417,14 @@ export function registerMasterCommands(cmd, builds) {
   cmd('mastercontinue', WORDS.mastercontinue[0], args => {
     const {r, rest} = run('mastercontinue', args), words = ownWords(rest), go = () => builds.control(r.id, 'CONTROL: continue');
     const o = state(r)?.objectives.find(x => x.id === words.toLowerCase().replace(/^(?:con|with)\s+/, ''));
-    if (!words) { go(); return `Continuing master run ${r.id}; the box reads it within a minute.`; }
+    if (!words) {
+      go();
+      const qs = openQuestions(state(r), builds.progressAll(r.id));      // 0.3.16: said plainly when this is not what the run waits for
+      if (qs.length && goesOnBy(state(r), r.status, builds.report(r.id)?.question) === 'answers')
+        return [`That was sent, but master run ${r.id} is not waiting for it. It goes on when each of these has its answer:`,
+          ...qs.slice(0, 4).flatMap(q => ['', `${q.oid}: ${q.question.length > 260 ? q.question.slice(0, 259).trimEnd() + '…' : q.question || q.title}`, ...answerLines(r.id, q)])].join('\n');
+      return `Continuing master run ${r.id}; the box reads it within a minute.`;
+    }
     if (o?.status === 'open') { builds.control(r.id, `CONTROL: next ${o.id}`); go(); return `Continuing master run ${r.id}, with ${o.id} next; the box reads it within a minute.`; }
     if (o) {
       go();

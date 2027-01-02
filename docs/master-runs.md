@@ -96,6 +96,17 @@ JS
   on with the rest, and the result is NOT VERIFIED with the check named, unless it passes after all. A redraft of the checks starts clean.
 - **When the builder itself fails** (0.3.15, builder 1.8.13): the error goes to `master/logs/error-N.log` on the box and the journal, the step is tried
   once more, and then the run waits. Nothing is lost. An update of the workbench makes it go on; `/mastercontinue ID` tries again at once.
+- **When the tests do not finish** (0.3.16, builder 1.8.14): the builder stops a repository's tests after 15 minutes (`test_timeout_s` in its
+  `config.json`). When they run past that on the starting commit, the run does not start: it says how long they ran and the limit, and
+  waits. Make them faster or raise the limit on the workbench (`worker.py time-tests OWNER/NAME` shows the time there), then
+  `/mastercontinue ID`: it measures again. The same when they stop finishing later and the last kept commit does not finish either; that
+  cycle does not count against its objective. A change that makes them slow is discarded like any other, with the time and the limit.
+- **What ends a wait** (0.3.16): `/masterstatus ID` names it. A stall, an error of the builder or slow tests: `/mastercontinue ID`. A limit:
+  `/masterextend`. Parked objectives: an answer for each, and for a scope change its own line, `/masterapprove ID CODE`. `/mastercontinue`
+  does nothing while a run waits for answers, and says so.
+- **When nothing is left to change** (0.3.16): a cycle that changes nothing on an objective about failing tests makes the builder run the
+  tests; when they pass, it is done. On a finding of the review, the agent's `DONE:` closes it and the next rigor pass reads the whole
+  change again. The third time in a row without a kept change, you are asked.
 - **Files that a run never adds**: keys, `.npmrc` and real environment files (`.env`, `.env.production`). No setting, answer or approval changes
   that, so a goal check must not need one. An example (`.env.example`) with empty or placeholder values is fine (0.3.15).
 - **A goal about `.procurator/`** (0.3.13): the run keeps its ledger, journal and checks in `.procurator/master/` until the end. When a goal, or
@@ -206,9 +217,11 @@ removes the route (the safe side).
 | Dec 26 | A tester's | More than 60 cycles, and then no progress: objectives that shared a closing check could not close. 0.3.13 is the fix |
 | Dec 29 | A tester's | A phase of an application. It asked the same question again and again over `.env.example` (fixed in 0.3.15, builder 1.8.12), then went on by itself and ended with its draft pull request: 4 of 4 goal checks. Not verified: no test command |
 | Dec 29 | The project owner's | The first plan on this repository (X-LAB M0): 18 cycles and six review rounds, each with real findings. At its cycle limit the builder failed instead of asking (fixed in builder 1.8.13). The last repair was made by hand, and the work is on `main` |
+| Dec 30, 31 | The project owner's | The first change to PROCURATOR itself built wholly by a run: four objectives in 20 minutes of work, then 41 hours. The tests did not finish on the workbench's disk, and the run started anyway; a scope change waited 17 hours behind a status that offered the wrong command; one fault was reported twice; and the run's own ledger failed the repository's privacy check, so it could not end. It was stopped, finished by hand and merged. 0.3.16 (builder 1.8.14) is the fix for each of these |
 
 What they taught: give the box a **test command** for every repository (`add-repo --test`), or a run can never end verified. Let that
-command cover the files the run may write tests in: a test that the command does not find is not run.
+command cover the files the run may write tests in: a test that the command does not find is not run. And measure it on the workbench
+before the first run (`worker.py time-tests OWNER/NAME`): a command that takes two minutes on one disk took over fifteen on another.
 
 G1–G6 have matching automated tests against a fake Claude Code (`MasterRunTests` in `integrations/builder/test_builder.py`).
 They prove the worker's logic, not Claude Code's behaviour or your plan's limits.

@@ -1,14 +1,29 @@
-# PROCURATOR-X 0.3.15: Preview 1
+# PROCURATOR-X 0.3.16: Preview 1
 
 Preview 1 is for testers and developers who want to run real builds on their own machines. Everything it produces is a
 **draft pull request**: nothing is merged or deployed.
 
 | | |
 |---|---|
-| Version | PROCURATOR-X `0.3.15`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, and 0.3.14 what the end of the first one showed (below) |
+| Version | PROCURATOR-X `0.3.16`, channel `preview`. 0.3.0 was the same preview; 0.3.1 changed only how it is installed, 0.3.2 added Spanish, 0.3.3 its own logo, 0.3.4 PROCURATOR 0.59, 0.3.5 to 0.3.7 what the first real builds showed, 0.3.8 reading your repositories, 0.3.9 what its first day and the first update of a new owner's servers showed, 0.3.10 what the first live master runs showed, 0.3.11 reference files, 0.3.12 a browser on the workbench and what a first long run showed, 0.3.13 what a second one showed, 0.3.14 what the end of the first one showed, 0.3.15 what has to be right before the lab, and 0.3.16 what the first change built wholly by a master run showed (below) |
 | PROCURATOR (Core) | `>=0.59.14 <0.60.0`, layer interface 1. Core 0.60 has not been tested with this release; `install-x.sh` refuses a Core outside the range |
-| Builder worker | `1.8.13` (in both installers: the release's assets, and `integrations/builder/dist/`) |
+| Builder worker | `1.8.14` (in both installers: the release's assets, and `integrations/builder/dist/`) |
 | Set up | `docs/install.md` (short) or `docs/tester-guide.md` (step by step, with the checks): the PROCURATOR droplet, the workbench box, a test repository |
+
+**New in 0.3.16 (from the first change built wholly by a master run, Dec 30 and 31, 2026; builder 1.8.14):**
+
+- **What happened.** The run built its four objectives in 20 minutes. It then took 41 hours, most of them waiting or trying again, and could not end by itself; its work was finished by hand. Each point below is a fault it met.
+- **Tests that do not finish are asked about before any cycle.** On that workbench's disk the repository's tests ran past the builder's 15 minutes before anything was changed. The run started anyway and threw five cycles away for "tests that passed now fail". It now stops at the start, says how long the tests ran and the limit, and goes on with `/mastercontinue ID` once they finish. The same when the tests stop finishing in the middle of a run and the last kept commit does not finish either: that cycle does not count against its objective.
+- **A start that timed out excuses nothing.** After the disk was fixed, the run still compared with a start that had never finished, so every failure it could not list counted as "already failing": "adversarial tests: all pass" while 7 of 19 failed. A failure is "already failing" only when the tests ran to their end on the starting commit and failed there, and only until a kept commit has passed them. A run that an older builder started this way measures its start again after the update.
+- **"All pass" is said only of tests that passed.** When the test command fails with the new adversarial tests as it did before them, and does not list which tests fail, the check is incomplete and says so. New tests that stop the test command from finishing are dropped, and that is said too.
+- **The status names the command that ends the wait.** The run waited 17 hours for the approval of a scope change while `/masterstatus` offered `/mastercontinue`, which does nothing there. The status and the waiting message now show the approval on a line of its own (`/masterapprove ID CODE`, with a button that copies it), and `/mastercontinue` says so when the run is not waiting for it.
+- **An objective with nothing left to change closes.** A cycle had settled every failing test, the objective stayed open, three more cycles changed nothing, and the owner was asked a question with no answer. When a cycle changes nothing, the builder now runs the tests itself: they pass, the objective is done. For a finding of the review, the agent's `DONE` closes it and the next pass reads the whole change again; the third time in a row without a kept change, the owner decides.
+- **The review's remarks on one file are one objective.** It had named one missing line twice, and the second objective could only end in "no change".
+- **The test files a run wrote are its own.** An adversarial session put its tests in a file outside the plan's paths, and the cycle that had to repair one of them needed a scope change. Later cycles may now change such a file, under the same guards as any test. The plan's never-change paths still win.
+- **No folder of the workbench goes on the branch.** A test's output had put the workbench's home folder into the run's own `ledger.json`, the repository's privacy check refused it, and no agent may change that file. The ledger, the journal, commit messages and the pull request now show the clone as `.` and a home folder as `~`.
+- **The workbench keeps its temporary files in memory,** up to 2 GB (`PROCURATOR_TMP_MEMORY=4G` or `=off` with the installer). The same tests took 69 seconds that way. `worker.py time-tests OWNER/NAME` runs a repository's tests once as a build would and says how long they take there; `add-repo` does it when it is given a test command.
+- **To update:** the PROCURATOR server with `install-x.sh` from this release, the workbench with its installer again. A run under way goes on.
+- **Not live yet.** All of this passed the automated suites, which drive a stand-in for Claude Code. None of it has run on a real workbench, except temporary files in memory for `/tmp`, which ran by hand on the project owner's workbench on December 30.
 
 **Also in 0.3.15 (from a tester's first build of an application, Dec 29, 2026; builder 1.8.12):**
 

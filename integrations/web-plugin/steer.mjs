@@ -50,12 +50,28 @@ export function runFor(name, args, jobs, {master = true} = {}) {
   throw new Error(open.length ? `Which run? Put its id after the command: ${open.slice(0, 5).map(r => `${r.id} (${r.plan.title})`).join('; ')}` : master ? 'No master run is open.' : 'No build is open.');
 }
 
-// The questions the run is waiting on, newest wording first: [{oid, title, question}] for its parked objectives.
+// 0.3.16: a parked objective that asks for files outside the plan. The box sends "<objective> <16 hex> <number of paths> <why>" (master:scope)
+// and one "<16 hex> <path>" for each path (master:scope-path). whole: every path arrived; /masterapprove itself checks the code over them.
+const SCOPE_Q = /^[a-z][a-z0-9-]{0,15} ([a-f0-9]{16}) (\d{1,2}) ([\s\S]*)$/;
+function scopeOf(oid, entries) {
+  const at = entries.findLastIndex(x => x.name === 'master:scope' && x.t === 'question' && x.text.startsWith(oid + ' '));
+  const m = at < 0 ? null : SCOPE_Q.exec(entries[at].text);
+  if (!m) return null;
+  const paths = [...new Set(entries.filter(p => p.name === 'master:scope-path' && p.text.startsWith(m[1] + ' ')).map(p => p.text.slice(17)))].sort();
+  return {at, digest: m[1], paths, whole: paths.length === Number(m[2]), why: m[3].replace(/\s+/g, ' ').trim().slice(0, 300)};
+}
+
+// The questions the run is waiting on, newest wording first: [{oid, title, question, scope?}] for its parked objectives.
 export function openQuestions(st, entries) {
   const out = [];
   for (const o of (st?.objectives ?? []).filter(x => x.status === 'parked')) {
-    const e = entries.filter(x => x.name === 'master:park' && x.t === 'question' && x.text.startsWith(o.id + ':')).at(-1);
-    out.push({oid: o.id, title: o.title, question: e ? e.text.slice(o.id.length + 1).trim() : ''});
+    const at = entries.findLastIndex(x => x.name === 'master:park' && x.t === 'question' && x.text.startsWith(o.id + ':')), sc = scopeOf(o.id, entries);
+    if (sc && sc.at > at) {
+      out.push({oid: o.id, title: o.title, scope: sc, question: sc.whole ? `It asks to change files outside the plan: ${sc.paths.join(', ')}. Why: ${sc.why}`
+        : `It asks to change files outside the plan, but the list did not arrive whole, so it cannot be approved. Why: ${sc.why}`});
+      continue;
+    }
+    out.push({oid: o.id, title: o.title, question: at < 0 ? '' : entries[at].text.slice(o.id.length + 1).trim()});
   }
   return out;
 }
@@ -64,10 +80,18 @@ const MAYBE_DONE = /\bpor\s+(?:cumplid|hech|terminad|complet|cerrad)|\b(?:as|is|
 export const maybeDone = q => MAYBE_DONE.test(String(q ?? ''));
 
 // How to answer one, each line whole as it stands. The one that can be copied and sent as it is comes first.
-export const answerLines = (id, q) => [
-  ...(maybeDone(q.question) ? [`If it is done, send: /masteranswer ${id} ${q.oid} done`] : []),
-  `To answer in your own words: /masteranswer ${id} ${q.oid} YOUR ANSWER`];
-export const copyFor = (id, q) => maybeDone(q.question) ? `/masteranswer ${id} ${q.oid} done` : null;
+// 0.3.16: a scope change is approved, not answered: its line stands alone, so that it can be sent as it is (on Dec 30 2026 a run waited
+// 17 hours on one while the status offered only /masteranswer and /mastercontinue, and /mastercontinue does nothing there).
+export const answerLines = (id, q) => q.scope?.whole
+  ? ['To allow exactly these files, send this line as it is:', `/masterapprove ${id} ${q.scope.digest}`, `Or say what to do instead: /masteranswer ${id} ${q.oid} YOUR ANSWER`]
+  : [...(maybeDone(q.question) ? [`If it is done, send: /masteranswer ${id} ${q.oid} done`] : []),
+     `To answer in your own words: /masteranswer ${id} ${q.oid} YOUR ANSWER`];
+export const copyFor = (id, q) => q.scope?.whole ? `/masterapprove ${id} ${q.scope.digest}` : !q.scope && maybeDone(q.question) ? `/masteranswer ${id} ${q.oid} done` : null;
+// What ends the wait the run is in: 'continue' (/mastercontinue), 'answers' (an answer or approval for each open question; /mastercontinue
+// does nothing there), 'extend', 'approve', or '' when it does not wait. The box says it (builder 1.8.14, MASTER-STATE wk). An older box
+// does not, and is known by the first words of its question.
+const FOR_ANSWERS = /^Master run [a-f0-9]{16} is waiting for your answer: nothing else is left to do/;
+export const goesOnBy = (st, status, question = '') => status !== 'waiting_owner' ? '' : st?.wait ? st.wait : FOR_ANSWERS.test(String(question ?? '')) ? 'answers' : 'continue';
 
 // A bare "done" or "yes, done": what the reply says when the box closes the objective by it (builder 1.8.9).
 const SAYS_DONE = /^(?:s[i\u00ed][,.]?\s+|yes[,.]?\s+)?(?:done|complete|accepted|hecho|listo|cumplido|terminado|aceptado)[.!]?$/i;

@@ -178,3 +178,60 @@ test('a run that ends on an error does not say that nothing was pushed: its work
   assert.match(said, /BUILD FAILED/); assert.doesNotMatch(said, /Nothing was pushed/);
   assert.ok(said.includes(`What the run kept is on GitHub, on branch procurator/${f.id}. Details: /buildstatus ${f.id}`), said);
 });
+
+// X 0.3.16 (builder 1.8.14): the first change built wholly by a master run (Dec 30 2026). It waited 17 hours for the approval of a scope
+// change. /masterstatus showed "To answer in your own words" and "Let it go on: /mastercontinue", and /mastercontinue answered "Continuing".
+test('a run that waits for a scope change shows its approval line, whole, and never offers /mastercontinue', async () => {
+  const f = await longRun({copies: true}); f.fresh();
+  const code = S.apart && (await import('./master.mjs')).scopeDigest(f.id, ['bin/deploy-tests.py']);
+  const why = 'the server check must copy docs/learning too';
+  const waits = `Master run ${f.id} is waiting for your answer: nothing else is left to do until then.\nk6 asks to change files outside the plan: bin/deploy-tests.py. Why: ${why}\nTo allow exactly these files, send this line as it is:\n/masterapprove ${f.id} ${code}\nOr say what to do instead: /masteranswer ${f.id} k6 YOUR ANSWER`;
+  const objectives = [['o1', 'd', 0, 'Questions'], ['k6', 'p', 0, 'Finish what needs bin/deploy-tests.py']];
+  const state = wk => 'MASTER-STATE ' + JSON.stringify({v: 1, ph: 'cycles', c: 12, k: 5, x: 7, cp: 0, gp: [4, 4], sl: 0, why: '', am: 9, ab: 150, o: objectives, ...(wk ? {wk} : {})});
+  f.progress([{t: 'info', name: 'master:scope-path', text: `${code} bin/deploy-tests.py`}, {t: 'question', name: 'master:scope', text: `k6 ${code} 1 ${why}`}]);
+  for (const wk of ['answers', '']) {                                        // a box that says what it waits for, and an older one
+    f.report({question: waits, summary: state(wk)}); await f.builds.sweep();
+    const st = await f.run('/masterstatus ' + f.id), lines = st.split('\n');
+    assert.ok(st.includes(`k6: It asks to change files outside the plan: bin/deploy-tests.py. Why: ${why}`), st);
+    const at = lines.indexOf('To allow exactly these files, send this line as it is:');
+    assert.equal(lines[at + 1], `/masterapprove ${f.id} ${code}`, 'alone on its line');
+    assert.equal(lines[at + 2], `Or say what to do instead: /masteranswer ${f.id} k6 YOUR ANSWER`);
+    assert.ok(!st.includes('mastercontinue') && st.includes('It goes on by itself when you have answered.'), st);
+    const b = JSON.parse((await f.tools.build_status.execute('1', {id: f.id})).content[0].text).build.owner_can_send;
+    assert.equal(b.let_it_go_on, undefined); assert.match(b.goes_on, /mastercontinue does nothing here/);
+    assert.deepEqual(b.questions.map(q => [q.objective, q.to_allow_exactly_these_files, q.otherwise]), [['k6', `/masterapprove ${f.id} ${code}`, `/masteranswer ${f.id} k6 YOUR ANSWER`]]);
+    const r = await f.run('/mastercontinue ' + f.id);
+    assert.match(r, new RegExp(`^That was sent, but master run ${f.id} is not waiting for it\\. It goes on when each of these has its answer:`));
+    assert.ok(r.includes(`\n/masterapprove ${f.id} ${code}\n`), r);
+    assert.deepEqual(f.fresh(), ['CONTROL: continue'], 'the word still reaches the box');
+  }
+  assert.equal(f.asked.filter(a => a.text.includes('needs you')).at(-1).copy, `/masterapprove ${f.id} ${code}`, 'the waiting message has a button for the approval');
+  assert.equal(f.asked.find(a => a.text.startsWith('SCOPE CHANGE'))?.copy, `/masterapprove ${f.id} ${code}`, 'and so has the SCOPE CHANGE message');
+  assert.equal(await f.run(`/masterapprove ${f.id} ${code}`).then(t => /approved|allowed/i.test(t)), true);
+  assert.ok(f.fresh().includes('CONTROL: approve-checks ' + code));
+});
+
+test('the status names the word that ends each kind of wait', async () => {
+  const f = await longRun();
+  const state = (wk, o = [['o1', 'o', 0, 'Questions']]) => 'MASTER-STATE ' + JSON.stringify({v: 1, ph: 'cycles', c: 30, k: 20, x: 10, cp: 0, gp: [4, 4], sl: 0, why: '', am: 9, ab: 150, o, wk});
+  f.progress([]);
+  f.report({question: `Master run ${f.id} reached its limit of 30 cycles (20 kept). Extend it: /masterextend ${f.id} cycles 50, or stop it: /buildcancel ${f.id}`, summary: state('extend')});
+  let st = await f.run('/masterstatus ' + f.id);
+  assert.ok(st.includes(`Give it more room: /masterextend ${f.id} cycles 50`) && !st.includes('mastercontinue'), st);
+  f.report({question: `Master run ${f.id} has not started: the repository's tests did not finish on this workbench before anything was changed.\nMeasure again and go on: /mastercontinue ${f.id}`, summary: state('continue')});
+  st = await f.run('/masterstatus ' + f.id);
+  assert.ok(st.includes(`Let it go on: /mastercontinue ${f.id}`), st);
+  assert.match(await f.run('/mastercontinue ' + f.id), new RegExp('^Continuing master run ' + f.id));
+  f.report({question: `Master run ${f.id}: the planner drafted 2 goal check(s).`, summary: state('approve')});
+  st = await f.run('/masterstatus ' + f.id);
+  assert.ok(!st.includes('mastercontinue') && !st.includes('masterextend'), st);
+  assert.equal(S.goesOnBy({wait: ''}, 'running', 'x'), ''); assert.equal(S.goesOnBy(null, 'waiting_owner', ''), 'continue');
+});
+
+test('in Spanish: the new lines', {skip: !reads && 'this PROCURATOR does not read an add-on\'s words (0.58.8 does)'}, () => {
+  const id = '0123456789abcdef';
+  assert.equal(i18n.tr(`To allow exactly these files, send this line as it is:\n/masterapprove ${id} a1b2c3d4e5f60718\nIt goes on by itself when you have answered.`, 'es'),
+    `Para permitir exactamente estos archivos, envíe esta línea tal cual:\n/masterapprove ${id} a1b2c3d4e5f60718\nContinúa sola en cuanto usted responda.`);
+  assert.equal(i18n.tr(`Master run ${id} has not started: the repository's tests did not finish on this workbench before anything was changed.\n\`make test\` was stopped after 902 s; the limit here is 900 s.\nMeasure again and go on: /mastercontinue ${id}`, 'es'),
+    `La ejecución maestra ${id} no ha empezado: las pruebas del repositorio no terminaron en este workbench antes de cambiar nada.\n\`make test\` se detuvo a los 902 s; el límite aquí es de 900 s.\nMedir de nuevo y continuar: /mastercontinue ${id}`);
+});

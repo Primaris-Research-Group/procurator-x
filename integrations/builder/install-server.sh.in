@@ -9,6 +9,7 @@
 #                                                                     it by default; PROCURATOR_BROWSER=off with the install leaves it out)
 #   sudo bash install-procurator-builder-server.sh --browser off|status
 #   sudo bash install-procurator-builder-server.sh --remove           stop and remove the builder (keeps the service user's files)
+#   PROCURATOR_TMP_MEMORY=4G with the install gives the builder's temporary files more room than 2G; =off keeps them on the disk
 # What it does:
 #   1. installs git, gh, python3, tmux and ttyd; turns on the firewall (SSH in, nothing else);
 #   2. makes the unprivileged user "procurator" (no sudo) that runs everything: the builder, Claude Code, the tests;
@@ -19,7 +20,9 @@
 #   5. makes the builder's key (it can only run the build relay on your droplet, as builder "workbench");
 #   6. a new box only (or --browser on): a browser for tests, proven to start with its sandbox on;
 #   7. a systemd service, procurator-builder, that starts at boot and restarts on failure; a master run that was going
-#      when the box restarted, or when this installer updated the builder, carries on from its ledger and its branch;
+#      when the box restarted, or when this installer updated the builder, carries on from its ledger and its branch.
+#      The service's temporary files (/tmp, /var/tmp) are its own and are kept in memory (1.8.14): test suites that write
+#      many small files ran ten times slower on a workbench's disk, and past the builder's time limit;
 #   8. prints what you do next: register the key, give the box your Claude token and a GitHub token, allow a repo.
 # It never asks for or prints a secret.
 set -euo pipefail
@@ -367,6 +370,18 @@ else
 fi
 
 say "7/8 The service procurator-builder"
+# 1.8.14: the service's own /tmp and /var/tmp, in memory. On the first workbench a suite with 350,000 forced writes took 140 s on a
+# fast disk and over 900 s (the builder's limit) on the box's, so no cycle of a master run could pass. Memory is used only for what
+# is written there, up to the size given. PrivateTmp is off because these two mounts take its place: nothing of the host's is seen.
+TMPMEM="${PROCURATOR_TMP_MEMORY:-2G}"
+if [[ "$TMPMEM" == off || "$TMPMEM" == 0 ]]; then
+  TMPLINES="PrivateTmp=yes"
+elif [[ "$TMPMEM" =~ ^[1-9][0-9]*[MG]$ ]]; then
+  TMPLINES="PrivateTmp=no
+TemporaryFileSystem=/tmp:mode=1777,size=$TMPMEM /var/tmp:mode=1777,size=$TMPMEM"
+else
+  fail "PROCURATOR_TMP_MEMORY must be a size such as 2G or 512M, or off."
+fi
 unit procurator-builder "[Unit]
 Description=PROCURATOR-X builder (workbench box)
 After=network-online.target
@@ -380,10 +395,11 @@ ExecStart=/usr/bin/python3 $BASE/worker.py run
 Restart=always
 RestartSec=10
 NoNewPrivileges=yes
-PrivateTmp=yes
+$TMPLINES
 ProtectSystem=full
 [Install]
 WantedBy=multi-user.target"
+[[ "$TMPLINES" == PrivateTmp=yes ]] && echo "  temporary files: on the disk (PROCURATOR_TMP_MEMORY=off)" || echo "  temporary files: in memory, up to $TMPMEM"
 systemctl enable procurator-builder >/dev/null
 restart_builder
 sleep 2
@@ -405,6 +421,8 @@ cat <<NEXT
   4. Allow a repository (its default branch must be protected on GitHub):
        sudo -u $U -H python3 $BASE/worker.py add-repo OWNER/NAME --test "npm test" --test-report "reports/*.xml"
   5. Check:  sudo -u $U -H python3 $BASE/worker.py check       Logs: journalctl -u procurator-builder -f
+     How long a repository's tests take here (the builder stops them at 15 minutes):
+       sudo -u $U -H python3 $BASE/worker.py time-tests OWNER/NAME
 
   The web terminal for the dashboard (a test, off by default):  sudo PROCURATOR_HOST=$HOST bash $0 --terminal on
 NEXT

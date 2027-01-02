@@ -35,7 +35,7 @@ Standard library only (macOS python3 3.8+, Ubuntu python3).
 import argparse, base64, errno, fcntl, fnmatch, glob, hashlib, io, json, os, queue, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
-VERSION = '1.8.13'  # 1.8.13 (Dec 29): master runs (master.py 1.6.2): the cycle limit asks instead of ending the run, and an error of the builder's own no longer ends one. 1.8.12 (Dec 29): an example of an environment file (.env.example) can be written when no value in it looks real; a builder that refuses a file says that no answer changes it. Master runs (master.py 1.6.1): "done" to a goal check that cannot pass leaves it failing and the run goes on, instead of asking the same again. 1.8.11 (Dec 28): the review reads the whole change, in parts when it is big; a repository cannot hide a file from the reviewer or the key search; a file name with an accent is inside its folder; a result that did not reach the server is sent again. 1.8.10 (Dec 26): which tests failed is read from what the test program prints (unittest, pytest, node, go, cargo, jest, vitest) when the repo has no JUnit report; the result of one run is read from that run's output only. Master runs (master.py 1.5.0) settle the tests written to break them. 1.8.9 (Dec 26): master runs only (master.py 1.4.0): an objective closes when its own part is complete, the owner can accept one as done, the run takes its own folder off the branch when a goal asks for it, and a stalled run says what still fails. 1.8.8 (Dec 26): master runs only (master.py 1.3.1): what the run is doing now and since when. 1.8.7 (Dec 26): a browser of the box's own for tests (browser.json, browser-check), told to checks, tests and agents; a normal stop of the builder pauses a master run; the check-in lists what the builder can do; a plan's needs. 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
+VERSION = '1.8.14'  # 1.8.14 (Jan 1 2027): what the first run built wholly by a master run showed (master.py 1.6.3). Tests that did not finish on the base commit excuse no later failure; a result says how long the tests ran and the limit; `time-tests REPO` (and add-repo) measure the test command on this machine. 1.8.13 (Dec 29): master runs (master.py 1.6.2): the cycle limit asks instead of ending the run, and an error of the builder's own no longer ends one. 1.8.12 (Dec 29): an example of an environment file (.env.example) can be written when no value in it looks real; a builder that refuses a file says that no answer changes it. Master runs (master.py 1.6.1): "done" to a goal check that cannot pass leaves it failing and the run goes on, instead of asking the same again. 1.8.11 (Dec 28): the review reads the whole change, in parts when it is big; a repository cannot hide a file from the reviewer or the key search; a file name with an accent is inside its folder; a result that did not reach the server is sent again. 1.8.10 (Dec 26): which tests failed is read from what the test program prints (unittest, pytest, node, go, cargo, jest, vitest) when the repo has no JUnit report; the result of one run is read from that run's output only. Master runs (master.py 1.5.0) settle the tests written to break them. 1.8.9 (Dec 26): master runs only (master.py 1.4.0): an objective closes when its own part is complete, the owner can accept one as done, the run takes its own folder off the branch when a goal asks for it, and a stalled run says what still fails. 1.8.8 (Dec 26): master runs only (master.py 1.3.1): what the run is doing now and since when. 1.8.7 (Dec 26): a browser of the box's own for tests (browser.json, browser-check), told to checks, tests and agents; a normal stop of the builder pauses a master run; the check-in lists what the builder can do; a plan's needs. 1.8.6 (Dec 26): reference files. A build or master run may bring files the owner sent in the chat (source, pages, a .zip of a project): fetched from the droplet after the clone, checked against the approved size and sha256, unpacked outside the repository, read-only for the agent. 1.8.5 (Dec 25): master runs only (master.py 1.1.0): a drafted goal check is never cut, the owner can have the goal checks redrafted while a run is under way, a refused upload stops the run and says why. 1.8.4 (Dec 24): the owner's answers go to the reviewer and into the pull request; a question waits 60 minutes. 1.8.3 (Dec 23): a question to the owner stays open until it is answered (the next report closed it, so BUILD QUESTION was often never sent); Codex reads the answer when it comes; no note of the owner is lost. 1.8.2 (Dec 23): Python's own cache files (__pycache__, *.pyc) are no part of a change. 1.8.1 (Dec 21, S08): a build's acceptance checks are only the scripts in its own folder, .procurator/checks/<build id>/: an earlier build's script with the same number never answers an item; a missing or doubled script is a named gap; the pull request maps each item to its script and digest. 1.8.0 (Dec 19): the workbench box: subscription only, plan-limit waits, protected repos, master runs (master.py). 1.7.1 (Nov 21): no box address written in the code (installer config or PROCURATOR_HOST). 1.7.0 (Nov 21): starts from the exact reviewed commit (contract 2), reports branch heads, test-gate acceptance items. 1.6.0: honest test results
 HOME = os.path.expanduser('~')
 ROOT = os.environ.get('PROCURATOR_BUILDER_HOME', os.path.join(HOME, 'Procurator', 'builder'))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -1476,7 +1476,8 @@ class Job(threading.Thread):
         begin = os.path.getsize(log_) if os.path.exists(log_) else 0
         try:
             argv = shlex.split(job['test'])
-            code, out = self.run_cmd(argv, self.repo_dir, int(self.cfg.get('test_timeout_s', 900)), logpath=log_, env=self.test_env)
+            limit = int(self.cfg.get('test_timeout_s', 900))
+            code, out = self.run_cmd(argv, self.repo_dir, limit, logpath=log_, env=self.test_env)
         except (OSError, ValueError) as e:               # a missing program, or a command line that cannot be split
             return {'status': 'unavailable', 'exit': None, 'output_tail': ('The test command could not start: %s' % e)[:2000], 'cases': None,
                     'duration_s': 0, 'report_note': ''}
@@ -1496,7 +1497,7 @@ class Job(threading.Thread):
         if status == 'passed' and cases and any(c['status'] == 'failed' for c in cases.values()):
             status = 'failed'                            # a runner that exits 0 with failures in its own report
         return {'status': status, 'exit': code, 'output_tail': out.strip()[-2000:], 'cases': cases, 'duration_s': int(time.time() - started), 'report_note': note,
-                **({'partial': True, 'counts': counts} if partial else {})}
+                'limit_s': limit, **({'partial': True, 'counts': counts} if partial else {})}
 
     def test_round(self):
         """The tests for this verification round: one run, repeated (test_reruns) when a failure might be new, then compared
@@ -1536,7 +1537,8 @@ class Job(threading.Thread):
         self.git('checkout', '--', '.', check=False)
         self.git('clean', '-fdq', check=False)
         b = {'status': r['status'], 'commit': self.base_sha, 'cases': r['cases'], 'at': time.time(), 'output_tail': r['output_tail'][-600:],
-             'duration_s': r['duration_s'], 'report_note': r['report_note'], **({'partial': True, 'counts': r['counts']} if r.get('partial') else {})}
+             'duration_s': r['duration_s'], 'report_note': r['report_note'], **({'limit_s': r['limit_s']} if r.get('limit_s') else {}),
+             **({'partial': True, 'counts': r['counts']} if r.get('partial') else {})}
         if r['status'] in ('passed', 'failed'):
             save_baseline(path, b)
         return b
@@ -2361,8 +2363,8 @@ def needs_rerun(first, baseline):
     if isinstance(cases, dict) and isinstance(bc, dict):
         failed = [n for n, c in cases.items() if c['status'] == 'failed']
         return not failed or any((bc.get(n) or {}).get('status') != 'failed' for n in failed)
-    if not isinstance(cases, dict) and baseline and baseline.get('status') in ('failed', 'timed_out'):
-        return False
+    if not isinstance(cases, dict) and baseline and baseline.get('status') == 'failed':
+        return False                                     # 1.8.14: a baseline that timed out says nothing about which tests failed there
     return True
 
 
@@ -2376,10 +2378,12 @@ def classify(runs, baseline):
          'output_tail': first.get('output_tail') or '', 'duration_s': int(first.get('duration_s') or 0), 'exit': first.get('exit'),
          'structured': isinstance(first.get('cases'), dict), 'report_note': first.get('report_note') or '', 'reruns': len(runs) - 1,
          'failures': [], 'flaky': [], 'fixed': [], 'newly_skipped': [], 'added': 0, 'removed': 0,
-         'flaky_suite': False, 'already_failing_suite': False, 'unexplained': False}
+         'flaky_suite': False, 'already_failing_suite': False, 'unexplained': False,
+         **({'limit_s': int(first['limit_s'])} if first.get('limit_s') else {})}
     base = baseline if isinstance(baseline, dict) and baseline.get('status') in ('passed', 'failed', 'timed_out') else None
     if base:
-        t['baseline'] = {'status': base['status'], 'commit': base.get('commit') or '', 'counts': base.get('counts') or counts_of(base.get('cases'))}
+        t['baseline'] = {'status': base['status'], 'commit': base.get('commit') or '', 'counts': base.get('counts') or counts_of(base.get('cases')),
+                         **({'duration_s': int(base['duration_s'])} if base.get('duration_s') else {})}
     if t['structured']:
         cases = first['cases']
         t['counts'] = first.get('counts') or counts_of(cases)
@@ -2408,8 +2412,24 @@ def classify(runs, baseline):
         t['unexplained'] = st in ('failed', 'timed_out') and not failed
     elif st == 'failed':
         t['flaky_suite'] = any(r['status'] == 'passed' for r in runs[1:])
-        t['already_failing_suite'] = not t['flaky_suite'] and bool(base) and base['status'] != 'passed'
+        # 1.8.14: "already failing" only when the tests ran to their end on the base commit and failed there. Until then a baseline that had
+        # timed out counted too, so every later failure whose list could not be read was excused (the first run built wholly by a master
+        # run, Dec 30 2026: "adversarial tests: all pass" while 7 of 19 failed).
+        t['already_failing_suite'] = not t['flaky_suite'] and bool(base) and base['status'] == 'failed'
     return t
+
+
+def timeout_words(t):
+    """'after 902 s (the limit on this machine is 900 s)' for a result that timed out, as far as the result says so itself."""
+    d, lim = int(t.get('duration_s') or 0), int(t.get('limit_s') or 0)
+    if d and lim:
+        return 'after %d s (the limit on this machine is %d s)' % (d, lim)
+    return 'after %d s' % d if d else '(the limit on this machine is %d s)' % lim if lim else ''
+
+
+def slow_before(t):
+    """The tests timed out now and on the base commit too: the machine or the test command is too slow, and no change made it so."""
+    return t.get('status') == 'timed_out' and (t.get('baseline') or {}).get('status') == 'timed_out'
 
 
 def needs_fixing(t):
@@ -2418,7 +2438,7 @@ def needs_fixing(t):
     if t.get('state') != 'failed':
         return False
     if t.get('status') == 'timed_out':
-        return True
+        return not slow_before(t)                        # 1.8.14: it did not finish before the change either: that is not the agent's to fix
     if t.get('structured'):
         return bool(t.get('unexplained')) or any(f['since'] != 'base' for f in t.get('failures') or [])
     return not (t.get('flaky_suite') or t.get('already_failing_suite'))
@@ -2430,7 +2450,9 @@ def test_feedback(t, command):
         return None
     tail = (t.get('output_tail') or '')[-1200:]
     if t['status'] == 'timed_out':
-        return '`%s` timed out. Last output:\n%s\nFind what your change made slow or hang, then finish again.' % (command, tail)
+        took = (t.get('baseline') or {}).get('duration_s')
+        return '`%s` timed out%s.%s Last output:\n%s\nFind what your change made slow or hang, then finish again.' % (
+            command, (' ' + timeout_words(t)) if timeout_words(t) else '', ' On the base commit it took %d s.' % took if took and (t.get('baseline') or {}).get('status') != 'timed_out' else '', tail)
     if t.get('structured') and not t.get('unexplained'):
         act = [f for f in t['failures'] if f['since'] != 'base']
         lines = ['`%s` failed. Tests to fix (%d):' % (command, len(act))] + ['- %s%s' % (f['name'], (': ' + f['message']) if f['message'] else '') for f in act[:15]]
@@ -2464,7 +2486,7 @@ def tests_line(t):
     if st == 'passed':
         return 'passed' + (' (%d tests)' % c['passed'] if c else '')
     if t.get('status') == 'timed_out':
-        return 'TIMED OUT'
+        return 'TIMED OUT' + ((' ' + timeout_words(t)) if timeout_words(t) else '') + ('; they did not finish on the base commit either' if slow_before(t) else '')
     bits = []
     if t.get('structured'):
         fs = t.get('failures') or []
@@ -3382,7 +3404,99 @@ def cmd_add_repo(args):
     save_config(user)
     print('Allowed: %s (from %s; tests: %s%s; agents: %s). PROCURATOR sees it at the next check-in (within 30 s).' % (
         args.repo, args.branch, args.test or 'none', (' with per-test results from ' + ', '.join(entry['test_report'])) if entry.get('test_report') else '', ', '.join(agents)))
+    if args.test and gh and not getattr(args, 'no_time', False):
+        # 1.8.14: said now, not after hours of a run. The repository is allowed already, so stopping this (Ctrl+C) loses nothing.
+        print('Now the tests run once on this machine, to see how long they take here (Ctrl+C skips this; --no-time leaves it out).', flush=True)
+        try:
+            time_tests(load_config(), args.repo)
+        except KeyboardInterrupt:
+            print('Skipped. To measure later: worker.py time-tests %s' % args.repo)
     return 0
+
+
+def time_tests(cfg, repo, out=print):
+    """1.8.14: the repository's test command, once, in a fresh clone of its branch, with the environment and the time limit a build's
+    tests get. Says how long it took and what that means here. Returns 'passed' | 'failed' | 'timed_out' | 'unavailable'.
+    The first run built wholly by a master run (Dec 30 2026) lost five cycles to a test command that took 140 s elsewhere and more
+    than the limit of 900 s on the workbench's disk: nothing had ever run it there."""
+    entry = (cfg.get('repos') or {}).get(repo) or {}
+    test, gh, limit = entry.get('test') or '', tool(cfg, 'gh'), int(cfg.get('test_timeout_s', 900))
+    if not test:
+        out('%s has no test command on this machine (add-repo %s --test "...").' % (repo, repo)); return 'unavailable'
+    if not gh:
+        out('gh is not installed on the builder PATH, so the repository cannot be cloned to run its tests.'); return 'unavailable'
+    base = os.path.expanduser(cfg.get('builds_dir') or DEFAULT_CONFIG['builds_dir'])
+    os.makedirs(base, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix='time-tests-', dir=base)
+
+    def run(argv, cwd, seconds, env=None):
+        with tempfile.TemporaryFile() as f:
+            began = time.time()
+            try:
+                p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+            except (OSError, ValueError) as e:
+                return None, 0, str(e)
+            try:
+                code = p.wait(seconds)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(p.pid, sig)
+                        p.wait(10)
+                        break
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                code = 124
+            f.seek(0)
+            return code, time.time() - began, f.read().decode('utf-8', 'replace')
+    try:
+        clone = os.path.join(tmp, 'repo')
+        code, _, text = run([gh, 'repo', 'clone', repo, clone, '--', '--branch', entry.get('branch') or 'main', '--single-branch', '--depth', '1'], tmp, 600)
+        if code != 0:
+            out('Could not clone %s to run its tests: %s' % (repo, ' '.join((text or '').split())[-200:])); return 'unavailable'
+        env = test_env_for(cfg, {'id': 'time-tests', 'test_env': entry.get('test_env') or {}}, tmp)
+        for what, cmd in (('install', entry.get('install') or ''), ('test', test)):
+            if not cmd:
+                continue
+            try:
+                argv = shlex.split(cmd)
+            except ValueError as e:
+                out('The %s command cannot be read: %s' % (what, e)); return 'unavailable'
+            code, took, text = run(argv, clone, limit if what == 'test' else max(limit, 1800), env)
+            if code is None:
+                out('The %s command could not start on this machine: %s' % (what, text[:200])); return 'unavailable'
+            if what == 'install' and code != 0:
+                out('The install command (`%s`) %s, so the tests were not run. Last output:\n%s' % (cmd, 'did not finish' if code == 124 else 'failed', text.strip()[-600:])); return 'unavailable'
+        if code == 124:
+            out('The tests did NOT finish on this machine: `%s` was stopped after %d s, the limit here.' % (test, limit))
+            out('No build or master run of %s can pass its tests on this machine as it is. Use a faster test command (add-repo again with --test), '
+                'or raise "test_timeout_s" in %s and restart the builder. Then: worker.py time-tests %s' % (repo, CONFIG, repo))
+            return 'timed_out'
+        out('The tests took %d s on this machine (`%s`); the builder stops them at %d s.' % (took, test, limit))
+        if took > limit * 0.5:
+            out('That is more than half of the limit: while the machine is busy they can run past it, and a cycle whose tests do not finish is thrown away. '
+                'A faster test command, or a higher "test_timeout_s" in %s, gives room.' % CONFIG)
+        if code != 0:
+            out('They FAILED here (exit code %s) before any change was made. A run can still work, but a failure that was there before is only told '
+                'apart from a new one when the test program lists which tests failed. Last output:\n%s' % (code, text.strip()[-600:]))
+            return 'failed'
+        return 'passed'
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cmd_time_tests(args):
+    if not REPO.match(args.repo):
+        print('Use OWNER/NAME, e.g. your-github-name/website'); return 2
+    cfg = load_config()
+    if args.repo not in (cfg.get('repos') or {}):
+        print('%s is not on this machine\'s list (worker.py list). Add it first: worker.py add-repo %s --test "..."' % (args.repo, args.repo)); return 1
+    try:
+        return 0 if time_tests(cfg, args.repo) in ('passed', 'failed') else 1
+    except KeyboardInterrupt:
+        print('Stopped.'); return 130
 
 
 def cmd_remove_repo(args):
@@ -3437,6 +3551,9 @@ def main(argv=None):
     a.add_argument('--mutation', help='master runs: a command whose output ends with "MUTATION SCORE: <percent>" (1.8.0)')
     a.add_argument('--allow-unprotected', action='store_true', help='skip the protected-branch check on the workbench box (1.8.0)')
     a.add_argument('--allow-push-workflows', action='store_true', help='skip the deploy-on-push workflow check on the workbench box (1.8.0)')
+    a.add_argument('--no-time', action='store_true', help='do not run the tests once to see how long they take on this machine (1.8.14)')
+    tt = sub.add_parser('time-tests', help='run a repository\'s tests once, as a build would, and say how long they take here (1.8.14)')
+    tt.add_argument('repo')
     r = sub.add_parser('remove-repo')
     r.add_argument('repo')
     sub.add_parser('list')
@@ -3462,7 +3579,8 @@ def main(argv=None):
         run_loop(); return 0
     if args.cmd == 'once':
         run_loop(once=True); return 0
-    return {'check': cmd_check, 'add-repo': cmd_add_repo, 'remove-repo': cmd_remove_repo, 'list': cmd_list, 'set-claude-token': cmd_set_claude_token, 'browser-check': cmd_browser_check}.get(args.cmd, lambda _a: (ap.print_help(), 2)[1])(args)
+    return {'check': cmd_check, 'add-repo': cmd_add_repo, 'remove-repo': cmd_remove_repo, 'list': cmd_list, 'set-claude-token': cmd_set_claude_token, 'browser-check': cmd_browser_check,
+            'time-tests': cmd_time_tests}.get(args.cmd, lambda _a: (ap.print_help(), 2)[1])(args)
 
 
 if __name__ == '__main__':
