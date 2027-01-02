@@ -865,6 +865,70 @@
   [
    "Build {id} ({t}) is approved and waits its turn: {repo}'s builder is busy with {x}. It starts by itself when that one ends; you do not have to send anything.",
    "El build {id} ({t}) está aprobado y espera su turno: el equipo de {repo} trabaja en {x}. Empieza solo cuando ese termine; no tiene que enviar nada."
+  ],
+  [
+   "Master run {id} has not started: the repository's tests did not finish on this workbench before anything was changed.",
+   "La ejecución maestra {id} no ha empezado: las pruebas del repositorio no terminaron en este workbench antes de cambiar nada."
+  ],
+  [
+   "Master run {id} waits: the repository's tests did not finish on this workbench on the last kept commit, so no change is to blame.",
+   "La ejecución maestra {id} espera: las pruebas del repositorio no terminaron en este workbench en el último commit conservado, así que ningún cambio tiene la culpa."
+  ],
+  [
+   "`{cmd}` was stopped after {n} s; the limit here is {m} s.",
+   "`{cmd}` se detuvo a los {n} s; el límite aquí es de {m} s."
+  ],
+  [
+   "A change can only be kept when the tests run to their end, so no cycle was tried and no agent time was used.",
+   "Un cambio solo se conserva cuando las pruebas llegan al final, así que no se intentó ningún ciclo ni se usó tiempo de agente."
+  ],
+  [
+   "A change can only be kept when the tests run to their end, so the run stops here instead of throwing cycles away.",
+   "Un cambio solo se conserva cuando las pruebas llegan al final, así que la ejecución se detiene aquí en vez de desechar ciclos."
+  ],
+  [
+   "What helps, on the workbench: a faster test command (worker.py add-repo {repo} --test \"...\"), a higher \"test_timeout_s\" in the builder's config.json, or temporary files kept in memory (the workbench installer sets that up from builder 1.8.14).",
+   "Qué ayuda, en el workbench: un comando de pruebas más rápido (worker.py add-repo {repo} --test \"...\"), un \"test_timeout_s\" más alto en el config.json del constructor, o archivos temporales en memoria (el instalador del workbench lo configura desde el constructor 1.8.14)."
+  ],
+  [
+   "To see the time there: worker.py time-tests {repo}",
+   "Para ver el tiempo allí: worker.py time-tests {repo}"
+  ],
+  [
+   "Measure again and go on: /mastercontinue {id}",
+   "Medir de nuevo y continuar: /mastercontinue {id}"
+  ],
+  [
+   "/buildcancel {id} stops it.",
+   "/buildcancel {id} la detiene."
+  ],
+  [
+   "{o} asks to change files outside the plan: {paths}. Why: {why}",
+   "{o} pide cambiar archivos fuera del plan: {paths}. Por qué: {why}"
+  ],
+  [
+   "It asks to change files outside the plan: {paths}. Why: {why}",
+   "Pide cambiar archivos fuera del plan: {paths}. Por qué: {why}"
+  ],
+  [
+   "It asks to change files outside the plan, but the list did not arrive whole, so it cannot be approved. Why: {why}",
+   "Pide cambiar archivos fuera del plan, pero la lista no llegó completa, así que no se puede aprobar. Por qué: {why}"
+  ],
+  [
+   "To allow exactly these files, send this line as it is:",
+   "Para permitir exactamente estos archivos, envíe esta línea tal cual:"
+  ],
+  [
+   "It goes on by itself when you have answered.",
+   "Continúa sola en cuanto usted responda."
+  ],
+  [
+   "Give it more room: /masterextend {id} cycles 50",
+   "Para darle más margen: /masterextend {id} cycles 50"
+  ],
+  [
+   "That was sent, but master run {id} is not waiting for it. It goes on when each of these has its answer:",
+   "Se envió, pero la ejecución maestra {id} no espera eso. Continúa cuando cada una de estas tenga su respuesta:"
   ]
  ]
 }
